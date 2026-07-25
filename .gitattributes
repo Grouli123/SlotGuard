@@ -1,0 +1,37 @@
+# Auto-detect text files and normalize line endings to LF in the repo
+* text=auto eol=lf
+
+# Explicit text types
+*.ts text
+*.tsx text
+*.js text
+*.jsx text
+*.json text
+*.md text
+*.yml text
+*.yaml text
+*.py text
+*.sql text
+*.sh text eol=lf
+*.env.example text
+
+# Windows scripts keep CRLF
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files — never diff/convert
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+
+# Mark lockfiles as generated (collapsed in PR diffs by default on GitHub)
+package-lock.json -diff linguist-generated=true
+pnpm-lock.yaml -diff linguist-generated=true
+yarn.lock -diff linguist-generated=true

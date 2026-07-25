@@ -1,0 +1,440 @@
+import { Router } from "express";
+import argon2 from "argon2";
+import { authenticator } from "otplib";
+import { z } from "zod";
+import { prisma } from "../db";
+import { asyncHandler } from "../middleware/asyncHandler";
+import { adminAuth } from "../middleware/adminAuth";
+import { adminLoginRateLimit } from "../middleware/rateLimit";
+import { HttpError } from "../lib/httpError";
+import { signAccessToken, signRefreshToken, verifyToken } from "../lib/jwt";
+import {
+  adminCancelBooking,
+  blockSlot,
+  confirmBooking,
+  deleteBooking,
+  deleteSlot,
+  generateSlotGrid,
+  manualBooking,
+  rejectBooking,
+  rescheduleBooking,
+  unblockSlot,
+  updateBookingService,
+} from "../services/slotBooking";
+import { getBookingAnalytics, getRevenue, getServiceAnalytics } from "../services/analytics";
+
+export const adminRouter = Router();
+
+const loginSchema = z.object({
+  login: z.string().min(1),
+  password: z.string().min(1),
+  totp_code: z.string().optional(),
+});
+
+adminRouter.post(
+  "/login",
+  adminLoginRateLimit,
+  asyncHandler(async (req, res) => {
+    const { login, password, totp_code } = loginSchema.parse(req.body);
+
+    const admin = await prisma.admin.findUnique({ where: { login } });
+    // Постоянная работа независимо от того, найден ли логин — против тайминг-атак на перебор логинов.
+    const passwordHash = admin?.passwordHash ?? "$argon2id$v=19$m=65536,t=3,p=4$00000000000000000000000000000000$0";
+    const passwordValid = await argon2.verify(passwordHash, password).catch(() => false);
+
+    if (!admin || !passwordValid) {
+      throw new HttpError(401, "Invalid credentials");
+    }
+
+    if (admin.totpSecret) {
+      if (!totp_code || !authenticator.verify({ token: totp_code, secret: admin.totpSecret })) {
+        throw new HttpError(401, "Invalid or missing 2FA code", "TOTP_REQUIRED");
+      }
+    }
+
+    const payload = { sub: admin.id, login: admin.login, role: admin.role };
+    res.json({
+      access_token: signAccessToken(payload),
+      refresh_token: signRefreshToken(payload),
+    });
+  })
+);
+
+const refreshSchema = z.object({ refresh_token: z.string() });
+
+adminRouter.post(
+  "/refresh",
+  asyncHandler(async (req, res) => {
+    const { refresh_token } = refreshSchema.parse(req.body);
+    let payload;
+    try {
+      payload = verifyToken(refresh_token);
+    } catch {
+      throw new HttpError(401, "Invalid or expired refresh token");
+    }
+    const clean = { sub: payload.sub, login: payload.login, role: payload.role };
+    res.json({ access_token: signAccessToken(clean) });
+  })
+);
+
+adminRouter.use(adminAuth);
+
+adminRouter.get(
+  "/services",
+  asyncHandler(async (req, res) => {
+    const services = await prisma.service.findMany({ orderBy: { id: "asc" } });
+    res.json(services);
+  })
+);
+
+const createServiceSchema = z.object({
+  name: z.string().min(1).max(200),
+  description: z.string().max(1000).optional(),
+  duration_minutes: z.number().int().positive(),
+  price: z.number().nonnegative(),
+});
+
+adminRouter.post(
+  "/services",
+  asyncHandler(async (req, res) => {
+    const body = createServiceSchema.parse(req.body);
+    const service = await prisma.service.create({
+      data: {
+        name: body.name,
+        description: body.description,
+        durationMinutes: body.duration_minutes,
+        price: body.price,
+      },
+    });
+    res.status(201).json(service);
+  })
+);
+
+const updateServiceSchema = z.object({
+  name: z.string().min(1).max(200).optional(),
+  description: z.string().max(1000).nullable().optional(),
+  duration_minutes: z.number().int().positive().optional(),
+  price: z.number().nonnegative().optional(),
+  is_active: z.boolean().optional(),
+});
+
+adminRouter.patch(
+  "/services/:id",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid service id");
+    const body = updateServiceSchema.parse(req.body);
+
+    const existing = await prisma.service.findUnique({ where: { id } });
+    if (!existing) throw new HttpError(404, "Service not found");
+
+    const service = await prisma.service.update({
+      where: { id },
+      data: {
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.description !== undefined ? { description: body.description } : {}),
+        ...(body.duration_minutes !== undefined ? { durationMinutes: body.duration_minutes } : {}),
+        ...(body.price !== undefined ? { price: body.price } : {}),
+        ...(body.is_active !== undefined ? { isActive: body.is_active } : {}),
+      },
+    });
+    res.json(service);
+  })
+);
+
+adminRouter.delete(
+  "/services/:id",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid service id");
+
+    const existing = await prisma.service.findUnique({ where: { id } });
+    if (!existing) throw new HttpError(404, "Service not found");
+
+    const bookingsCount = await prisma.booking.count({ where: { serviceId: id } });
+    if (bookingsCount > 0) {
+      throw new HttpError(
+        409,
+        "Нельзя удалить услугу с историей записей — скройте её вместо удаления",
+        "SERVICE_HAS_BOOKINGS"
+      );
+    }
+
+    await prisma.service.delete({ where: { id } });
+    res.status(204).send();
+  })
+);
+
+adminRouter.get(
+  "/masters",
+  asyncHandler(async (req, res) => {
+    const masters = await prisma.master.findMany({ orderBy: { id: "asc" } });
+    res.json(masters);
+  })
+);
+
+const listBookingsQuery = z.object({
+  status: z
+    .enum(["free", "pending_confirmation", "confirmed", "blocked_manual", "cancelled"])
+    .optional(),
+});
+
+adminRouter.get(
+  "/bookings",
+  asyncHandler(async (req, res) => {
+    const { status } = listBookingsQuery.parse(req.query);
+    const bookings = await prisma.booking.findMany({
+      where: status ? { status } : undefined,
+      include: { client: true, service: true, slot: true },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json(bookings);
+  })
+);
+
+adminRouter.post(
+  "/bookings/:id/confirm",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
+    const booking = await confirmBooking({
+      bookingId: id,
+      adminId: req.admin!.id,
+      actor: `admin:${req.admin!.login}`,
+    });
+    res.json(booking);
+  })
+);
+
+const rejectSchema = z.object({ reason: z.string().max(500).optional() });
+
+adminRouter.post(
+  "/bookings/:id/reject",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
+    const { reason } = rejectSchema.parse(req.body ?? {});
+    const booking = await rejectBooking({
+      bookingId: id,
+      actor: `admin:${req.admin!.login}`,
+      reason,
+    });
+    res.json(booking);
+  })
+);
+
+const cancelBookingSchema = z.object({ reason: z.string().max(500).optional() });
+
+adminRouter.post(
+  "/bookings/:id/cancel",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
+    const { reason } = cancelBookingSchema.parse(req.body ?? {});
+    const booking = await adminCancelBooking({
+      bookingId: id,
+      actor: `admin:${req.admin!.login}`,
+      reason,
+    });
+    res.json(booking);
+  })
+);
+
+const changeBookingServiceSchema = z.object({ service_id: z.number().int().positive() });
+
+adminRouter.post(
+  "/bookings/:id/service",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
+    const { service_id } = changeBookingServiceSchema.parse(req.body);
+    const booking = await updateBookingService({
+      bookingId: id,
+      serviceId: service_id,
+      actor: `admin:${req.admin!.login}`,
+    });
+    res.json(booking);
+  })
+);
+
+adminRouter.delete(
+  "/bookings/:id",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
+    await deleteBooking({ bookingId: id, actor: `admin:${req.admin!.login}` });
+    res.status(204).send();
+  })
+);
+
+const manualBookingSchema = z.object({
+  slot_id: z.number().int().positive(),
+  service_id: z.number().int().positive(),
+  client_name: z.string().min(1).max(200),
+  client_phone: z.string().min(5).max(30),
+});
+
+adminRouter.post(
+  "/bookings/manual",
+  asyncHandler(async (req, res) => {
+    const body = manualBookingSchema.parse(req.body);
+    const booking = await manualBooking({
+      adminId: req.admin!.id,
+      actor: `admin:${req.admin!.login}`,
+      slotId: body.slot_id,
+      serviceId: body.service_id,
+      clientName: body.client_name,
+      clientPhone: body.client_phone,
+    });
+    res.status(201).json(booking);
+  })
+);
+
+const rescheduleSchema = z.object({ slot_id: z.number().int().positive() });
+
+adminRouter.post(
+  "/bookings/:id/reschedule",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
+    const { slot_id } = rescheduleSchema.parse(req.body);
+    const booking = await rescheduleBooking({
+      bookingId: id,
+      targetSlotId: slot_id,
+      actor: `admin:${req.admin!.login}`,
+    });
+    res.json(booking);
+  })
+);
+
+const calendarQuery = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  master_id: z.coerce.number().int().positive().optional(),
+});
+
+adminRouter.get(
+  "/calendar",
+  asyncHandler(async (req, res) => {
+    const { from, to, master_id } = calendarQuery.parse(req.query);
+    const fromDate = new Date(`${from}T00:00:00`);
+    const toDate = new Date(`${to}T00:00:00`);
+    const slots = await prisma.timeSlot.findMany({
+      where: {
+        startAt: { gte: fromDate, lt: toDate },
+        ...(master_id ? { masterId: master_id } : {}),
+      },
+      include: { master: true, service: true, bookings: { include: { client: true } } },
+      orderBy: { startAt: "asc" },
+    });
+
+    // Слот теперь хранит историю всех своих записей (bookings[]), а не одну — фронтенду
+    // отдаём только текущую активную (если есть), чтобы не менять контракт API.
+    const withActiveBooking = slots.map(({ bookings, ...slot }) => ({
+      ...slot,
+      booking: bookings.find((b) => b.status === "pending_confirmation" || b.status === "confirmed") ?? null,
+    }));
+
+    res.json(withActiveBooking);
+  })
+);
+
+const blockSlotSchema = z.object({
+  slot_id: z.number().int().positive(),
+  reason: z.string().max(300).optional(),
+});
+
+adminRouter.post(
+  "/slots/block",
+  asyncHandler(async (req, res) => {
+    const body = blockSlotSchema.parse(req.body);
+    const slot = await blockSlot({
+      adminId: req.admin!.id,
+      actor: `admin:${req.admin!.login}`,
+      slotId: body.slot_id,
+      reason: body.reason,
+    });
+    res.json(slot);
+  })
+);
+
+adminRouter.post(
+  "/slots/:id/unblock",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid slot id");
+    const slot = await unblockSlot({ actor: `admin:${req.admin!.login}`, slotId: id });
+    res.json(slot);
+  })
+);
+
+adminRouter.delete(
+  "/slots/:id",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid slot id");
+    await deleteSlot({ actor: `admin:${req.admin!.login}`, slotId: id });
+    res.status(204).send();
+  })
+);
+
+const generateGridSchema = z.object({
+  master_id: z.number().int().positive(),
+  service_id: z.number().int().positive(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  work_start: z.string().regex(/^\d{2}:\d{2}$/).default("10:00"),
+  work_end: z.string().regex(/^\d{2}:\d{2}$/).default("19:00"),
+});
+
+adminRouter.post(
+  "/slots/generate",
+  asyncHandler(async (req, res) => {
+    const body = generateGridSchema.parse(req.body);
+    const created = await generateSlotGrid({
+      masterId: body.master_id,
+      serviceId: body.service_id,
+      date: body.date,
+      workStart: body.work_start,
+      workEnd: body.work_end,
+    });
+    res.status(201).json({ created });
+  })
+);
+
+const analyticsQuery = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
+adminRouter.get(
+  "/analytics",
+  asyncHandler(async (req, res) => {
+    const { from, to } = analyticsQuery.parse(req.query);
+    const fromDate = new Date(`${from}T00:00:00`);
+    const toDate = new Date(`${to}T00:00:00`);
+    const stats = await getBookingAnalytics(fromDate, toDate);
+    res.json(stats);
+  })
+);
+
+adminRouter.get(
+  "/analytics/services",
+  asyncHandler(async (req, res) => {
+    const { from, to } = analyticsQuery.parse(req.query);
+    const fromDate = new Date(`${from}T00:00:00`);
+    const toDate = new Date(`${to}T00:00:00`);
+    const stats = await getServiceAnalytics(fromDate, toDate);
+    res.json(stats);
+  })
+);
+
+adminRouter.get(
+  "/analytics/revenue",
+  asyncHandler(async (req, res) => {
+    const { from, to } = analyticsQuery.parse(req.query);
+    const fromDate = new Date(`${from}T00:00:00`);
+    const toDate = new Date(`${to}T00:00:00`);
+    const revenue = await getRevenue(fromDate, toDate);
+    res.json({ revenue });
+  })
+);

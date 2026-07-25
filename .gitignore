@@ -1,0 +1,76 @@
+# === Secrets / env ===
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+secrets/
+*.secret
+
+# === Node.js ===
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+dist/
+build/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.eggs/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg
+
+# === Databases / local data ===
+*.sqlite3
+*.db
+pgdata/
+redis-data/
+*.rdb
+*.dump
+
+# === Docker ===
+docker-compose.override.yml
+
+# === Logs ===
+logs/
+*.log
+
+# === Editors / IDE ===
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# === OS ===
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# === Uploads / temp ===
+tmp/
+temp/
+uploads/
+*.tmp
+
+# === Testing ===
+.nyc_output/
+
+# === Misc ===
+*.bak
+*.orig

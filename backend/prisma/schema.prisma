@@ -1,0 +1,153 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SlotStatus {
+  free
+  pending_confirmation
+  confirmed
+  blocked_manual
+  cancelled
+}
+
+enum Channel {
+  site
+  telegram
+  vk
+  max
+  phone
+}
+
+model Service {
+  id              Int      @id @default(autoincrement())
+  name            String
+  description     String?
+  durationMinutes Int      @map("duration_minutes")
+  price           Decimal  @db.Decimal(10, 2)
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  bookings Booking[]
+  slots    TimeSlot[]
+
+  @@map("services")
+}
+
+model Master {
+  id       Int     @id @default(autoincrement())
+  name     String
+  phone    String?
+  isActive Boolean @default(true) @map("is_active")
+
+  slots TimeSlot[]
+
+  @@map("masters")
+}
+
+model TimeSlot {
+  id                Int       @id @default(autoincrement())
+  masterId          Int       @map("master_id")
+  master            Master    @relation(fields: [masterId], references: [id])
+  startAt           DateTime  @map("start_at")
+  endAt             DateTime  @map("end_at")
+  status            SlotStatus @default(free)
+  serviceId         Int?      @map("service_id")
+  service           Service?  @relation(fields: [serviceId], references: [id])
+  createdByChannel  Channel?  @map("created_by_channel")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  // Слот за свою жизнь может побывать в нескольких записях (после отмены — свободен и
+  // бронируется снова), поэтому связь 1:многие, а не 1:1 — см. миграцию drop_booking_slot_unique.
+  bookings Booking[]
+
+  @@unique([masterId, startAt])
+  @@index([startAt, status])
+  @@map("time_slots")
+}
+
+model Booking {
+  id              Int         @id @default(autoincrement())
+  slotId          Int         @map("slot_id")
+  slot            TimeSlot    @relation(fields: [slotId], references: [id])
+  clientId        Int         @map("client_id")
+  client          Client      @relation(fields: [clientId], references: [id])
+  serviceId       Int         @map("service_id")
+  service         Service     @relation(fields: [serviceId], references: [id])
+  channel         Channel
+  status          SlotStatus
+  createdAt       DateTime    @default(now()) @map("created_at")
+  confirmedAt     DateTime?   @map("confirmed_at")
+  confirmedBy     Int?        @map("confirmed_by")
+  confirmedByAdmin Admin?     @relation(fields: [confirmedBy], references: [id])
+  cancelReason    String?     @map("cancel_reason")
+  expiresAt       DateTime?   @map("expires_at")
+  idempotencyKey  String?     @unique @map("idempotency_key")
+
+  notifications NotificationLog[]
+
+  @@index([slotId])
+  @@index([status])
+  @@index([expiresAt])
+  @@map("bookings")
+}
+
+model Client {
+  id         Int      @id @default(autoincrement())
+  name       String
+  phone      String
+  telegramId String?  @map("telegram_id")
+  vkId       String?  @map("vk_id")
+  maxId      String?  @map("max_id")
+  notes      String?
+  policyAcceptedAt DateTime? @map("policy_accepted_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  bookings Booking[]
+
+  @@index([phone])
+  @@map("clients")
+}
+
+model Admin {
+  id           Int      @id @default(autoincrement())
+  login        String   @unique
+  passwordHash String   @map("password_hash")
+  role         String   @default("admin")
+  totpSecret   String?  @map("totp_secret")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  confirmedBookings Booking[]
+
+  @@map("admins")
+}
+
+model NotificationLog {
+  id        Int      @id @default(autoincrement())
+  bookingId Int?     @map("booking_id")
+  booking   Booking? @relation(fields: [bookingId], references: [id])
+  channel   Channel
+  type      String
+  sentAt    DateTime @default(now()) @map("sent_at")
+  status    String
+
+  @@map("notifications_log")
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  entityType String   @map("entity_type")
+  entityId   Int      @map("entity_id")
+  action     String
+  actor      String
+  timestamp  DateTime @default(now())
+  details    Json?
+
+  @@map("audit_log")
+}

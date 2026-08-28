@@ -4,6 +4,7 @@ import { config } from "../config";
 import { HttpError } from "../lib/httpError";
 import { writeAudit } from "../lib/audit";
 import { notify } from "../lib/notify";
+import { registerReferral } from "../lib/discounts";
 
 const bookingInclude = { client: true, service: true, slot: true } as const;
 
@@ -23,6 +24,8 @@ export async function createClientBooking(params: {
   maxId?: string;
   idempotencyKey?: string;
   policyAccepted?: boolean;
+  /** Телефон пригласившего по программе «Приведи друга» — регистрируется только для нового клиента. */
+  referrerPhone?: string;
 }) {
   if (params.idempotencyKey) {
     const existing = await prisma.booking.findUnique({
@@ -31,6 +34,8 @@ export async function createClientBooking(params: {
     });
     if (existing) return existing;
   }
+
+  let isNewClient = false;
 
   try {
     const booking = await prisma.$transaction(async (tx) => {
@@ -61,6 +66,7 @@ export async function createClientBooking(params: {
       }
 
       let client = await tx.client.findFirst({ where: { phone: params.clientPhone } });
+      isNewClient = !client;
       if (!client) {
         client = await tx.client.create({
           data: {
@@ -111,6 +117,14 @@ export async function createClientBooking(params: {
 
       return created;
     });
+
+    if (isNewClient && params.referrerPhone && params.referrerPhone !== params.clientPhone) {
+      // Лучшее-старание: сама заявка уже создана, отказ в регистрации приглашения (лимит,
+      // приглашённый уже есть в базе) не должен откатывать бронирование.
+      await registerReferral(params.referrerPhone, params.clientPhone).catch((err) =>
+        console.error(`Failed to register referral for booking ${booking.id}:`, err)
+      );
+    }
 
     await notify.newPendingBooking(booking);
     return booking;

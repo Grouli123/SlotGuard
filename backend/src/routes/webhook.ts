@@ -1,12 +1,15 @@
 import { Router } from "express";
 import { config } from "../config";
 import { BookingConversation, ConversationReply } from "../services/bookingConversation";
-import { vkSendMessage } from "../lib/vkApi";
+import { vkAnswerMessageEvent, vkDeleteMessage, vkEditMessage, vkSendMessage } from "../lib/vkApi";
 import { maxSendMessage } from "../lib/maxApi";
 
 export const webhookRouter = Router();
 
 const vkConversations = new Map<number, BookingConversation>();
+// Последнее отправленное боту сообщение на пользователя — чтобы редактировать его при
+// следующем шаге сценария (reply.edit), а не слать новое и оставлять старые кнопки висеть.
+const vkLastMessageId = new Map<number, number>();
 
 function getVkConversation(userId: number): BookingConversation {
   let c = vkConversations.get(userId);
@@ -17,21 +20,50 @@ function getVkConversation(userId: number): BookingConversation {
   return c;
 }
 
+const PERSISTENT_ROWS = [
+  [{ label: "📅 Записаться", value: "book" }],
+  [
+    { label: "🗓 Активные записи", value: "active" },
+    { label: "🕘 История записей", value: "history" },
+  ],
+];
+
 async function renderVk(userId: number, replies: ConversationReply[]) {
   for (const reply of replies) {
-    await vkSendMessage(userId, reply.text, {
-      options: reply.options,
-      columns: reply.columns,
-      rows: reply.rows,
+    if (reply.persistentKeyboard) {
+      // Явно пересылаем полную постоянную клавиатуру (3 кнопки) — например, после завершения
+      // записи, когда до этого была занята одноразовая клавиатура ввода телефона.
+      await vkSendMessage(userId, reply.text, { rows: PERSISTENT_ROWS, persistent: true });
+      continue;
+    }
+
+    const sendOpts = { options: reply.options, columns: reply.columns, rows: reply.rows };
+    const editTarget = vkLastMessageId.get(userId);
+
+    if (reply.replace && editTarget) {
+      // Не редактируем — удаляем старое сообщение и шлём новое (как в Telegram для этого шага).
+      await vkDeleteMessage(userId, editTarget);
+      vkLastMessageId.delete(userId);
+    } else if (reply.edit && editTarget) {
+      const ok = await vkEditMessage(userId, editTarget, reply.text, sendOpts);
+      if (ok) continue;
+      // сообщение слишком старое для редактирования (VK ограничивает окно правки) — шлём новое
+    }
+
+    const messageId = await vkSendMessage(userId, reply.text, {
+      ...sendOpts,
       clearKeyboard: reply.removeKeyboard || reply.requestContact,
     });
+    if (messageId) vkLastMessageId.set(userId, messageId);
   }
 }
 
+// Постоянная клавиатура чата (не привязана к сообщению, не участвует в редактировании шагов
+// сценария) — аналог reply-клавиатуры в Telegram с теми же тремя кнопками.
 async function sendVkIntro(userId: number) {
-  await vkSendMessage(userId, "Здравствуйте! Это бот записи на массаж.", {
-    options: [{ label: "📅 Записаться", value: "book" }],
-    columns: 1,
+  await vkSendMessage(userId, "💆 Здравствуйте! Это бот записи в массажный кабинет.", {
+    rows: PERSISTENT_ROWS,
+    persistent: true,
   });
 }
 
@@ -51,13 +83,25 @@ async function handleVkMessage(userId: number, text: string, payloadRaw?: string
 
   if (payload?.v !== undefined) {
     if (payload.v === "book") return renderVk(userId, await conversation.start());
+    if (payload.v === "active") return renderVk(userId, await conversation.activeBookings());
+    if (payload.v === "history") return renderVk(userId, await conversation.history());
+    if (payload.v.startsWith("cancelb:")) {
+      const bookingId = Number(payload.v.slice(8));
+      return renderVk(userId, await conversation.cancelBooking(bookingId));
+    }
+
+    // Маршрутизация по префиксу значения, а не по conversation.step — см. комментарий у
+    // categoryChooserReply() в bookingConversation.ts.
+    if (payload.v.startsWith("cat:")) return renderVk(userId, await conversation.selectCategory(payload.v));
+    if (payload.v.startsWith("kind:")) return renderVk(userId, await conversation.selectKind(payload.v));
+    if (payload.v.startsWith("item:")) return renderVk(userId, await conversation.selectItem(payload.v));
+    if (payload.v.startsWith("view:")) return renderVk(userId, await conversation.viewItem(payload.v));
+
     switch (conversation.step) {
-      case "choose_service":
-        return renderVk(userId, await conversation.selectService(Number(payload.v)));
       case "choose_date":
         return renderVk(userId, await conversation.selectDate(String(payload.v)));
       case "choose_slot":
-        return renderVk(userId, await conversation.selectSlot(Number(payload.v)));
+        return renderVk(userId, await conversation.selectSlot(String(payload.v)));
       case "confirm":
         return renderVk(userId, await conversation.confirm(payload.v === "yes"));
       default:
@@ -71,6 +115,12 @@ async function handleVkMessage(userId: number, text: string, payloadRaw?: string
   }
   if (["записаться", "начать", "start"].includes(normalized)) {
     return renderVk(userId, await conversation.start());
+  }
+  if (["активные записи", "активные"].includes(normalized)) {
+    return renderVk(userId, await conversation.activeBookings());
+  }
+  if (["история записей", "история"].includes(normalized)) {
+    return renderVk(userId, await conversation.history());
   }
 
   const replies = await conversation.handleText(text);
@@ -86,6 +136,7 @@ async function handleVkMessage(userId: number, text: string, payloadRaw?: string
  */
 webhookRouter.post("/vk", (req, res) => {
   const body = req.body ?? {};
+  console.log("VK webhook hit:", { type: body.type, group_id: body.group_id, has_secret: !!body.secret });
 
   if (!config.vk.groupToken || !config.vk.groupId) {
     return res.status(503).send("VK bot is not configured");
@@ -110,9 +161,26 @@ webhookRouter.post("/vk", (req, res) => {
 
   if (body.type === "message_new") {
     const message = body.object?.message;
-    if (message?.from_id) {
+    // from_id > 0 — реальный пользователь; отрицательный/нулевой — эхо исходящего сообщения
+    // самого сообщества (бота). Без этой проверки бот периодически обрабатывал свои же
+    // сообщения как пользовательский ввод, ломая состояние диалога.
+    if (message?.from_id && message.from_id > 0) {
       handleVkMessage(message.from_id, message.text ?? "", message.payload).catch((err) =>
         console.error("VK message handling failed:", err)
+      );
+    }
+  }
+
+  // Нажатие callback-кнопки — приходит отдельным типом события, без видимого сообщения в чате.
+  if (body.type === "message_event") {
+    const event = body.object;
+    if (event?.user_id && event?.event_id && event?.peer_id) {
+      vkAnswerMessageEvent(event.event_id, event.user_id, event.peer_id).catch((err) =>
+        console.error("VK sendMessageEventAnswer failed:", err)
+      );
+      const payloadRaw = typeof event.payload === "string" ? event.payload : JSON.stringify(event.payload ?? {});
+      handleVkMessage(event.user_id, "", payloadRaw).catch((err) =>
+        console.error("VK message_event handling failed:", err)
       );
     }
   }
@@ -136,7 +204,7 @@ async function renderMax(chatId: string, replies: ConversationReply[]) {
 }
 
 async function sendMaxIntro(chatId: string) {
-  await maxSendMessage(chatId, "Здравствуйте! Это бот записи на массаж.", {
+  await maxSendMessage(chatId, "💆 Здравствуйте! Это бот записи в массажный кабинет.", {
     options: [{ label: "📅 Записаться", value: "book" }],
     columns: 1,
   });
@@ -147,13 +215,19 @@ async function handleMaxMessage(chatId: string, text: string, callbackPayload?: 
 
   if (callbackPayload !== undefined) {
     if (callbackPayload === "book") return renderMax(chatId, await conversation.start());
+
+    // Маршрутизация по префиксу значения, а не по conversation.step — см. комментарий у
+    // categoryChooserReply() в bookingConversation.ts.
+    if (callbackPayload.startsWith("cat:")) return renderMax(chatId, await conversation.selectCategory(callbackPayload));
+    if (callbackPayload.startsWith("kind:")) return renderMax(chatId, await conversation.selectKind(callbackPayload));
+    if (callbackPayload.startsWith("item:")) return renderMax(chatId, await conversation.selectItem(callbackPayload));
+    if (callbackPayload.startsWith("view:")) return renderMax(chatId, await conversation.viewItem(callbackPayload));
+
     switch (conversation.step) {
-      case "choose_service":
-        return renderMax(chatId, await conversation.selectService(Number(callbackPayload)));
       case "choose_date":
         return renderMax(chatId, await conversation.selectDate(callbackPayload));
       case "choose_slot":
-        return renderMax(chatId, await conversation.selectSlot(Number(callbackPayload)));
+        return renderMax(chatId, await conversation.selectSlot(callbackPayload));
       case "confirm":
         return renderMax(chatId, await conversation.confirm(callbackPayload === "yes"));
       default:

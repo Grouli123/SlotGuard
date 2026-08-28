@@ -1,17 +1,46 @@
 import TelegramBot from "node-telegram-bot-api";
 import { config } from "../config";
+import { prisma } from "../db";
 import { registerNotifyHandlers, BookingWithRelations } from "../lib/notify";
 import { confirmBooking, rejectBooking } from "../services/slotBooking";
+import { FIRST_VISIT_DISCOUNT_PERCENT, REFERRAL_REFEREE_DISCOUNT_PERCENT } from "../lib/discounts";
 
-function formatBooking(b: BookingWithRelations): string {
+/**
+ * Подсказки по скидкам для админа — здесь нет отдельной CRM/фронтенда, решение о применении
+ * скидки администратор принимает сам по звонку, эти строки лишь напоминают, что клиент на неё
+ * может претендовать (см. lib/discounts.ts — единственный источник правил).
+ */
+async function discountHints(b: BookingWithRelations): Promise<string[]> {
+  const hints: string[] = [];
+
+  const priorBookings = await prisma.booking.count({
+    where: { clientId: b.clientId, id: { not: b.id } },
+  });
+  if (priorBookings === 0) {
+    hints.push(`🎁 Первый визит клиента — доступна скидка ${FIRST_VISIT_DISCOUNT_PERCENT}% (или «Приведи друга», не вместе)`);
+  }
+
+  const referral = await prisma.referral.findUnique({ where: { refereePhone: b.client.phone } });
+  if (referral) {
+    hints.push(
+      `👥 Приглашён(а) по «Приведи друга» от +${referral.referrerPhone} — скидка ${REFERRAL_REFEREE_DISCOUNT_PERCENT}% приглашённому`
+    );
+  }
+
+  return hints;
+}
+
+async function formatBooking(b: BookingWithRelations): Promise<string> {
   const start = new Date(b.slot.startAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
+  const hints = await discountHints(b);
   return (
     `Заявка #${b.id}\n` +
     `Клиент: ${b.client.name}\n` +
     `Телефон: ${b.client.phone}\n` +
     `Услуга: ${b.service.name}\n` +
     `Время: ${start}\n` +
-    `Канал: ${b.channel}`
+    `Канал: ${b.channel}` +
+    (hints.length ? `\n\n${hints.join("\n")}` : "")
   );
 }
 
@@ -76,7 +105,7 @@ export function startAdminBot(): TelegramBot | null {
   registerNotifyHandlers({
     onNewPendingBooking: async (booking) => {
       if (!config.adminBotChatId) return;
-      await bot.sendMessage(config.adminBotChatId, formatBooking(booking), {
+      await bot.sendMessage(config.adminBotChatId, await formatBooking(booking), {
         reply_markup: {
           inline_keyboard: [
             [

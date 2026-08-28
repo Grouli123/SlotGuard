@@ -1,3 +1,4 @@
+import { prisma } from "../db";
 import { BookingWithRelations, registerNotifyHandlers } from "./notify";
 import { telegramSendMessage } from "./telegramApi";
 import { vkSendMessage } from "./vkApi";
@@ -10,6 +11,10 @@ function bookingSummary(b: BookingWithRelations): string {
     timeStyle: "short",
   });
   return `${b.service.name}, ${start}`;
+}
+
+function timeLabel(iso: Date): string {
+  return iso.toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" });
 }
 
 async function notifyClient(b: BookingWithRelations, text: string): Promise<void> {
@@ -54,4 +59,40 @@ export function registerClientNotifications(): void {
         `⏱ Ваша запись №${b.id} автоматически отменена — вы не успели её подтвердить вовремя.\n\n${bookingSummary(b)}`
       ),
   });
+}
+
+/**
+ * Напоминание в день записи: подтверждённые записи, у которых визит сегодня и ещё не наступил,
+ * а напоминание ещё не отправлялось. Вызывается по расписанию (см. scheduler.ts) — не привязано
+ * к notify-событиям, поэтому идемпотентность обеспечивается полем reminderSentAt.
+ */
+export async function sendTodayReminders(): Promise<number> {
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayEnd = new Date(todayStart.getTime() + 24 * 60 * 60_000);
+
+  const bookings = await prisma.booking.findMany({
+    where: {
+      status: "confirmed",
+      reminderSentAt: null,
+      slot: { startAt: { gte: now, lt: todayEnd } },
+    },
+    include: { client: true, service: true, slot: true },
+  });
+
+  let sent = 0;
+  for (const booking of bookings) {
+    try {
+      await notifyClient(
+        booking,
+        `🔔 Напоминание: сегодня в ${timeLabel(booking.slot.startAt)} у вас запись на «${booking.service.name}». Ждём вас!`
+      );
+      await prisma.booking.update({ where: { id: booking.id }, data: { reminderSentAt: new Date() } });
+      sent += 1;
+    } catch (err) {
+      console.error(`Failed to send reminder for booking ${booking.id}:`, err);
+    }
+  }
+
+  return sent;
 }

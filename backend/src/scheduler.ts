@@ -1,6 +1,7 @@
 import cron from "node-cron";
 import { config } from "./config";
 import { autoCancelExpired } from "./services/slotBooking";
+import { sendTodayReminders } from "./lib/clientNotifications";
 
 export function startScheduler() {
   const minutes = Math.max(1, config.autoCancelCheckIntervalMinutes);
@@ -18,4 +19,20 @@ export function startScheduler() {
   });
 
   console.log(`Auto-cancel scheduler started (every ${minutes} min)`);
+
+  const reminderMinutes = Math.max(5, config.reminderCheckIntervalMinutes);
+  const reminderExpression = `*/${reminderMinutes} * * * *`;
+
+  cron.schedule(reminderExpression, async () => {
+    try {
+      const sent = await sendTodayReminders();
+      if (sent > 0) {
+        console.log(`Sent ${sent} same-day reminder(s)`);
+      }
+    } catch (err) {
+      console.error("Reminder scheduler run failed:", err);
+    }
+  });
+
+  console.log(`Same-day reminder scheduler started (every ${reminderMinutes} min)`);
 }

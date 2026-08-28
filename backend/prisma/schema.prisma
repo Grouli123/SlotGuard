@@ -23,20 +23,54 @@ enum Channel {
   phone
 }
 
+enum ServiceCategory {
+  manual
+  apparatus
+}
+
+enum ServiceKind {
+  single
+  complex
+}
+
+enum ReferralStatus {
+  pending
+  granted
+  denied
+}
+
 model Service {
-  id              Int      @id @default(autoincrement())
-  name            String
+  id              Int             @id @default(autoincrement())
+  name            String          @unique
   description     String?
-  durationMinutes Int      @map("duration_minutes")
-  price           Decimal  @db.Decimal(10, 2)
-  isActive        Boolean  @default(true) @map("is_active")
-  createdAt       DateTime @default(now()) @map("created_at")
-  updatedAt       DateTime @updatedAt @map("updated_at")
+  durationMinutes Int             @map("duration_minutes")
+  price           Decimal         @db.Decimal(10, 2)
+  category        ServiceCategory @default(manual)
+  kind            ServiceKind     @default(single)
+  isActive        Boolean         @default(true) @map("is_active")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
 
   bookings Booking[]
   slots    TimeSlot[]
 
   @@map("services")
+}
+
+// Учёт программы «Приведи друга»: телефон — уникальный идентификатор клиента.
+// Бонус приглашённому начисляется при регистрации записи, бонус пригласившему —
+// только после того, как приглашённый оплатил и пришёл на первую процедуру
+// (см. registerReferral/grantReferralBonus в lib/discounts.ts).
+model Referral {
+  id            Int            @id @default(autoincrement())
+  referrerPhone String         @map("referrer_phone")
+  refereePhone  String         @unique @map("referee_phone")
+  status        ReferralStatus @default(pending)
+  firstVisitAt  DateTime?      @map("first_visit_at")
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  @@index([referrerPhone])
+  @@map("referrals")
 }
 
 model Master {
@@ -89,6 +123,7 @@ model Booking {
   cancelReason    String?     @map("cancel_reason")
   expiresAt       DateTime?   @map("expires_at")
   idempotencyKey  String?     @unique @map("idempotency_key")
+  reminderSentAt  DateTime?   @map("reminder_sent_at")
 
   notifications NotificationLog[]
 

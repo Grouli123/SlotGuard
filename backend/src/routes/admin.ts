@@ -92,6 +92,8 @@ const createServiceSchema = z.object({
   description: z.string().max(1000).optional(),
   duration_minutes: z.number().int().positive(),
   price: z.number().nonnegative(),
+  category: z.enum(["manual", "apparatus"]).optional(),
+  kind: z.enum(["single", "complex"]).optional(),
 });
 
 adminRouter.post(
@@ -104,6 +106,8 @@ adminRouter.post(
         description: body.description,
         durationMinutes: body.duration_minutes,
         price: body.price,
+        category: body.category,
+        kind: body.kind,
       },
     });
     res.status(201).json(service);
@@ -115,6 +119,8 @@ const updateServiceSchema = z.object({
   description: z.string().max(1000).nullable().optional(),
   duration_minutes: z.number().int().positive().optional(),
   price: z.number().nonnegative().optional(),
+  category: z.enum(["manual", "apparatus"]).optional(),
+  kind: z.enum(["single", "complex"]).optional(),
   is_active: z.boolean().optional(),
 });
 
@@ -135,6 +141,8 @@ adminRouter.patch(
         ...(body.description !== undefined ? { description: body.description } : {}),
         ...(body.duration_minutes !== undefined ? { durationMinutes: body.duration_minutes } : {}),
         ...(body.price !== undefined ? { price: body.price } : {}),
+        ...(body.category !== undefined ? { category: body.category } : {}),
+        ...(body.kind !== undefined ? { kind: body.kind } : {}),
         ...(body.is_active !== undefined ? { isActive: body.is_active } : {}),
       },
     });

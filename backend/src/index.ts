@@ -3,6 +3,7 @@ import { config } from "./config";
 import { installProcessSafetyNet } from "./lib/processSafety";
 import { startAdminBot } from "./bots/adminBot";
 import { registerClientNotifications } from "./lib/clientNotifications";
+import { registerReferralBonusHandler } from "./lib/discounts";
 import { startScheduler } from "./scheduler";
 
 installProcessSafetyNet("core");
@@ -20,4 +21,6 @@ startAdminBot();
 // Проактивные уведомления клиенту (подтверждено/отклонено/авто-отменено) — отдельная
 // подписка на те же notify-события, не связана с процессом клиентского бота.
 registerClientNotifications();
+// Начисление бонуса пригласившему по программе «Приведи друга» — см. discounts.ts.
+registerReferralBonusHandler();
 startScheduler();

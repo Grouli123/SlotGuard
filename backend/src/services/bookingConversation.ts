@@ -3,9 +3,29 @@ import { ApiClientError, createApiClient } from "../lib/internalApiClient";
 interface Service {
   id: number;
   name: string;
+  description: string | null;
   durationMinutes: number;
   price: string;
+  category: "manual" | "apparatus";
+  kind: "single" | "complex";
 }
+
+const CATEGORY_LABELS: Record<Service["category"], string> = {
+  manual: "🤲 Ручной массаж",
+  apparatus: "⚡ Аппаратный массаж (LPG)",
+};
+
+const KIND_LABELS: Record<Service["kind"], string> = {
+  single: "📋 Отдельные услуги",
+  complex: "🎁 Комплексы (выгоднее)",
+};
+
+const PROMO_BANNER =
+  "✨ Акции сейчас:\n" +
+  "🎁 Скидка 10% на первую процедуру\n" +
+  "👯 «Приведи друга» — 15% вам, 10% приглашённому\n" +
+  "💳 Курс 5/10 сеансов — скидка до 18%\n" +
+  "🗓 «День красоты» — уточняйте у администратора";
 
 interface Slot {
   id: number;
@@ -26,15 +46,23 @@ interface BookingWithDetails {
 
 type Step =
   | "idle"
-  | "choose_service"
+  | "choose_category"
+  | "choose_kind"
+  | "choose_item"
+  | "view_item"
   | "choose_date"
   | "choose_slot"
   | "enter_name"
   | "enter_phone"
+  | "enter_referrer"
   | "confirm";
 
 interface Session {
   step: Step;
+  category?: Service["category"];
+  kind?: Service["kind"];
+  /** Категории, у которых сейчас есть хоть одна активная услуга — считается один раз в start(). */
+  availableCategories?: Service["category"][];
   serviceId?: number;
   serviceName?: string;
   /** Сдвиг окна дат от сегодня (в днях), кратен DAYS_PER_PAGE. */
@@ -43,6 +71,7 @@ interface Session {
   slot?: Slot;
   name?: string;
   phone?: string;
+  referrerPhone?: string;
   lastBookingId?: number;
   lastBookingPhone?: string;
 }
@@ -138,31 +167,148 @@ export class BookingConversation {
     if (!services.length) {
       return [{ text: "Сейчас нет доступных услуг для записи. Попробуйте позже.", edit: true }];
     }
-    this.session = { step: "choose_service" };
+    const availableCategories = Array.from(new Set(services.map((s) => s.category)));
+    this.session = { step: "choose_category", availableCategories };
+
+    // Если активна только одна категория (напр. аппаратные услуги временно отключены) —
+    // не показываем выбор из одной кнопки, сразу переходим к выбору типа.
+    if (availableCategories.length === 1) {
+      this.session.category = availableCategories[0];
+      this.session.step = "choose_kind";
+      return [{ text: PROMO_BANNER }, this.kindChooserReply(false)];
+    }
+
+    return [{ text: PROMO_BANNER }, this.categoryChooserReply(false)];
+  }
+
+  // Значения кнопок каталога (cat:/kind:/item:/view:) — с префиксом-меткой своего смысла,
+  // а не просто "manual"/"back". В VK (и потенциально в других каналах) старые inline-клавиатуры
+  // остаются нажимаемыми и после того, как диалог ушёл на следующий шаг — если бы диспетчер
+  // канала маршрутизировал тап по conversation.step, а не по префиксу самой кнопки, нажатие на
+  // старую кнопку категории после перехода на шаг карточки услуги ловилось бы как selectItem()
+  // и превращало "manual"/"apparatus" в NaN → "Эта позиция больше недоступна". Префикс убирает
+  // зависимость маршрутизации от текущего шага: кнопка сама говорит, какой метод её обрабатывает.
+  // Показываем кнопкой только категории, где сейчас есть хоть одна активная услуга — так
+  // отключение целой категории (см. category:apparatus, isActive:false) убирает её из меню
+  // само, без отдельного флага "на паузе" в коде.
+  private categoryChooserReply(edit: boolean): ConversationReply {
+    const available = this.session.availableCategories ?? ["manual", "apparatus"];
+    return {
+      text: "Какой массаж вас интересует?",
+      rows: available.map((cat) => [{ label: CATEGORY_LABELS[cat], value: `cat:${cat}` }]),
+      edit,
+    };
+  }
+
+  /** Шаг 1 → 2: выбрана категория (ручной/аппаратный) — предлагаем тип: услуги или комплексы. */
+  async selectCategory(raw: string): Promise<ConversationReply[]> {
+    const value = raw.replace(/^cat:/, "");
+    const available = this.session.availableCategories ?? ["manual", "apparatus"];
+    if (!available.includes(value as Service["category"])) {
+      this.session.step = "choose_category";
+      return [this.categoryChooserReply(true)];
+    }
+    this.session.category = value as Service["category"];
+    this.session.step = "choose_kind";
+    return [this.kindChooserReply(true)];
+  }
+
+  private kindChooserReply(edit: boolean): ConversationReply {
+    return {
+      text: `${CATEGORY_LABELS[this.session.category!]}. Что смотрим?`,
+      rows: [
+        [{ label: KIND_LABELS.single, value: "kind:single" }],
+        [{ label: KIND_LABELS.complex, value: "kind:complex" }],
+        [{ label: "◀ Назад", value: "kind:back" }],
+      ],
+      edit,
+    };
+  }
+
+  /** Шаг 2 → 3: выбран тип (услуги/комплексы) — показываем список позиций категории. */
+  async selectKind(raw: string): Promise<ConversationReply[]> {
+    const value = raw.replace(/^kind:/, "");
+    if (value === "back") {
+      this.session.step = "choose_category";
+      return [this.categoryChooserReply(true)];
+    }
+    if (value !== "single" && value !== "complex") {
+      this.session.step = "choose_kind";
+      return [this.kindChooserReply(true)];
+    }
+    this.session.kind = value;
+    this.session.step = "choose_item";
+    return [await this.itemListReply(true)];
+  }
+
+  private async itemListReply(edit: boolean): Promise<ConversationReply> {
+    const services = await this.api.get<Service[]>("/services");
+    const items = services.filter((s) => s.category === this.session.category && s.kind === this.session.kind);
+
+    // По 4 кнопки в ряд — при 2 в ряд (7 рядов на 14 услуг + "Назад") VK всё равно
+    // отклонял клавиатуру ("buttons contain too much rows"): лимит на число рядов у
+    // inline-клавиатур VK строже, чем у обычных. 4 в ряд держит даже самую длинную
+    // категорию (14 услуг) в пределах 5 рядов.
+    const itemOptions: Option[] = items.map((s) => ({ label: `${s.name} — ${s.price} ₽`, value: `item:${s.id}` }));
+    const rows: Option[][] = [];
+    for (let i = 0; i < itemOptions.length; i += 4) rows.push(itemOptions.slice(i, i + 4));
+    rows.push([{ label: "◀ Назад", value: "item:back" }]);
+
+    return {
+      text: items.length
+        ? `${CATEGORY_LABELS[this.session.category!]} · ${KIND_LABELS[this.session.kind!]}\nВыберите позицию, чтобы прочитать подробности:`
+        : "В этой категории пока нет позиций.",
+      rows,
+      edit,
+    };
+  }
+
+  /** Шаг 3 → карточка: выбрана конкретная позиция — показываем полное описание и кнопку записи. */
+  async selectItem(raw: string): Promise<ConversationReply[]> {
+    const value = raw.replace(/^item:/, "");
+    if (value === "back") {
+      this.session.step = "choose_kind";
+      return [this.kindChooserReply(true)];
+    }
+
+    const serviceId = Number(value);
+    const services = await this.api.get<Service[]>("/services");
+    const service = services.find((s) => s.id === serviceId);
+    if (!service) {
+      // Устаревшая/чужого шага кнопка — мягко возвращаем к списку вместо ошибки в пустоту.
+      this.session.step = "choose_item";
+      return [{ text: "Эта позиция больше недоступна, вот актуальный список:", edit: true }, await this.itemListReply(false)];
+    }
+
+    this.session.serviceId = service.id;
+    this.session.serviceName = service.name;
+    this.session.step = "view_item";
+
+    const kindTag = service.kind === "complex" ? " 🎁 (комплекс)" : "";
     return [
       {
-        text: "Выберите услугу:",
-        options: services.map((s) => ({
-          label: `${s.name} — ${s.durationMinutes} мин, ${s.price} ₽`,
-          value: String(s.id),
-        })),
-        columns: 1,
+        text:
+          `${service.name}${kindTag}\n` +
+          `${service.durationMinutes} мин · ${service.price} ₽\n\n` +
+          (service.description ?? ""),
+        rows: [
+          [{ label: "✅ Записаться", value: "view:book" }],
+          [{ label: "◀ К списку", value: "view:back" }],
+        ],
         edit: true,
       },
     ];
   }
 
-  async selectService(serviceId: number): Promise<ConversationReply[]> {
-    const services = await this.api.get<Service[]>("/services");
-    const service = services.find((s) => s.id === serviceId);
-    if (!service) {
-      return [{ text: "Эта услуга больше недоступна. Нажмите «Записаться», чтобы начать заново.", edit: true }];
+  /** Карточка → запись или назад к списку позиций той же категории/типа. */
+  async viewItem(raw: string): Promise<ConversationReply[]> {
+    const value = raw.replace(/^view:/, "");
+    if (value === "back") {
+      this.session.step = "choose_item";
+      return [await this.itemListReply(true)];
     }
 
-    this.session.serviceId = service.id;
-    this.session.serviceName = service.name;
     this.session.step = "choose_date";
-
     return this.buildDateStripReply(0, true);
   }
 
@@ -177,24 +323,31 @@ export class BookingConversation {
       `/availability?from=${formatLocalDate(from)}&to=${formatLocalDate(to)}&service_id=${this.session.serviceId}`
     );
 
+    // Показываем кнопками только дни со свободными слотами — недоступные дни просто
+    // не выводим (не крестиком), чтобы не засорять клавиатуру.
     const dayButtons: Option[] = [];
     for (let i = 0; i < DAYS_PER_PAGE; i++) {
       const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + i);
       const dateStr = formatLocalDate(d);
       const hasSlots = (availability[dateStr] ?? 0) > 0;
+      if (!hasSlots) continue;
       const label = `${WEEKDAYS_SHORT[d.getDay()]} ${d.getDate()}`;
-      dayButtons.push(hasSlots ? { label, value: dateStr } : { label: `${label} ✕`, value: "noop" });
+      dayButtons.push({ label, value: dateStr });
     }
 
     const rows: Option[][] = [];
     for (let i = 0; i < dayButtons.length; i += 4) rows.push(dayButtons.slice(i, i + 4));
 
-    rows.push([
-      offset > 0 ? { label: "◀ Назад", value: `page:${offset - DAYS_PER_PAGE}` } : { label: " ", value: "noop" },
-      { label: "Вперёд ▶", value: `page:${offset + DAYS_PER_PAGE}` },
-    ]);
+    const navRow: Option[] = [];
+    if (offset > 0) navRow.push({ label: "◀ Назад", value: `page:${offset - DAYS_PER_PAGE}` });
+    navRow.push({ label: "Вперёд ▶", value: `page:${offset + DAYS_PER_PAGE}` });
+    rows.push(navRow);
 
-    return [{ text: "Выберите дату:", rows, edit }];
+    const text = dayButtons.length
+      ? "Выберите дату:"
+      : "На эту неделю свободных дат нет — посмотрите следующую:";
+
+    return [{ text, rows, edit }];
   }
 
   async selectDate(value: string): Promise<ConversationReply[]> {
@@ -219,17 +372,27 @@ export class BookingConversation {
       ];
     }
 
+    const timeOptions = slots.map((s) => ({ label: timeLabel(s.startAt), value: String(s.id) }));
+    const timeRows: Option[][] = [];
+    for (let i = 0; i < timeOptions.length; i += 3) timeRows.push(timeOptions.slice(i, i + 3));
+    timeRows.push([{ label: "◀ Назад к датам", value: "back" }]);
+
     return [
       {
         text: `Свободное время на ${dateLabel(value)}:`,
-        options: slots.map((s) => ({ label: timeLabel(s.startAt), value: String(s.id) })),
-        columns: 3,
+        rows: timeRows,
         edit: true,
       },
     ];
   }
 
-  async selectSlot(slotId: number): Promise<ConversationReply[]> {
+  async selectSlot(value: string): Promise<ConversationReply[]> {
+    if (value === "back") {
+      this.session.step = "choose_date";
+      return this.buildDateStripReply(this.session.dateOffset ?? 0, true);
+    }
+
+    const slotId = Number(value);
     const slots = await this.api.get<Slot[]>(
       `/slots?date=${this.session.date}&service_id=${this.session.serviceId}`
     );
@@ -259,25 +422,50 @@ export class BookingConversation {
     }
 
     this.session.phone = trimmed;
-    this.session.step = "confirm";
-
-    const s = this.session;
+    this.session.step = "enter_referrer";
     return [
       {
         text:
-          `Проверьте данные записи:\n\n` +
-          `Услуга: ${s.serviceName}\n` +
-          `Время: ${dateLabel(s.date!)} ${timeLabel(s.slot!.startAt)}\n` +
-          `Имя: ${s.name}\n` +
-          `Телефон: ${s.phone}\n\n` +
-          `Подтверждаете?`,
-        options: [
-          { label: "✅ Подтвердить", value: "yes" },
-          { label: "❌ Отмена", value: "no" },
-        ],
-        columns: 2,
+          "👯 Вас пригласили по программе «Приведи друга»? Если да — укажите номер телефона того, " +
+          "кто вас пригласил (скидка 10% на первую процедуру вам). Если нет — отправьте «-».",
       },
     ];
+  }
+
+  /** Необязательный шаг программы «Приведи друга» — телефон пригласившего или «-» для пропуска. */
+  async provideReferrerPhone(text: string): Promise<ConversationReply[]> {
+    const trimmed = text.trim();
+    const skip = ["-", "нет", "no", "skip", "пропустить"].includes(trimmed.toLowerCase());
+
+    if (!skip) {
+      if (!PHONE_RE.test(trimmed)) {
+        return [
+          { text: "Не похоже на номер телефона. Укажите номер того, кто вас пригласил, или отправьте «-», чтобы пропустить." },
+        ];
+      }
+      this.session.referrerPhone = trimmed;
+    }
+
+    this.session.step = "confirm";
+    return [this.buildConfirmReply()];
+  }
+
+  private buildConfirmReply(): ConversationReply {
+    const s = this.session;
+    return {
+      text:
+        `📝 Проверьте данные записи:\n\n` +
+        `💆 Услуга: ${s.serviceName}\n` +
+        `🕒 Время: ${dateLabel(s.date!)} ${timeLabel(s.slot!.startAt)}\n` +
+        `👤 Имя: ${s.name}\n` +
+        `📱 Телефон: ${s.phone}\n\n` +
+        `Подтверждаете?`,
+      options: [
+        { label: "✅ Подтвердить", value: "yes" },
+        { label: "❌ Отмена", value: "no" },
+      ],
+      columns: 2,
+    };
   }
 
   // Одноразовая клавиатура запроса телефона (см. requestContact в providePhone) заменяет
@@ -303,6 +491,7 @@ export class BookingConversation {
         slot_id: s.slot!.id,
         client_name: s.name,
         client_phone: s.phone,
+        referrer_phone: s.referrerPhone,
         idempotency_key: `${this.externalId}-${s.slot!.id}`,
         ...this.externalIdField(),
       });
@@ -312,7 +501,7 @@ export class BookingConversation {
       return [
         {
           text:
-            `Заявка №${booking.id} принята! Мы позвоним вам на ${s.phone} для подтверждения записи.\n\n` +
+            `✅ Заявка №${booking.id} принята! Мы позвоним вам на ${s.phone} для подтверждения записи.\n\n` +
             `Посмотреть её можно в «Активные записи».`,
           edit: true,
         },
@@ -397,6 +586,7 @@ export class BookingConversation {
   async handleText(text: string): Promise<ConversationReply[] | null> {
     if (this.session.step === "enter_name") return this.provideName(text);
     if (this.session.step === "enter_phone") return this.providePhone(text);
+    if (this.session.step === "enter_referrer") return this.provideReferrerPhone(text);
     return null;
   }
 }

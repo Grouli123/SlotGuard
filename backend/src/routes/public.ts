@@ -76,6 +76,7 @@ const createBookingSchema = z.object({
   telegram_id: z.string().optional(),
   vk_id: z.string().optional(),
   max_id: z.string().optional(),
+  referrer_phone: z.string().min(5).max(30).optional(),
   idempotency_key: z.string().max(100).optional(),
   turnstile_token: z.string().optional(),
   policy_accepted: z.boolean().optional(),
@@ -107,6 +108,7 @@ publicRouter.post(
       telegramId: body.telegram_id,
       vkId: body.vk_id,
       maxId: body.max_id,
+      referrerPhone: body.referrer_phone,
       idempotencyKey,
       policyAccepted: body.policy_accepted,
     });

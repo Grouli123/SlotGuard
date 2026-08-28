@@ -115,7 +115,7 @@ export function startClientBot(): TelegramBot | null {
   async function sendIntro(chatId: number) {
     await bot.sendMessage(
       chatId,
-      "Здравствуйте! Это бот записи на массаж. Нажмите «Записаться», чтобы выбрать услугу и время.",
+      "💆 Здравствуйте! Это бот записи в массажный кабинет.\nНажмите «📅 Записаться», чтобы выбрать услугу и время.",
       { reply_markup: PERSISTENT_KEYBOARD }
     );
   }
@@ -151,13 +151,20 @@ export function startClientBot(): TelegramBot | null {
         return render(chatId, await conversation.cancelBooking(bookingId), editTarget);
       }
 
+      // Маршрутизация кнопок каталога по префиксу значения, а не по conversation.step —
+      // см. комментарий у categoryChooserReply() в bookingConversation.ts: старая клавиатура
+      // остаётся нажимаемой и после того, как диалог ушёл дальше, и step-based роутинг в этом
+      // случае ловил бы тап не тем обработчиком.
+      if (query.data.startsWith("cat:")) return render(chatId, await conversation.selectCategory(query.data), editTarget);
+      if (query.data.startsWith("kind:")) return render(chatId, await conversation.selectKind(query.data), editTarget);
+      if (query.data.startsWith("item:")) return render(chatId, await conversation.selectItem(query.data), editTarget);
+      if (query.data.startsWith("view:")) return render(chatId, await conversation.viewItem(query.data), editTarget);
+
       switch (conversation.step) {
-        case "choose_service":
-          return render(chatId, await conversation.selectService(Number(query.data)), editTarget);
         case "choose_date":
           return render(chatId, await conversation.selectDate(query.data), editTarget);
         case "choose_slot":
-          return render(chatId, await conversation.selectSlot(Number(query.data)), editTarget);
+          return render(chatId, await conversation.selectSlot(query.data), editTarget);
         case "confirm":
           return render(chatId, await conversation.confirm(query.data === "yes"), editTarget);
         default:

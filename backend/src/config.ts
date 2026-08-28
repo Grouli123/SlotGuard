@@ -39,6 +39,10 @@ export const config = {
   maxPendingBookingsPerPhone: Number(
     process.env.MAX_PENDING_BOOKINGS_PER_PHONE ?? 2
   ),
+  // Как часто проверять, кому сегодня пора напомнить о записи (см. lib/clientNotifications.ts).
+  reminderCheckIntervalMinutes: Number(
+    process.env.REMINDER_CHECK_INTERVAL_MINUTES ?? 60
+  ),
 
   adminBotToken: process.env.ADMIN_BOT_TOKEN,
   adminBotChatId: process.env.ADMIN_BOT_CHAT_ID,

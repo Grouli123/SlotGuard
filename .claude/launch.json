@@ -2,15 +2,22 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "admin-dev",
+      "name": "backend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--prefix", "backend"],
+      "port": 3000
+    },
+    {
+      "name": "site-static",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["-y", "http-server", "site", "-p", "8081", "-c-1"],
+      "port": 8081
+    },
+    {
+      "name": "admin",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "--prefix", "admin"],
       "port": 5173
-    },
-    {
-      "name": "backend",
-      "url": "http://localhost:3000",
-      "port": 3000
     }
   ]
 }

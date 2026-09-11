@@ -21,6 +21,7 @@ export interface Client {
   phone: string;
 }
 
+/** Окно доступности мастера — фон дня (открыто/заблокировано), НЕ бронируемая ячейка. */
 export interface TimeSlot {
   id: number;
   masterId: number;
@@ -28,15 +29,13 @@ export interface TimeSlot {
   startAt: string;
   endAt: string;
   status: SlotStatus;
-  serviceId: number | null;
-  service?: Service | null;
-  booking?: Booking | null;
 }
 
 export interface Booking {
   id: number;
-  slotId: number;
-  slot?: TimeSlot;
+  masterId: number;
+  startAt: string;
+  endAt: string;
   clientId: number;
   client?: Client;
   serviceId: number;

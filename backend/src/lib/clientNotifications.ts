@@ -5,7 +5,7 @@ import { vkSendMessage } from "./vkApi";
 import { maxSendMessage } from "./maxApi";
 
 function bookingSummary(b: BookingWithRelations): string {
-  const start = new Date(b.slot.startAt).toLocaleString("ru-RU", {
+  const start = new Date(b.startAt).toLocaleString("ru-RU", {
     timeZone: "Europe/Moscow",
     dateStyle: "short",
     timeStyle: "short",
@@ -75,9 +75,9 @@ export async function sendTodayReminders(): Promise<number> {
     where: {
       status: "confirmed",
       reminderSentAt: null,
-      slot: { startAt: { gte: now, lt: todayEnd } },
+      startAt: { gte: now, lt: todayEnd },
     },
-    include: { client: true, service: true, slot: true },
+    include: { client: true, service: true },
   });
 
   let sent = 0;
@@ -85,7 +85,7 @@ export async function sendTodayReminders(): Promise<number> {
     try {
       await notifyClient(
         booking,
-        `🔔 Напоминание: сегодня в ${timeLabel(booking.slot.startAt)} у вас запись на «${booking.service.name}». Ждём вас!`
+        `🔔 Напоминание: сегодня в ${timeLabel(booking.startAt)} у вас запись на «${booking.service.name}». Ждём вас!`
       );
       await prisma.booking.update({ where: { id: booking.id }, data: { reminderSentAt: new Date() } });
       sent += 1;

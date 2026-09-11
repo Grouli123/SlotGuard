@@ -52,7 +52,6 @@ model Service {
   updatedAt       DateTime        @updatedAt @map("updated_at")
 
   bookings Booking[]
-  slots    TimeSlot[]
 
   @@map("services")
 }
@@ -79,11 +78,17 @@ model Master {
   phone    String?
   isActive Boolean @default(true) @map("is_active")
 
-  slots TimeSlot[]
+  slots    TimeSlot[]
+  bookings Booking[]
 
   @@map("masters")
 }
 
+// Окно доступности мастера на день (НЕ бронируемая ячейка — это фон, на котором бронь
+// занимает произвольный интервал времени). Статус относится только к самому окну:
+// free — открыто для записи, blocked_manual — закрыто админом (обед/выходной).
+// Пересечения с активными бронями проверяются на лету (см. assertSlotAvailable в
+// slotBooking.ts), поэтому окно не меняет статус при бронировании.
 model TimeSlot {
   id                Int       @id @default(autoincrement())
   masterId          Int       @map("master_id")
@@ -91,25 +96,22 @@ model TimeSlot {
   startAt           DateTime  @map("start_at")
   endAt             DateTime  @map("end_at")
   status            SlotStatus @default(free)
-  serviceId         Int?      @map("service_id")
-  service           Service?  @relation(fields: [serviceId], references: [id])
   createdByChannel  Channel?  @map("created_by_channel")
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
-  // Слот за свою жизнь может побывать в нескольких записях (после отмены — свободен и
-  // бронируется снова), поэтому связь 1:многие, а не 1:1 — см. миграцию drop_booking_slot_unique.
-  bookings Booking[]
-
-  @@unique([masterId, startAt])
-  @@index([startAt, status])
+  @@index([masterId, startAt])
   @@map("time_slots")
 }
 
 model Booking {
   id              Int         @id @default(autoincrement())
-  slotId          Int         @map("slot_id")
-  slot            TimeSlot    @relation(fields: [slotId], references: [id])
+  masterId        Int         @map("master_id")
+  master          Master      @relation(fields: [masterId], references: [id])
+  // Фактическое время процедуры (то, что видит клиент). Буферы (переодевание, душ,
+  // отдых) в БД не хранятся — считаются на лету из config при проверке пересечений.
+  startAt         DateTime    @map("start_at")
+  endAt           DateTime    @map("end_at")
   clientId        Int         @map("client_id")
   client          Client      @relation(fields: [clientId], references: [id])
   serviceId       Int         @map("service_id")
@@ -127,7 +129,7 @@ model Booking {
 
   notifications NotificationLog[]
 
-  @@index([slotId])
+  @@index([masterId, status, startAt])
   @@index([status])
   @@index([expiresAt])
   @@map("bookings")

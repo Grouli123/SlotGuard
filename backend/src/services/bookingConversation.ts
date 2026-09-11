@@ -28,7 +28,6 @@ const PROMO_BANNER =
   "🗓 «День красоты» — уточняйте у администратора";
 
 interface Slot {
-  id: number;
   startAt: string;
 }
 
@@ -41,7 +40,7 @@ interface BookingWithDetails {
   id: number;
   status: "free" | "pending_confirmation" | "confirmed" | "blocked_manual" | "cancelled";
   service: { name: string };
-  slot: { startAt: string };
+  startAt: string;
 }
 
 type Step =
@@ -129,9 +128,9 @@ function timeLabel(iso: string): string {
 }
 
 function formatBookingLine(b: BookingWithDetails): string {
-  const d = new Date(b.slot.startAt);
+  const d = new Date(b.startAt);
   const dateStr = formatLocalDate(d);
-  return `№${b.id} — ${b.service.name}, ${dateLabel(dateStr)} ${timeLabel(b.slot.startAt)} — ${STATUS_LABELS[b.status] ?? b.status}`;
+  return `№${b.id} — ${b.service.name}, ${dateLabel(dateStr)} ${timeLabel(b.startAt)} — ${STATUS_LABELS[b.status] ?? b.status}`;
 }
 
 /**
@@ -162,23 +161,32 @@ export class BookingConversation {
     return this.session.step;
   }
 
+  /** Сначала дата (весь день просто открыт или закрыт — без привязки к услуге), а какую
+   * услугу выбрать клиент решает уже после того, как увидел, что день свободен. */
   async start(): Promise<ConversationReply[]> {
+    this.session = { step: "choose_date" };
+    return [{ text: PROMO_BANNER }, ...(await this.buildDateStripReply(0, false))];
+  }
+
+  /** Дата уже выбрана (selectDate) — показываем каталог услуг, чтобы клиент решил, на что записаться. */
+  private async beginCatalog(): Promise<ConversationReply[]> {
     const services = await this.api.get<Service[]>("/services");
     if (!services.length) {
       return [{ text: "Сейчас нет доступных услуг для записи. Попробуйте позже.", edit: true }];
     }
     const availableCategories = Array.from(new Set(services.map((s) => s.category)));
-    this.session = { step: "choose_category", availableCategories };
+    this.session.availableCategories = availableCategories;
 
     // Если активна только одна категория (напр. аппаратные услуги временно отключены) —
     // не показываем выбор из одной кнопки, сразу переходим к выбору типа.
     if (availableCategories.length === 1) {
       this.session.category = availableCategories[0];
       this.session.step = "choose_kind";
-      return [{ text: PROMO_BANNER }, this.kindChooserReply(false)];
+      return [this.kindChooserReply(true)];
     }
 
-    return [{ text: PROMO_BANNER }, this.categoryChooserReply(false)];
+    this.session.step = "choose_category";
+    return [this.categoryChooserReply(true)];
   }
 
   // Значения кнопок каталога (cat:/kind:/item:/view:) — с префиксом-меткой своего смысла,
@@ -195,14 +203,21 @@ export class BookingConversation {
     const available = this.session.availableCategories ?? ["manual", "apparatus"];
     return {
       text: "Какой массаж вас интересует?",
-      rows: available.map((cat) => [{ label: CATEGORY_LABELS[cat], value: `cat:${cat}` }]),
+      rows: [
+        ...available.map((cat) => [{ label: CATEGORY_LABELS[cat], value: `cat:${cat}` }]),
+        [{ label: "◀ Назад к датам", value: "cat:back" }],
+      ],
       edit,
     };
   }
 
-  /** Шаг 1 → 2: выбрана категория (ручной/аппаратный) — предлагаем тип: услуги или комплексы. */
+  /** Шаг: выбрана категория (ручной/аппаратный) — предлагаем тип: услуги или комплексы. */
   async selectCategory(raw: string): Promise<ConversationReply[]> {
     const value = raw.replace(/^cat:/, "");
+    if (value === "back") {
+      this.session.step = "choose_date";
+      return this.buildDateStripReply(this.session.dateOffset ?? 0, true);
+    }
     const available = this.session.availableCategories ?? ["manual", "apparatus"];
     if (!available.includes(value as Service["category"])) {
       this.session.step = "choose_category";
@@ -300,7 +315,7 @@ export class BookingConversation {
     ];
   }
 
-  /** Карточка → запись или назад к списку позиций той же категории/типа. */
+  /** Карточка → запись (дата уже выбрана раньше — сразу к свободному времени) или назад к списку. */
   async viewItem(raw: string): Promise<ConversationReply[]> {
     const value = raw.replace(/^view:/, "");
     if (value === "back") {
@@ -308,10 +323,11 @@ export class BookingConversation {
       return [await this.itemListReply(true)];
     }
 
-    this.session.step = "choose_date";
-    return this.buildDateStripReply(0, true);
+    this.session.step = "choose_slot";
+    return [await this.buildSlotListReply(true)];
   }
 
+  /** Дата-независимая от услуги лента: показывает только дни, где вообще есть открытые окна. */
   private async buildDateStripReply(offset: number, edit: boolean): Promise<ConversationReply[]> {
     this.session.dateOffset = offset;
 
@@ -319,18 +335,17 @@ export class BookingConversation {
     const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset);
     const to = new Date(from.getFullYear(), from.getMonth(), from.getDate() + DAYS_PER_PAGE);
 
-    const availability = await this.api.get<Record<string, number>>(
-      `/availability?from=${formatLocalDate(from)}&to=${formatLocalDate(to)}&service_id=${this.session.serviceId}`
+    const availability = await this.api.get<Record<string, boolean>>(
+      `/availability-days?from=${formatLocalDate(from)}&to=${formatLocalDate(to)}`
     );
 
-    // Показываем кнопками только дни со свободными слотами — недоступные дни просто
-    // не выводим (не крестиком), чтобы не засорять клавиатуру.
+    // Показываем кнопками только дни, где вообще есть открытое окно — недоступные дни
+    // просто не выводим (не крестиком), чтобы не засорять клавиатуру.
     const dayButtons: Option[] = [];
     for (let i = 0; i < DAYS_PER_PAGE; i++) {
       const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + i);
       const dateStr = formatLocalDate(d);
-      const hasSlots = (availability[dateStr] ?? 0) > 0;
-      if (!hasSlots) continue;
+      if (!availability[dateStr]) continue;
       const label = `${WEEKDAYS_SHORT[d.getDay()]} ${d.getDate()}`;
       dayButtons.push({ label, value: dateStr });
     }
@@ -344,12 +359,13 @@ export class BookingConversation {
     rows.push(navRow);
 
     const text = dayButtons.length
-      ? "Выберите дату:"
+      ? "На какой день хотите записаться?"
       : "На эту неделю свободных дат нет — посмотрите следующую:";
 
     return [{ text, rows, edit }];
   }
 
+  /** Дата уже выбрана — теперь клиент решает, на какую услугу. */
   async selectDate(value: string): Promise<ConversationReply[]> {
     if (value === "noop") return [];
 
@@ -360,45 +376,46 @@ export class BookingConversation {
 
     // value — выбранная дата YYYY-MM-DD
     this.session.date = value;
-    this.session.step = "choose_slot";
+    return this.beginCatalog();
+  }
 
-    const slots = await this.api.get<Slot[]>(`/slots?date=${value}&service_id=${this.session.serviceId}`);
+  /** Свободное время на уже выбранную дату+услугу (буферы уже учтены на бэкенде). */
+  private async buildSlotListReply(edit: boolean): Promise<ConversationReply> {
+    const slots = await this.api.get<Slot[]>(
+      `/slots?date=${this.session.date}&service_id=${this.session.serviceId}`
+    );
     if (!slots.length) {
-      // Редкая гонка: слоты закончились между отрисовкой ленты дат и кликом.
-      this.session.step = "choose_date";
-      return [
-        { text: "На эту дату только что раскупили все слоты. Выберите другую:" },
-        ...(await this.buildDateStripReply(this.session.dateOffset ?? 0, false)),
-      ];
+      // Редкая гонка: время закончилось между выбором услуги и отрисовкой списка.
+      return { text: "На эту дату для этой услуги свободного времени не осталось. Выберите другую услугу или дату.", edit };
     }
 
-    const timeOptions = slots.map((s) => ({ label: timeLabel(s.startAt), value: String(s.id) }));
+    const timeOptions = slots.map((s) => ({ label: timeLabel(s.startAt), value: s.startAt }));
     const timeRows: Option[][] = [];
     for (let i = 0; i < timeOptions.length; i += 3) timeRows.push(timeOptions.slice(i, i + 3));
-    timeRows.push([{ label: "◀ Назад к датам", value: "back" }]);
+    timeRows.push([{ label: "◀ Назад к услугам", value: "back" }]);
 
-    return [
-      {
-        text: `Свободное время на ${dateLabel(value)}:`,
-        rows: timeRows,
-        edit: true,
-      },
-    ];
+    return {
+      text: `Свободное время на ${dateLabel(this.session.date!)}:`,
+      rows: timeRows,
+      edit,
+    };
   }
 
   async selectSlot(value: string): Promise<ConversationReply[]> {
     if (value === "back") {
-      this.session.step = "choose_date";
-      return this.buildDateStripReply(this.session.dateOffset ?? 0, true);
+      this.session.step = "choose_item";
+      return [await this.itemListReply(true)];
     }
 
-    const slotId = Number(value);
     const slots = await this.api.get<Slot[]>(
       `/slots?date=${this.session.date}&service_id=${this.session.serviceId}`
     );
-    const slot = slots.find((s) => s.id === slotId);
+    const slot = slots.find((s) => s.startAt === value);
     if (!slot) {
-      return [{ text: "Это время уже заняли. Пожалуйста, выберите другое." }, ...(await this.selectDate(this.session.date!))];
+      return [
+        { text: "Это время уже заняли. Пожалуйста, выберите другое." },
+        await this.buildSlotListReply(false),
+      ];
     }
 
     this.session.slot = slot;
@@ -488,11 +505,11 @@ export class BookingConversation {
     try {
       const booking = await this.api.post<Booking>("/bookings", {
         service_id: s.serviceId,
-        slot_id: s.slot!.id,
+        start_at: s.slot!.startAt,
         client_name: s.name,
         client_phone: s.phone,
         referrer_phone: s.referrerPhone,
-        idempotency_key: `${this.externalId}-${s.slot!.id}`,
+        idempotency_key: `${this.externalId}-${s.serviceId}-${s.slot!.startAt}`,
         ...this.externalIdField(),
       });
 
@@ -509,7 +526,8 @@ export class BookingConversation {
       ];
     } catch (err) {
       if (err instanceof ApiClientError && err.code === "SLOT_TAKEN") {
-        return [{ text: "Это время только что заняли. Выберите другое:", edit: true }, ...(await this.selectDate(s.date!))];
+        this.session.step = "choose_slot";
+        return [{ text: "Это время только что заняли. Выберите другое:", edit: true }, await this.buildSlotListReply(false)];
       }
       if (err instanceof ApiClientError && err.code === "TOO_MANY_PENDING") {
         this.session = { step: "idle" };

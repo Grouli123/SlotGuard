@@ -81,7 +81,7 @@ export function RequestsPage() {
                 <a href={`tel:${b.client?.phone}`}>{b.client?.phone}</a>
               </div>
               <div className="muted">
-                {b.service?.name} · {b.slot && formatDateTime(b.slot.startAt)}
+                {b.service?.name} · {formatDateTime(b.startAt)}
               </div>
               {b.expiresAt && (
                 <div className="muted">Авто-отмена, если не подтвердить до {formatDateTime(b.expiresAt)}</div>

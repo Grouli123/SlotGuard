@@ -26,8 +26,13 @@
   }
 
   function todayISO() {
+    // Локальная дата, не toISOString() — та конвертирует в UTC и может сместить дату
+    // на день назад в российских часовых поясах (ночью/рано утром).
     const d = new Date();
-    return d.toISOString().slice(0, 10);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
   }
 
   function formatTime(iso) {
@@ -120,8 +125,8 @@
 
       this.root.appendChild(el("h3", {}, [document.createTextNode("Онлайн-запись")]));
       this.root.appendChild(this.messageEl);
-      this.root.appendChild(el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Услуга")]), this.serviceSelect]));
       this.root.appendChild(el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Дата")]), this.dateInput]));
+      this.root.appendChild(el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Услуга")]), this.serviceSelect]));
       this.root.appendChild(this.slotsContainer);
       this.root.appendChild(this.formSection);
     }
@@ -226,12 +231,12 @@
           headers: { "X-Csrf-Token": csrf_token },
           body: {
             service_id: Number(this.serviceSelect.value),
-            slot_id: this.selectedSlot.id,
+            start_at: this.selectedSlot.startAt,
             client_name: this.nameInput.value.trim(),
             client_phone: this.phoneInput.value.trim(),
             policy_accepted: true,
             turnstile_token: this.turnstileToken || undefined,
-            idempotency_key: `${this.selectedSlot.id}-${Date.now()}`,
+            idempotency_key: `${this.serviceSelect.value}-${this.selectedSlot.startAt}`,
           },
         });
 
@@ -242,8 +247,8 @@
         this.formSection.classList.add("sg-hidden");
         this.loadSlots();
       } catch (err) {
-        if (err.code === "SLOT_TAKEN") {
-          this.showMessage("Этот слот только что заняли. Выберите другое время.", "error");
+        if (err.code === "SLOT_TAKEN" || err.code === "OUTSIDE_AVAILABILITY") {
+          this.showMessage("Это время только что заняли. Выберите другое.", "error");
           this.loadSlots();
         } else if (err.code === "TOO_MANY_PENDING") {
           this.showMessage("У вас уже есть неподтверждённые заявки. Дождитесь звонка администратора.", "error");

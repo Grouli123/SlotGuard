@@ -12,9 +12,10 @@ import {
   cancelBookingByClient,
   cancelBookingByExternalId,
   createClientBooking,
-  getAvailability,
+  getAvailabilityCounts,
+  getAvailabilityDayFlags,
   listClientBookings,
-  listFreeSlots,
+  findAvailableStartTimes,
 } from "../services/slotBooking";
 
 export const publicRouter = Router();
@@ -36,17 +37,17 @@ publicRouter.get("/csrf-token", (req, res) => {
 
 const slotsQuerySchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  service_id: z.coerce.number().int().positive().optional(),
+  service_id: z.coerce.number().int().positive(),
 });
 
+// Свободные времена начала процедуры на дату под конкретную услугу (с учётом буферов
+// переодевания/душа/отдыха) — не предгенерированные ячейки, а посчитанные на лету.
 publicRouter.get(
   "/slots",
   asyncHandler(async (req, res) => {
     const { date, service_id } = slotsQuerySchema.parse(req.query);
-    const from = new Date(`${date}T00:00:00`);
-    const to = new Date(from.getTime() + 24 * 60 * 60_000);
-    const slots = await listFreeSlots({ from, to, serviceId: service_id });
-    res.json(slots);
+    const starts = await findAvailableStartTimes({ date, serviceId: service_id });
+    res.json(starts.map((startAt) => ({ startAt: startAt.toISOString() })));
   })
 );
 
@@ -63,14 +64,32 @@ publicRouter.get(
     const { from, to, service_id } = availabilityQuerySchema.parse(req.query);
     const fromDate = new Date(`${from}T00:00:00`);
     const toDate = new Date(`${to}T00:00:00`);
-    const availability = await getAvailability({ from: fromDate, to: toDate, serviceId: service_id });
+    const availability = await getAvailabilityCounts({ from: fromDate, to: toDate, serviceId: service_id });
     res.json(availability);
+  })
+);
+
+const availabilityDaysQuerySchema = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
+// Какие дни вообще открыты для записи, без привязки к услуге — первый шаг сценария
+// «дата → услуга → время» (виджет на сайте, боты).
+publicRouter.get(
+  "/availability-days",
+  asyncHandler(async (req, res) => {
+    const { from, to } = availabilityDaysQuerySchema.parse(req.query);
+    const fromDate = new Date(`${from}T00:00:00`);
+    const toDate = new Date(`${to}T00:00:00`);
+    const days = await getAvailabilityDayFlags({ from: fromDate, to: toDate });
+    res.json(days);
   })
 );
 
 const createBookingSchema = z.object({
   service_id: z.number().int().positive(),
-  slot_id: z.number().int().positive(),
+  start_at: z.string().min(1),
   client_name: z.string().min(1).max(200),
   client_phone: z.string().min(5).max(30),
   telegram_id: z.string().optional(),
@@ -99,10 +118,15 @@ publicRouter.post(
       }
     }
 
+    const startAt = new Date(body.start_at);
+    if (Number.isNaN(startAt.getTime())) {
+      throw new HttpError(400, "Invalid start_at", "INVALID_START_AT");
+    }
+
     const booking = await createClientBooking({
       channel: req.channel as any,
       serviceId: body.service_id,
-      slotId: body.slot_id,
+      startAt,
       clientName: body.client_name,
       clientPhone: body.client_phone,
       telegramId: body.telegram_id,
@@ -124,7 +148,7 @@ publicRouter.get(
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
     const booking = await prisma.booking.findUnique({
       where: { id },
-      include: { service: true, slot: true },
+      include: { service: true },
     });
     if (!booking) throw new HttpError(404, "Booking not found");
     res.json(booking);

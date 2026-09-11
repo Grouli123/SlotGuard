@@ -31,7 +31,7 @@ async function discountHints(b: BookingWithRelations): Promise<string[]> {
 }
 
 async function formatBooking(b: BookingWithRelations): Promise<string> {
-  const start = new Date(b.slot.startAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
+  const start = new Date(b.startAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
   const hints = await discountHints(b);
   return (
     `Заявка #${b.id}\n` +

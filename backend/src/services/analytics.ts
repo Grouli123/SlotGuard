@@ -12,12 +12,12 @@ export interface ChannelStats {
 
 /**
  * Заявки по каналам за период: сколько дошло до подтверждения, сколько отвалилось.
- * Период считается по дате приёма (slot.startAt), а не по дате создания заявки — так
+ * Период считается по дате приёма (booking.startAt), а не по дате создания заявки — так
  * «статистика за день/неделю/...» отражает реальную нагрузку и выручку на эти даты.
  */
 export async function getBookingAnalytics(from: Date, to: Date): Promise<ChannelStats[]> {
   const bookings = await prisma.booking.findMany({
-    where: { slot: { startAt: { gte: from, lt: to } } },
+    where: { startAt: { gte: from, lt: to } },
     select: { channel: true, status: true, cancelReason: true },
   });
 
@@ -64,7 +64,7 @@ export interface ServiceStats {
 /** Заявки по услугам за период (по дате приёма) — какие услуги пользуются наибольшим спросом. */
 export async function getServiceAnalytics(from: Date, to: Date): Promise<ServiceStats[]> {
   const bookings = await prisma.booking.findMany({
-    where: { slot: { startAt: { gte: from, lt: to } } },
+    where: { startAt: { gte: from, lt: to } },
     select: { serviceId: true, status: true, service: { select: { name: true } } },
   });
 
@@ -85,7 +85,7 @@ export async function getServiceAnalytics(from: Date, to: Date): Promise<Service
 /** Выручка за период — сумма цен услуг по подтверждённым записям с приёмом в этом периоде. */
 export async function getRevenue(from: Date, to: Date): Promise<number> {
   const bookings = await prisma.booking.findMany({
-    where: { status: "confirmed", slot: { startAt: { gte: from, lt: to } } },
+    where: { status: "confirmed", startAt: { gte: from, lt: to } },
     select: { service: { select: { price: true } } },
   });
   return bookings.reduce((sum, b) => sum + Number(b.service.price), 0);

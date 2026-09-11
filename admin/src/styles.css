@@ -360,6 +360,48 @@ th {
   text-overflow: ellipsis;
 }
 
+.calendar-timeline {
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.timeline-window {
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.timeline-window.status-free {
+  background: var(--status-free);
+}
+.timeline-window.status-blocked_manual {
+  background: var(--status-blocked);
+  cursor: default;
+}
+.timeline-window-label {
+  display: block;
+  padding: 2px 6px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.timeline-booking {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 12px;
+  cursor: grab;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+.timeline-booking.status-pending_confirmation {
+  background: var(--status-pending);
+}
+.timeline-booking.status-confirmed {
+  background: var(--status-confirmed);
+}
+.timeline-booking.dragging {
+  opacity: 0.5;
+}
+
 /* Analytics */
 .analytics-bar-track {
   background: var(--bg);

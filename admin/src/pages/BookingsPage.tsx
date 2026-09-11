@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
-import { Booking, SlotStatus, TimeSlot } from "../types";
+import { Booking, SlotStatus } from "../types";
 import { StatusBadge } from "../components/StatusBadge";
 
 function formatDateTime(iso: string): string {
@@ -124,7 +124,7 @@ export function BookingsPage() {
                     <span className="muted">{b.client?.phone}</span>
                   </td>
                   <td>{b.service?.name}</td>
-                  <td>{b.slot && formatDateTime(b.slot.startAt)}</td>
+                  <td>{formatDateTime(b.startAt)}</td>
                   <td>
                     <StatusBadge status={b.status} />
                   </td>
@@ -176,28 +176,26 @@ function RescheduleModal({
   onClose: () => void;
   onDone: () => void;
 }) {
-  const [date, setDate] = useState(() =>
-    booking.slot ? toISODate(new Date(booking.slot.startAt)) : toISODate(new Date())
-  );
-  const [freeSlots, setFreeSlots] = useState<TimeSlot[] | null>(null);
+  const [date, setDate] = useState(() => toISODate(new Date(booking.startAt)));
+  const [freeStarts, setFreeStarts] = useState<{ startAt: string }[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setFreeSlots(null);
+    setFreeStarts(null);
     setError(null);
-    const to = toISODate(new Date(new Date(`${date}T00:00:00`).getTime() + 24 * 60 * 60_000));
     api
-      .get<TimeSlot[]>(`/admin/calendar?from=${date}&to=${to}`)
-      .then((slots) => setFreeSlots(slots.filter((s) => s.status === "free")))
-      .catch((err) => setError(err instanceof Error ? err.message : "Не удалось загрузить слоты"));
+      .get<{ startAt: string }[]>(`/admin/slots/available?date=${date}&service_id=${booking.serviceId}`)
+      .then(setFreeStarts)
+      .catch((err) => setError(err instanceof Error ? err.message : "Не удалось загрузить свободное время"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date]);
 
-  async function pickSlot(slotId: number) {
+  async function pickStart(startAt: string) {
     setBusy(true);
     setError(null);
     try {
-      await api.post(`/admin/bookings/${booking.id}/reschedule`, { slot_id: slotId });
+      await api.post(`/admin/bookings/${booking.id}/reschedule`, { start_at: startAt });
       onDone();
       onClose();
     } catch (err) {
@@ -217,16 +215,16 @@ function RescheduleModal({
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </label>
 
-        {freeSlots === null && <p className="muted">Загрузка свободных слотов...</p>}
-        {freeSlots !== null && freeSlots.length === 0 && <p className="muted">На эту дату свободных слотов нет.</p>}
-        {freeSlots && freeSlots.length > 0 && (
+        {freeStarts === null && <p className="muted">Загрузка свободного времени...</p>}
+        {freeStarts !== null && freeStarts.length === 0 && <p className="muted">На эту дату свободного времени нет.</p>}
+        {freeStarts && freeStarts.length > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            {freeSlots.map((s) => (
+            {freeStarts.map((s) => (
               <button
-                key={s.id}
+                key={s.startAt}
                 className="btn-secondary btn-sm"
                 disabled={busy}
-                onClick={() => pickSlot(s.id)}
+                onClick={() => pickStart(s.startAt)}
               >
                 {new Date(s.startAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}
               </button>

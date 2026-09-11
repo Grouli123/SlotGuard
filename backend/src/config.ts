@@ -44,6 +44,15 @@ export const config = {
     process.env.REMINDER_CHECK_INTERVAL_MINUTES ?? 60
   ),
 
+  // Буферы вокруг длительности услуги — переодевание+душ до процедуры и душ+отдых после.
+  // Кабинет физически занят [start - preBuffer, start + duration + postBuffer), а не только
+  // временем самого сеанса — см. assertSlotAvailable в services/slotBooking.ts.
+  bookingPreBufferMinutes: Number(process.env.BOOKING_PRE_BUFFER_MINUTES ?? 15),
+  bookingPostBufferMinutes: Number(process.env.BOOKING_POST_BUFFER_MINUTES ?? 20),
+  // Шаг перебора кандидатов времени начала при поиске свободных интервалов (UI-гранулярность,
+  // не привязана к длительности услуги).
+  bookingSlotStepMinutes: Number(process.env.BOOKING_SLOT_STEP_MINUTES ?? 15),
+
   adminBotToken: process.env.ADMIN_BOT_TOKEN,
   adminBotChatId: process.env.ADMIN_BOT_CHAT_ID,
 

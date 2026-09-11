@@ -10,15 +10,16 @@ import { HttpError } from "../lib/httpError";
 import { signAccessToken, signRefreshToken, verifyToken } from "../lib/jwt";
 import {
   adminCancelBooking,
-  blockSlot,
+  blockRange,
   confirmBooking,
   deleteBooking,
   deleteSlot,
-  generateSlotGrid,
+  findAvailableStartTimes,
+  generateAvailabilityWindow,
   manualBooking,
   rejectBooking,
   rescheduleBooking,
-  unblockSlot,
+  unblockRange,
   updateBookingService,
 } from "../services/slotBooking";
 import { getBookingAnalytics, getRevenue, getServiceAnalytics } from "../services/analytics";
@@ -193,7 +194,7 @@ adminRouter.get(
     const { status } = listBookingsQuery.parse(req.query);
     const bookings = await prisma.booking.findMany({
       where: status ? { status } : undefined,
-      include: { client: true, service: true, slot: true },
+      include: { client: true, service: true },
       orderBy: { createdAt: "desc" },
     });
     res.json(bookings);
@@ -276,8 +277,9 @@ adminRouter.delete(
 );
 
 const manualBookingSchema = z.object({
-  slot_id: z.number().int().positive(),
+  master_id: z.number().int().positive().optional(),
   service_id: z.number().int().positive(),
+  start_at: z.string().min(1),
   client_name: z.string().min(1).max(200),
   client_phone: z.string().min(5).max(30),
 });
@@ -286,11 +288,14 @@ adminRouter.post(
   "/bookings/manual",
   asyncHandler(async (req, res) => {
     const body = manualBookingSchema.parse(req.body);
+    const startAt = new Date(body.start_at);
+    if (Number.isNaN(startAt.getTime())) throw new HttpError(400, "Invalid start_at", "INVALID_START_AT");
     const booking = await manualBooking({
       adminId: req.admin!.id,
       actor: `admin:${req.admin!.login}`,
-      slotId: body.slot_id,
+      masterId: body.master_id,
       serviceId: body.service_id,
+      startAt,
       clientName: body.client_name,
       clientPhone: body.client_phone,
     });
@@ -298,20 +303,39 @@ adminRouter.post(
   })
 );
 
-const rescheduleSchema = z.object({ slot_id: z.number().int().positive() });
+const rescheduleSchema = z.object({ start_at: z.string().min(1) });
 
 adminRouter.post(
   "/bookings/:id/reschedule",
   asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
-    const { slot_id } = rescheduleSchema.parse(req.body);
+    const { start_at } = rescheduleSchema.parse(req.body);
+    const targetStartAt = new Date(start_at);
+    if (Number.isNaN(targetStartAt.getTime())) throw new HttpError(400, "Invalid start_at", "INVALID_START_AT");
     const booking = await rescheduleBooking({
       bookingId: id,
-      targetSlotId: slot_id,
+      targetStartAt,
       actor: `admin:${req.admin!.login}`,
     });
     res.json(booking);
+  })
+);
+
+const availableStartsQuery = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  service_id: z.coerce.number().int().positive(),
+  master_id: z.coerce.number().int().positive().optional(),
+});
+
+// Свободные времена начала на дату+услугу для формы переноса записи в админке (тот же
+// расчёт, что и публичный /api/slots, но под JWT вместо X-Api-Key).
+adminRouter.get(
+  "/slots/available",
+  asyncHandler(async (req, res) => {
+    const { date, service_id, master_id } = availableStartsQuery.parse(req.query);
+    const starts = await findAvailableStartTimes({ date, serviceId: service_id, masterId: master_id });
+    res.json(starts.map((startAt) => ({ startAt: startAt.toISOString() })));
   })
 );
 
@@ -327,42 +351,59 @@ adminRouter.get(
     const { from, to, master_id } = calendarQuery.parse(req.query);
     const fromDate = new Date(`${from}T00:00:00`);
     const toDate = new Date(`${to}T00:00:00`);
-    const slots = await prisma.timeSlot.findMany({
-      where: {
-        startAt: { gte: fromDate, lt: toDate },
-        ...(master_id ? { masterId: master_id } : {}),
-      },
-      include: { master: true, service: true, bookings: { include: { client: true } } },
-      orderBy: { startAt: "asc" },
-    });
 
-    // Слот теперь хранит историю всех своих записей (bookings[]), а не одну — фронтенду
-    // отдаём только текущую активную (если есть), чтобы не менять контракт API.
-    const withActiveBooking = slots.map(({ bookings, ...slot }) => ({
-      ...slot,
-      booking: bookings.find((b) => b.status === "pending_confirmation" || b.status === "confirmed") ?? null,
-    }));
+    // Окна доступности — фон дня (открыто/заблокировано). Брони — отдельные интервалы
+    // поверх фона (позиционируются на клиенте по startAt/endAt), а не одна на ячейку.
+    const [windows, bookings] = await Promise.all([
+      prisma.timeSlot.findMany({
+        where: {
+          startAt: { lt: toDate },
+          endAt: { gt: fromDate },
+          ...(master_id ? { masterId: master_id } : {}),
+        },
+        include: { master: true },
+        orderBy: { startAt: "asc" },
+      }),
+      prisma.booking.findMany({
+        where: {
+          startAt: { lt: toDate },
+          endAt: { gt: fromDate },
+          status: { in: ["pending_confirmation", "confirmed"] },
+          ...(master_id ? { masterId: master_id } : {}),
+        },
+        include: { client: true, service: true },
+        orderBy: { startAt: "asc" },
+      }),
+    ]);
 
-    res.json(withActiveBooking);
+    res.json({ windows, bookings });
   })
 );
 
-const blockSlotSchema = z.object({
-  slot_id: z.number().int().positive(),
+const blockRangeSchema = z.object({
+  master_id: z.number().int().positive(),
+  from: z.string().min(1),
+  to: z.string().min(1),
   reason: z.string().max(300).optional(),
 });
 
 adminRouter.post(
   "/slots/block",
   asyncHandler(async (req, res) => {
-    const body = blockSlotSchema.parse(req.body);
-    const slot = await blockSlot({
-      adminId: req.admin!.id,
+    const body = blockRangeSchema.parse(req.body);
+    const from = new Date(body.from);
+    const to = new Date(body.to);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+      throw new HttpError(400, "Invalid from/to", "INVALID_RANGE");
+    }
+    const windows = await blockRange({
       actor: `admin:${req.admin!.login}`,
-      slotId: body.slot_id,
+      masterId: body.master_id,
+      from,
+      to,
       reason: body.reason,
     });
-    res.json(slot);
+    res.json(windows);
   })
 );
 
@@ -371,8 +412,8 @@ adminRouter.post(
   asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid slot id");
-    const slot = await unblockSlot({ actor: `admin:${req.admin!.login}`, slotId: id });
-    res.json(slot);
+    const window = await unblockRange({ actor: `admin:${req.admin!.login}`, windowId: id });
+    res.json(window);
   })
 );
 
@@ -386,9 +427,8 @@ adminRouter.delete(
   })
 );
 
-const generateGridSchema = z.object({
+const generateWindowSchema = z.object({
   master_id: z.number().int().positive(),
-  service_id: z.number().int().positive(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   work_start: z.string().regex(/^\d{2}:\d{2}$/).default("10:00"),
   work_end: z.string().regex(/^\d{2}:\d{2}$/).default("19:00"),
@@ -397,15 +437,14 @@ const generateGridSchema = z.object({
 adminRouter.post(
   "/slots/generate",
   asyncHandler(async (req, res) => {
-    const body = generateGridSchema.parse(req.body);
-    const created = await generateSlotGrid({
+    const body = generateWindowSchema.parse(req.body);
+    const window = await generateAvailabilityWindow({
       masterId: body.master_id,
-      serviceId: body.service_id,
       date: body.date,
       workStart: body.work_start,
       workEnd: body.work_end,
     });
-    res.status(201).json({ created });
+    res.status(201).json({ created: 1, window });
   })
 );
 

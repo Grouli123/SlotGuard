@@ -6,17 +6,113 @@ import { writeAudit } from "../lib/audit";
 import { notify } from "../lib/notify";
 import { registerReferral } from "../lib/discounts";
 
-const bookingInclude = { client: true, service: true, slot: true } as const;
+const bookingInclude = { client: true, service: true } as const;
+
+type PrismaLike = { master: { findFirst: typeof prisma.master.findFirst } };
+
+/** Мастер по умолчанию (бизнес однопользовательский — админ обычно не выбирает мастера). */
+async function resolveMasterId(db: PrismaLike, masterId?: number): Promise<number> {
+  if (masterId) return masterId;
+  const master = await db.master.findFirst({ where: { isActive: true }, orderBy: { id: "asc" } });
+  if (!master) throw new HttpError(500, "No active master configured", "NO_MASTER");
+  return master.id;
+}
+
+/** Блокирует строку мастера на время транзакции — сериализует конкурентные брони одного мастера. */
+async function lockMaster(tx: Prisma.TransactionClient, masterId: number): Promise<void> {
+  const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM masters WHERE id = ${masterId} FOR UPDATE`;
+  if (!rows[0]) throw new HttpError(404, "Master not found", "MASTER_NOT_FOUND");
+}
 
 /**
- * Клиент бронирует свободный слот сам (сайт/telegram/vk/max).
- * Слот сразу переходит в pending_confirmation ("серый") — блокируется
- * для всех каналов до подтверждения администратором по звонку.
+ * Проверяет, что интервал [startAt, endAt) (сеанс услуги) целиком помещается в одно
+ * свободное окно доступности мастера с учётом буферов (переодевание/душ/отдых из config)
+ * и не пересекается (с учётом буферов) ни с одной активной бронью того же мастера.
+ * Вызывается ВНУТРИ транзакции, после lockMaster — иначе не защищает от гонки.
+ */
+async function assertSlotAvailable(
+  tx: Prisma.TransactionClient,
+  params: { masterId: number; startAt: Date; endAt: Date; excludeBookingId?: number }
+): Promise<void> {
+  const pre = config.bookingPreBufferMinutes * 60_000;
+  const post = config.bookingPostBufferMinutes * 60_000;
+  const occupiedFrom = new Date(params.startAt.getTime() - pre);
+  const occupiedUntil = new Date(params.endAt.getTime() + post);
+
+  const coveringWindow = await tx.timeSlot.findFirst({
+    where: {
+      masterId: params.masterId,
+      status: "free",
+      startAt: { lte: occupiedFrom },
+      endAt: { gte: occupiedUntil },
+    },
+  });
+  if (!coveringWindow) {
+    throw new HttpError(409, "Это время недоступно для записи", "OUTSIDE_AVAILABILITY");
+  }
+
+  const conflict = await tx.booking.findFirst({
+    where: {
+      masterId: params.masterId,
+      status: { in: ["pending_confirmation", "confirmed"] },
+      ...(params.excludeBookingId ? { id: { not: params.excludeBookingId } } : {}),
+      // existing.endAt + post > occupiedFrom  &&  existing.startAt - pre < occupiedUntil
+      endAt: { gt: new Date(occupiedFrom.getTime() - post) },
+      startAt: { lt: new Date(occupiedUntil.getTime() + pre) },
+    },
+    select: { id: true },
+  });
+  if (conflict) {
+    throw new HttpError(409, "Slot is no longer available", "SLOT_TAKEN");
+  }
+}
+
+/** Кандидаты времени начала внутри уже отфильтрованных окон/броней одного дня. */
+function computeStartsForWindows(
+  windows: { startAt: Date; endAt: Date }[],
+  bookings: { startAt: Date; endAt: Date }[],
+  durationMinutes: number
+): Date[] {
+  const pre = config.bookingPreBufferMinutes * 60_000;
+  const post = config.bookingPostBufferMinutes * 60_000;
+  const step = config.bookingSlotStepMinutes * 60_000;
+  const durationMs = durationMinutes * 60_000;
+
+  const results: Date[] = [];
+  for (const win of windows) {
+    const winStart = win.startAt.getTime();
+    const winEnd = win.endAt.getTime();
+    let cursor = winStart;
+    while (cursor + durationMs <= winEnd) {
+      const start = cursor;
+      const end = cursor + durationMs;
+      const occFrom = start - pre;
+      const occUntil = end + post;
+      const fitsWindow = occFrom >= winStart && occUntil <= winEnd;
+      if (fitsWindow) {
+        const overlaps = bookings.some((b) => {
+          const bStart = b.startAt.getTime();
+          const bEnd = b.endAt.getTime();
+          return occFrom < bEnd + post && occUntil > bStart - pre;
+        });
+        if (!overlaps) results.push(new Date(start));
+      }
+      cursor += step;
+    }
+  }
+  return results;
+}
+
+/**
+ * Клиент бронирует конкретное время сам (сайт/telegram/vk/max). Раньше выбирал готовый
+ * слот из сетки; теперь передаёт время начала процедуры — интервал (с буферами) проверяется
+ * на пересечения на лету (см. assertSlotAvailable).
  */
 export async function createClientBooking(params: {
   channel: Channel;
   serviceId: number;
-  slotId: number;
+  masterId?: number;
+  startAt: Date;
   clientName: string;
   clientPhone: string;
   telegramId?: string;
@@ -39,20 +135,17 @@ export async function createClientBooking(params: {
 
   try {
     const booking = await prisma.$transaction(async (tx) => {
-      // Блокируем строку слота, чтобы исключить гонку при одновременных запросах на один слот.
-      const rows = await tx.$queryRaw<{ id: number; status: SlotStatus }[]>`
-        SELECT id, status FROM time_slots WHERE id = ${params.slotId} FOR UPDATE
-      `;
-      const slot = rows[0];
-      if (!slot) throw new HttpError(404, "Slot not found", "SLOT_NOT_FOUND");
-      if (slot.status !== "free") {
-        throw new HttpError(409, "Slot is no longer available", "SLOT_TAKEN");
-      }
-
       const service = await tx.service.findUnique({ where: { id: params.serviceId } });
       if (!service || !service.isActive) {
         throw new HttpError(404, "Service not found", "SERVICE_NOT_FOUND");
       }
+
+      const masterId = await resolveMasterId(tx, params.masterId);
+      await lockMaster(tx, masterId);
+
+      const startAt = params.startAt;
+      const endAt = new Date(startAt.getTime() + service.durationMinutes * 60_000);
+      await assertSlotAvailable(tx, { masterId, startAt, endAt });
 
       const pendingCount = await tx.booking.count({
         where: { status: "pending_confirmation", client: { phone: params.clientPhone } },
@@ -89,14 +182,11 @@ export async function createClientBooking(params: {
         Date.now() + config.pendingConfirmationTtlMinutes * 60_000
       );
 
-      await tx.timeSlot.update({
-        where: { id: params.slotId },
-        data: { status: "pending_confirmation", createdByChannel: params.channel },
-      });
-
       const created = await tx.booking.create({
         data: {
-          slotId: params.slotId,
+          masterId,
+          startAt,
+          endAt,
           clientId: client.id,
           serviceId: params.serviceId,
           channel: params.channel,
@@ -112,7 +202,7 @@ export async function createClientBooking(params: {
         entityId: created.id,
         action: "created_pending",
         actor: `client:${params.channel}`,
-        details: { slotId: params.slotId, serviceId: params.serviceId, phone: params.clientPhone },
+        details: { masterId, startAt, serviceId: params.serviceId, phone: params.clientPhone },
       });
 
       return created;
@@ -166,8 +256,6 @@ export async function confirmBooking(params: {
       include: bookingInclude,
     });
 
-    await tx.timeSlot.update({ where: { id: existing.slotId }, data: { status: "confirmed" } });
-
     await writeAudit(tx, {
       entityType: "booking",
       entityId: existing.id,
@@ -182,7 +270,8 @@ export async function confirmBooking(params: {
   return booking;
 }
 
-/** Смена услуги у существующей записи (администратор поправляет, что на самом деле забронировано). */
+/** Смена услуги у существующей записи. Пересчитывает конец сеанса и проверяет, что новая
+ * длительность по-прежнему не пересекается с соседними бронями (иначе — 409, сначала перенести). */
 export async function updateBookingService(params: {
   bookingId: number;
   serviceId: number;
@@ -198,13 +287,20 @@ export async function updateBookingService(params: {
     const service = await tx.service.findUnique({ where: { id: params.serviceId } });
     if (!service || !service.isActive) throw new HttpError(404, "Service not found");
 
-    const updated = await tx.booking.update({
-      where: { id: existing.id },
-      data: { serviceId: params.serviceId },
-      include: bookingInclude,
+    await lockMaster(tx, existing.masterId);
+    const endAt = new Date(existing.startAt.getTime() + service.durationMinutes * 60_000);
+    await assertSlotAvailable(tx, {
+      masterId: existing.masterId,
+      startAt: existing.startAt,
+      endAt,
+      excludeBookingId: existing.id,
     });
 
-    await tx.timeSlot.update({ where: { id: existing.slotId }, data: { serviceId: params.serviceId } });
+    const updated = await tx.booking.update({
+      where: { id: existing.id },
+      data: { serviceId: params.serviceId, endAt },
+      include: bookingInclude,
+    });
 
     await writeAudit(tx, {
       entityType: "booking",
@@ -239,8 +335,6 @@ export async function rejectBooking(params: {
       },
       include: bookingInclude,
     });
-
-    await tx.timeSlot.update({ where: { id: existing.slotId }, data: { status: "free" } });
 
     await writeAudit(tx, {
       entityType: "booking",
@@ -280,8 +374,6 @@ export async function adminCancelBooking(params: {
       include: bookingInclude,
     });
 
-    await tx.timeSlot.update({ where: { id: existing.slotId }, data: { status: "free" } });
-
     await writeAudit(tx, {
       entityType: "booking",
       entityId: existing.id,
@@ -304,10 +396,6 @@ export async function deleteBooking(params: { bookingId: number; actor: string }
     if (!existing) throw new HttpError(404, "Booking not found");
 
     await tx.booking.delete({ where: { id: existing.id } });
-
-    if (existing.status === "pending_confirmation" || existing.status === "confirmed") {
-      await tx.timeSlot.update({ where: { id: existing.slotId }, data: { status: "free" } });
-    }
 
     await writeAudit(tx, {
       entityType: "booking",
@@ -337,8 +425,6 @@ export async function cancelBookingByClient(params: { bookingId: number; phone: 
       where: { id: existing.id },
       data: { status: "cancelled", cancelReason: "Отменено клиентом", expiresAt: null },
     });
-
-    await tx.timeSlot.update({ where: { id: existing.slotId }, data: { status: "free" } });
 
     await writeAudit(tx, {
       entityType: "booking",
@@ -387,8 +473,6 @@ export async function cancelBookingByExternalId(params: {
       data: { status: "cancelled", cancelReason: "Отменено клиентом", expiresAt: null },
     });
 
-    await tx.timeSlot.update({ where: { id: existing.slotId }, data: { status: "free" } });
-
     await writeAudit(tx, {
       entityType: "booking",
       entityId: existing.id,
@@ -421,44 +505,43 @@ export async function listClientBookings(params: {
       clientId: { in: clients.map((c) => c.id) },
       ...(params.activeOnly ? { status: { in: ["pending_confirmation", "confirmed"] } } : {}),
     },
-    include: { service: true, slot: true },
+    include: { service: true },
     orderBy: { createdAt: "desc" },
     take: 20,
   });
 }
 
-/** Администратор бронирует слот по телефонному звонку клиента — сразу подтверждено. */
+/** Администратор бронирует по телефонному звонку клиента — сразу подтверждено. */
 export async function manualBooking(params: {
   adminId: number;
   actor: string;
-  slotId: number;
+  masterId?: number;
   serviceId: number;
+  startAt: Date;
   clientName: string;
   clientPhone: string;
 }) {
   return prisma.$transaction(async (tx) => {
-    const rows = await tx.$queryRaw<{ id: number; status: SlotStatus }[]>`
-      SELECT id, status FROM time_slots WHERE id = ${params.slotId} FOR UPDATE
-    `;
-    const slot = rows[0];
-    if (!slot) throw new HttpError(404, "Slot not found");
-    if (slot.status !== "free") {
-      throw new HttpError(409, "Slot is no longer available", "SLOT_TAKEN");
-    }
+    const service = await tx.service.findUnique({ where: { id: params.serviceId } });
+    if (!service || !service.isActive) throw new HttpError(404, "Service not found");
+
+    const masterId = await resolveMasterId(tx, params.masterId);
+    await lockMaster(tx, masterId);
+
+    const startAt = params.startAt;
+    const endAt = new Date(startAt.getTime() + service.durationMinutes * 60_000);
+    await assertSlotAvailable(tx, { masterId, startAt, endAt });
 
     let client = await tx.client.findFirst({ where: { phone: params.clientPhone } });
     if (!client) {
       client = await tx.client.create({ data: { name: params.clientName, phone: params.clientPhone } });
     }
 
-    await tx.timeSlot.update({
-      where: { id: params.slotId },
-      data: { status: "confirmed", createdByChannel: "phone" },
-    });
-
     const booking = await tx.booking.create({
       data: {
-        slotId: params.slotId,
+        masterId,
+        startAt,
+        endAt,
         clientId: client.id,
         serviceId: params.serviceId,
         channel: "phone",
@@ -474,7 +557,7 @@ export async function manualBooking(params: {
       entityId: booking.id,
       action: "manual_booking",
       actor: params.actor,
-      details: { slotId: params.slotId, phone: params.clientPhone },
+      details: { masterId, startAt, phone: params.clientPhone },
     });
 
     return booking;
@@ -482,13 +565,13 @@ export async function manualBooking(params: {
 }
 
 /**
- * Переносит существующую запись на другой свободный слот (используется, например,
- * при перетаскивании карточки записи в календаре админ-панели). Атомарно: блокирует
- * строки обоих слотов, чтобы исключить гонку с параллельным бронированием целевого слота.
+ * Переносит существующую запись на другое время (используется, например, при
+ * перетаскивании карточки записи в календаре админ-панели). Блокирует строку мастера
+ * на время проверки, чтобы исключить гонку с параллельным бронированием того же времени.
  */
 export async function rescheduleBooking(params: {
   bookingId: number;
-  targetSlotId: number;
+  targetStartAt: Date;
   actor: string;
 }) {
   return prisma.$transaction(async (tx) => {
@@ -497,31 +580,26 @@ export async function rescheduleBooking(params: {
     if (booking.status !== "pending_confirmation" && booking.status !== "confirmed") {
       throw new HttpError(409, `Booking is in status ${booking.status}, cannot reschedule`);
     }
-    if (booking.slotId === params.targetSlotId) {
-      throw new HttpError(400, "Booking is already on this slot");
+    if (booking.startAt.getTime() === params.targetStartAt.getTime()) {
+      throw new HttpError(400, "Booking is already at this time");
     }
 
-    // Блокируем обе строки в стабильном порядке (по id), чтобы исключить deadlock
-    // при параллельных переносах между теми же двумя слотами.
-    const ids = [booking.slotId, params.targetSlotId].sort((a, b) => a - b);
-    const rows = await tx.$queryRaw<{ id: number; status: SlotStatus }[]>`
-      SELECT id, status FROM time_slots WHERE id IN (${ids[0]}, ${ids[1]}) ORDER BY id FOR UPDATE
-    `;
-    const targetSlot = rows.find((r) => r.id === params.targetSlotId);
-    if (!targetSlot) throw new HttpError(404, "Target slot not found");
-    if (targetSlot.status !== "free") {
-      throw new HttpError(409, "Target slot is no longer available", "SLOT_TAKEN");
-    }
+    await lockMaster(tx, booking.masterId);
 
-    await tx.timeSlot.update({ where: { id: booking.slotId }, data: { status: "free" } });
-    await tx.timeSlot.update({
-      where: { id: params.targetSlotId },
-      data: { status: booking.status, createdByChannel: booking.channel },
+    const service = await tx.service.findUnique({ where: { id: booking.serviceId } });
+    if (!service) throw new HttpError(404, "Service not found");
+
+    const endAt = new Date(params.targetStartAt.getTime() + service.durationMinutes * 60_000);
+    await assertSlotAvailable(tx, {
+      masterId: booking.masterId,
+      startAt: params.targetStartAt,
+      endAt,
+      excludeBookingId: booking.id,
     });
 
     const updated = await tx.booking.update({
       where: { id: booking.id },
-      data: { slotId: params.targetSlotId },
+      data: { startAt: params.targetStartAt, endAt },
       include: bookingInclude,
     });
 
@@ -530,95 +608,120 @@ export async function rescheduleBooking(params: {
       entityId: booking.id,
       action: "rescheduled",
       actor: params.actor,
-      details: { fromSlotId: booking.slotId, toSlotId: params.targetSlotId },
+      details: { fromStartAt: booking.startAt, toStartAt: params.targetStartAt },
     });
 
-    return updated;
-  });
-}
-
-/** Блокировка слота вручную (обед, выходной) — без записи клиента. */
-export async function blockSlot(params: {
-  adminId: number;
-  actor: string;
-  slotId: number;
-  reason?: string;
-}) {
-  return prisma.$transaction(async (tx) => {
-    const rows = await tx.$queryRaw<{ id: number; status: SlotStatus }[]>`
-      SELECT id, status FROM time_slots WHERE id = ${params.slotId} FOR UPDATE
-    `;
-    const slot = rows[0];
-    if (!slot) throw new HttpError(404, "Slot not found");
-    if (slot.status !== "free") {
-      throw new HttpError(409, "Only free slots can be blocked", "SLOT_NOT_FREE");
-    }
-
-    const updated = await tx.timeSlot.update({
-      where: { id: params.slotId },
-      data: { status: "blocked_manual" },
-    });
-
-    await writeAudit(tx, {
-      entityType: "time_slot",
-      entityId: params.slotId,
-      action: "blocked_manual",
-      actor: params.actor,
-      details: { reason: params.reason },
-    });
-
-    return updated;
-  });
-}
-
-/** Снятие ручной блокировки — слот снова свободен. */
-export async function unblockSlot(params: { actor: string; slotId: number }) {
-  return prisma.$transaction(async (tx) => {
-    const slot = await tx.timeSlot.findUnique({ where: { id: params.slotId } });
-    if (!slot) throw new HttpError(404, "Slot not found");
-    if (slot.status !== "blocked_manual") {
-      throw new HttpError(409, "Slot is not blocked");
-    }
-    const updated = await tx.timeSlot.update({
-      where: { id: params.slotId },
-      data: { status: "free" },
-    });
-    await writeAudit(tx, {
-      entityType: "time_slot",
-      entityId: params.slotId,
-      action: "unblocked",
-      actor: params.actor,
-    });
     return updated;
   });
 }
 
 /**
- * Полное удаление слота из сетки (для чистки ошибочно сгенерированных/тестовых слотов).
- * Разрешено только для free/blocked_manual и только если у слота нет ни одной записи в
- * истории (даже отменённой) — иначе упрётся в FK bookings.slot_id (ON DELETE RESTRICT),
- * которая специально не даёт стереть слот с реальной историей записей.
+ * Блокировка диапазона времени вручную (обед, выходной) внутри свободного окна —
+ * дробит покрывающее окно на 0–2 оставшихся свободных окна вокруг заблокированного куска.
  */
+export async function blockRange(params: {
+  actor: string;
+  masterId: number;
+  from: Date;
+  to: Date;
+  reason?: string;
+}) {
+  return prisma.$transaction(async (tx) => {
+    if (params.to <= params.from) {
+      throw new HttpError(400, "Некорректный диапазон времени");
+    }
+
+    const rows = await tx.$queryRaw<
+      { id: number; start_at: Date; end_at: Date; status: SlotStatus }[]
+    >`
+      SELECT id, start_at, end_at, status FROM time_slots
+      WHERE master_id = ${params.masterId} AND start_at <= ${params.from} AND end_at >= ${params.to}
+      FOR UPDATE
+    `;
+    const covering = rows[0];
+    if (!covering || covering.status !== "free") {
+      throw new HttpError(409, "Этот диапазон недоступен для блокировки", "RANGE_NOT_FREE");
+    }
+
+    await tx.timeSlot.delete({ where: { id: covering.id } });
+
+    const pieces: { startAt: Date; endAt: Date; status: SlotStatus }[] = [];
+    if (covering.start_at.getTime() < params.from.getTime()) {
+      pieces.push({ startAt: covering.start_at, endAt: params.from, status: "free" });
+    }
+    pieces.push({ startAt: params.from, endAt: params.to, status: "blocked_manual" });
+    if (params.to.getTime() < covering.end_at.getTime()) {
+      pieces.push({ startAt: params.to, endAt: covering.end_at, status: "free" });
+    }
+
+    for (const piece of pieces) {
+      await tx.timeSlot.create({
+        data: { masterId: params.masterId, startAt: piece.startAt, endAt: piece.endAt, status: piece.status },
+      });
+    }
+
+    await writeAudit(tx, {
+      entityType: "time_slot",
+      entityId: covering.id,
+      action: "blocked_manual",
+      actor: params.actor,
+      details: { from: params.from, to: params.to, reason: params.reason },
+    });
+
+    return pieces;
+  });
+}
+
+/** Снятие ручной блокировки — сливает освобождённый диапазон с соседними свободными окнами. */
+export async function unblockRange(params: { actor: string; windowId: number }) {
+  return prisma.$transaction(async (tx) => {
+    const window = await tx.timeSlot.findUnique({ where: { id: params.windowId } });
+    if (!window) throw new HttpError(404, "Window not found");
+    if (window.status !== "blocked_manual") {
+      throw new HttpError(409, "Slot is not blocked");
+    }
+
+    const neighbors = await tx.timeSlot.findMany({
+      where: {
+        masterId: window.masterId,
+        status: "free",
+        OR: [{ endAt: window.startAt }, { startAt: window.endAt }],
+      },
+    });
+
+    let start = window.startAt;
+    let end = window.endAt;
+    for (const n of neighbors) {
+      if (n.endAt.getTime() === start.getTime()) start = n.startAt;
+      if (n.startAt.getTime() === end.getTime()) end = n.endAt;
+    }
+
+    await tx.timeSlot.delete({ where: { id: window.id } });
+    for (const n of neighbors) {
+      await tx.timeSlot.delete({ where: { id: n.id } });
+    }
+
+    const merged = await tx.timeSlot.create({
+      data: { masterId: window.masterId, startAt: start, endAt: end, status: "free" },
+    });
+
+    await writeAudit(tx, {
+      entityType: "time_slot",
+      entityId: merged.id,
+      action: "unblocked",
+      actor: params.actor,
+    });
+
+    return merged;
+  });
+}
+
+/** Полное удаление окна доступности из сетки (ошибочно сгенерированное/тестовое). Брони
+ * больше не ссылаются на окна напрямую, поэтому ограничений по истории записей нет. */
 export async function deleteSlot(params: { slotId: number; actor: string }): Promise<void> {
   await prisma.$transaction(async (tx) => {
     const existing = await tx.timeSlot.findUnique({ where: { id: params.slotId } });
     if (!existing) throw new HttpError(404, "Slot not found");
-    if (existing.status !== "free" && existing.status !== "blocked_manual") {
-      throw new HttpError(
-        409,
-        "Нельзя удалить слот с активной записью — сначала отмените запись",
-        "SLOT_HAS_ACTIVE_BOOKING"
-      );
-    }
-
-    const bookingsCount = await tx.booking.count({ where: { slotId: params.slotId } });
-    if (bookingsCount > 0) {
-      throw new HttpError(
-        409,
-        "У слота есть история записей — удалите их в «Все записи», прежде чем удалять слот",
-        "SLOT_HAS_BOOKING_HISTORY"
-      );
-    }
 
     await tx.timeSlot.delete({ where: { id: params.slotId } });
 
@@ -631,7 +734,7 @@ export async function deleteSlot(params: { slotId: number; actor: string }): Pro
   });
 }
 
-/** Фоновая задача: находит просроченные неподтверждённые записи и освобождает слоты. */
+/** Фоновая задача: находит просроченные неподтверждённые записи и освобождает их. */
 export async function autoCancelExpired(): Promise<number> {
   const expired = await prisma.booking.findMany({
     where: { status: "pending_confirmation", expiresAt: { lt: new Date() } },
@@ -656,8 +759,6 @@ export async function autoCancelExpired(): Promise<number> {
           include: bookingInclude,
         });
 
-        await tx.timeSlot.update({ where: { id: existing.slotId }, data: { status: "free" } });
-
         await writeAudit(tx, {
           entityType: "booking",
           entityId: existing.id,
@@ -680,78 +781,155 @@ export async function autoCancelExpired(): Promise<number> {
   return cancelled;
 }
 
-export async function listFreeSlots(params: { from: Date; to: Date; serviceId?: number }) {
-  return prisma.timeSlot.findMany({
-    where: {
-      status: "free",
-      startAt: { gte: params.from, lt: params.to },
-      ...(params.serviceId ? { serviceId: params.serviceId } : {}),
-    },
-    orderBy: { startAt: "asc" },
-    include: { master: true, service: true },
-  });
+/** Свободные времена начала процедуры на дату под конкретную услугу (с учётом буферов). */
+export async function findAvailableStartTimes(params: {
+  masterId?: number;
+  date: string; // YYYY-MM-DD
+  serviceId: number;
+}): Promise<Date[]> {
+  const service = await prisma.service.findUnique({ where: { id: params.serviceId } });
+  if (!service || !service.isActive) throw new HttpError(404, "Service not found", "SERVICE_NOT_FOUND");
+
+  const masterId = await resolveMasterId(prisma, params.masterId);
+
+  const dayStart = new Date(`${params.date}T00:00:00`);
+  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60_000);
+
+  const [windows, bookings] = await Promise.all([
+    prisma.timeSlot.findMany({
+      where: { masterId, status: "free", startAt: { lt: dayEnd }, endAt: { gt: dayStart } },
+      orderBy: { startAt: "asc" },
+    }),
+    prisma.booking.findMany({
+      where: {
+        masterId,
+        status: { in: ["pending_confirmation", "confirmed"] },
+        startAt: { lt: dayEnd },
+        endAt: { gt: dayStart },
+      },
+      select: { startAt: true, endAt: true },
+    }),
+  ]);
+
+  return computeStartsForWindows(windows, bookings, service.durationMinutes);
 }
 
 /**
- * Сколько свободных слотов есть на каждую дату в диапазоне — используется календарём
- * в ботах (Telegram/VK), чтобы показывать кликабельными только дни, где реально есть запись.
+ * Сколько валидных времён начала есть на каждую дату в диапазоне — используется
+ * date-strip в ботах (Telegram/VK), чтобы показывать кликабельными только дни, где
+ * реально можно записаться на выбранную услугу.
  */
-export async function getAvailability(params: {
+export async function getAvailabilityCounts(params: {
+  masterId?: number;
   from: Date;
   to: Date;
   serviceId: number;
 }): Promise<Record<string, number>> {
-  const rows = await prisma.$queryRaw<{ day: Date; count: bigint }[]>`
-    SELECT date_trunc('day', start_at) AS day, COUNT(*) AS count
-    FROM time_slots
-    WHERE status = 'free' AND service_id = ${params.serviceId}
-      AND start_at >= ${params.from} AND start_at < ${params.to}
-    GROUP BY day
-  `;
+  const service = await prisma.service.findUnique({ where: { id: params.serviceId } });
+  if (!service || !service.isActive) throw new HttpError(404, "Service not found", "SERVICE_NOT_FOUND");
+
+  const masterId = await resolveMasterId(prisma, params.masterId);
+
+  const [windows, bookings] = await Promise.all([
+    prisma.timeSlot.findMany({
+      where: { masterId, status: "free", startAt: { lt: params.to }, endAt: { gt: params.from } },
+      orderBy: { startAt: "asc" },
+    }),
+    prisma.booking.findMany({
+      where: {
+        masterId,
+        status: { in: ["pending_confirmation", "confirmed"] },
+        startAt: { lt: params.to },
+        endAt: { gt: params.from },
+      },
+      select: { startAt: true, endAt: true },
+    }),
+  ]);
 
   const result: Record<string, number> = {};
-  for (const row of rows) {
-    const d = new Date(row.day);
-    const iso = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(
-      d.getUTCDate()
-    ).padStart(2, "0")}`;
-    result[iso] = Number(row.count);
+  const cursorDay = new Date(params.from);
+  cursorDay.setHours(0, 0, 0, 0);
+  while (cursorDay < params.to) {
+    const dayStart = new Date(cursorDay);
+    const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60_000);
+    const dayWindows = windows.filter((w) => w.startAt < dayEnd && w.endAt > dayStart);
+    const dayBookings = bookings.filter((b) => b.startAt < dayEnd && b.endAt > dayStart);
+    const starts = computeStartsForWindows(dayWindows, dayBookings, service.durationMinutes);
+    if (starts.length > 0) {
+      const iso = `${dayStart.getFullYear()}-${String(dayStart.getMonth() + 1).padStart(2, "0")}-${String(
+        dayStart.getDate()
+      ).padStart(2, "0")}`;
+      result[iso] = starts.length;
+    }
+    cursorDay.setDate(cursorDay.getDate() + 1);
   }
   return result;
 }
 
-/** Генерация сетки свободных слотов для мастера на день под конкретную услугу. */
-export async function generateSlotGrid(params: {
+/** Создаёт одно окно доступности мастера на день (без привязки к услуге). */
+export async function generateAvailabilityWindow(params: {
   masterId: number;
-  serviceId: number;
   date: string; // YYYY-MM-DD
   workStart: string; // "10:00"
   workEnd: string; // "19:00"
 }) {
-  const service = await prisma.service.findUnique({ where: { id: params.serviceId } });
-  if (!service) throw new HttpError(404, "Service not found");
-
   const [startH, startM] = params.workStart.split(":").map(Number);
   const [endH, endM] = params.workEnd.split(":").map(Number);
 
   const dayStart = new Date(`${params.date}T00:00:00`);
-  const cursor = new Date(dayStart);
-  cursor.setHours(startH, startM, 0, 0);
-  const dayEnd = new Date(dayStart);
-  dayEnd.setHours(endH, endM, 0, 0);
+  const startAt = new Date(dayStart);
+  startAt.setHours(startH, startM, 0, 0);
+  const endAt = new Date(dayStart);
+  endAt.setHours(endH, endM, 0, 0);
 
-  const slotsData: { masterId: number; startAt: Date; endAt: Date; serviceId: number }[] = [];
-  while (cursor.getTime() + service.durationMinutes * 60_000 <= dayEnd.getTime()) {
-    const startAt = new Date(cursor);
-    const endAt = new Date(cursor.getTime() + service.durationMinutes * 60_000);
-    slotsData.push({ masterId: params.masterId, startAt, endAt, serviceId: params.serviceId });
-    cursor.setTime(endAt.getTime());
+  if (endAt <= startAt) {
+    throw new HttpError(400, "Конец рабочего дня должен быть позже начала");
   }
 
-  const result = await prisma.timeSlot.createMany({
-    data: slotsData,
-    skipDuplicates: true,
+  const overlapping = await prisma.timeSlot.findFirst({
+    where: { masterId: params.masterId, startAt: { lt: endAt }, endAt: { gt: startAt } },
+  });
+  if (overlapping) {
+    throw new HttpError(409, "На это время уже есть окно доступности", "WINDOW_OVERLAP");
+  }
+
+  return prisma.timeSlot.create({
+    data: { masterId: params.masterId, startAt, endAt, status: "free" },
+  });
+}
+
+/**
+ * Дни в диапазоне, где у мастера вообще есть открытое окно доступности — без привязки к
+ * услуге (используется первым шагом сценария бота/виджета: «на какой день хотите записаться»,
+ * до того как клиент решил, на какую услугу). Не учитывает буферы/длительность — это лишь
+ * «весь день свободен или нет», а не «есть ли реально время на конкретную процедуру».
+ */
+export async function getAvailabilityDayFlags(params: {
+  masterId?: number;
+  from: Date;
+  to: Date;
+}): Promise<Record<string, boolean>> {
+  const masterId = await resolveMasterId(prisma, params.masterId);
+
+  const windows = await prisma.timeSlot.findMany({
+    where: { masterId, status: "free", startAt: { lt: params.to }, endAt: { gt: params.from } },
+    select: { startAt: true, endAt: true },
   });
 
-  return result.count;
+  const result: Record<string, boolean> = {};
+  const cursorDay = new Date(params.from);
+  cursorDay.setHours(0, 0, 0, 0);
+  while (cursorDay < params.to) {
+    const dayStart = new Date(cursorDay);
+    const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60_000);
+    const hasWindow = windows.some((w) => w.startAt < dayEnd && w.endAt > dayStart);
+    if (hasWindow) {
+      const iso = `${dayStart.getFullYear()}-${String(dayStart.getMonth() + 1).padStart(2, "0")}-${String(
+        dayStart.getDate()
+      ).padStart(2, "0")}`;
+      result[iso] = true;
+    }
+    cursorDay.setDate(cursorDay.getDate() + 1);
+  }
+  return result;
 }

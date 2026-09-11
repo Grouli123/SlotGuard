@@ -1,9 +1,8 @@
-import { Booking, Channel, Client, Service, TimeSlot } from "@prisma/client";
+import { Booking, Channel, Client, Service } from "@prisma/client";
 
 export type BookingWithRelations = Booking & {
   client: Client;
   service: Service;
-  slot: TimeSlot;
 };
 
 export interface NotifyHandlers {

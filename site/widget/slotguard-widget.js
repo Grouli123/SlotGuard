@@ -136,6 +136,8 @@
       // Сколько сеансов покупает клиент: цены курсов приходят из API вместе с услугой
       this.courseOptions = el("div", { class: "sg-course-options", role: "radiogroup", "aria-label": "Количество сеансов" });
       this.courseNote = el("p", { class: "sg-course-note sg-hidden" });
+      // Предупреждение из описания услуги (абзац с «⚠️», напр. аллергия на мёд)
+      this.serviceWarning = el("p", { class: "sg-warning sg-hidden" });
 
       this.dateInput = el("input", { type: "date", value: todayISO(), min: todayISO() });
       this.dateInput.addEventListener("change", () => this.loadSlots());
@@ -178,7 +180,11 @@
 
       this.root.appendChild(el("h3", {}, [document.createTextNode("Онлайн-запись")]));
       this.root.appendChild(this.messageEl);
-      this.root.appendChild(el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Услуга")]), this.serviceSelect]));
+      this.root.appendChild(el("div", { class: "sg-field" }, [
+        el("label", {}, [document.createTextNode("Услуга")]),
+        this.serviceSelect,
+        this.serviceWarning,
+      ]));
       this.root.appendChild(el("div", { class: "sg-field" }, [
         el("label", {}, [document.createTextNode("Сколько сеансов")]),
         this.courseOptions,
@@ -241,6 +247,9 @@
       const service = this.selectedService();
       this.courseOptions.innerHTML = "";
       if (!service) return;
+      const warning = String(service.description || "").split(/\n\s*\n/).find((p) => p.trim().startsWith("⚠️"));
+      this.serviceWarning.textContent = warning ? warning.trim() : "";
+      this.serviceWarning.classList.toggle("sg-hidden", !warning);
       const options = [{ sessions: 1, price: Number(service.price), discountPercent: 0 }].concat(service.courses || []);
       if (!options.some((o) => o.sessions === this.courseSessions)) this.courseSessions = 1;
       options.forEach((o) => {

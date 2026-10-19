@@ -380,7 +380,7 @@
           "category": "manual",
           "kind": "complex",
           "durationMinutes": 85,
-          "price": 3000,
+          "price": 3200,
           "composition": "Спина + ШВЗ + голова + экспресс-лицо"
         },
         {
@@ -388,7 +388,7 @@
           "category": "manual",
           "kind": "complex",
           "durationMinutes": 110,
-          "price": 5000,
+          "price": 5100,
           "composition": "Антицеллюлитный массаж + лимфодренаж всего тела"
         }
       ]

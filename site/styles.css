@@ -1119,6 +1119,15 @@ body.modal-open {
   margin-bottom: 24px;
   white-space: pre-line;
 }
+.modal-description {
+  margin-bottom: 24px;
+}
+.modal-body .modal-description p {
+  margin-bottom: 12px;
+}
+.modal-body .modal-description p.service-warning {
+  color: #f6d29a;
+}
 
 /* ---------- Абонементы ---------- */
 .pricing-group {
@@ -1533,6 +1542,27 @@ body.modal-open {
 .price-thumb,
 .price-info {
   cursor: pointer;
+}
+.price-warning {
+  display: block;
+  margin-top: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f0b45a;
+}
+.price-warning[hidden] {
+  display: none;
+}
+/* Предупреждение в описании услуги (аллергия и т.п.) — должно бросаться в глаза */
+.service-warning,
+.booking-widget-wrap .sg-warning {
+  padding: 10px 12px;
+  border: 1px solid rgba(240, 180, 90, 0.55);
+  border-left-width: 4px;
+  border-radius: 10px;
+  background: rgba(240, 180, 90, 0.12);
+  color: #f6d29a;
+  font-weight: 600;
 }
 
 /* ---------- Быстрый выбор в блоке записи ---------- */

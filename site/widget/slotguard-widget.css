@@ -151,6 +151,17 @@
   display: none !important;
 }
 
+.sg-warning {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 4px solid #d97706;
+  border-radius: 6px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 /* Сколько сеансов: 1 / 5 / 10 */
 .sg-course-options {
   display: grid;

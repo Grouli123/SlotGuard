@@ -135,6 +135,16 @@
   var allServices = [];
   var activeFilter = "all";
 
+  // Абзац описания, начинающийся с «⚠️» (напр. аллергия на мёд), показываем отдельной
+  // заметной плашкой — в строке прайса, в «Подробнее» и в форме записи.
+  function warningOf(service) {
+    var parts = String(service.description || "").split(/\n\s*\n/);
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].trim().indexOf("⚠️") === 0) return parts[i].trim();
+    }
+    return null;
+  }
+
   function isBookable(service) {
     return NOT_BOOKABLE.indexOf(service.name) === -1;
   }
@@ -255,10 +265,16 @@
     row.className = "price-row reveal";
     row.innerHTML =
       '<div class="price-thumb service-photo--' + service.category + '">' + photoHtml(service, imageFile) + "</div>" +
-      '<div class="price-info"><h3></h3><span class="price-sub"></span></div>' +
+      '<div class="price-info"><h3></h3><span class="price-sub"></span><span class="price-warning" hidden></span></div>' +
       '<div class="price-cost"></div>' +
       '<div class="price-actions"></div>';
     row.querySelector("h3").textContent = plainName(service);
+    var warning = warningOf(service);
+    if (warning) {
+      var warnEl = row.querySelector(".price-warning");
+      warnEl.textContent = warning.replace(/^⚠️\s*Важно:\s*/, "⚠️ ").replace(/ — .*$/, "");
+      warnEl.hidden = false;
+    }
     var composition = COMPOSITION[service.name];
     row.querySelector(".price-sub").textContent =
       (composition ? "Комплекс: " + composition + " · " : "") + service.durationMinutes + " мин";
@@ -430,7 +446,13 @@
     modalTitle.textContent = service.name;
     modalPrice.textContent = service.price + " ₽";
     modalDuration.textContent = service.durationMinutes + " мин";
-    modalDescription.textContent = service.description || "Индивидуальная программа под ваш запрос.";
+    modalDescription.innerHTML = "";
+    String(service.description || "Индивидуальная программа под ваш запрос.").split(/\n\s*\n/).forEach(function (part) {
+      var p = document.createElement("p");
+      p.textContent = part.trim();
+      if (p.textContent.indexOf("⚠️") === 0) p.className = "service-warning";
+      modalDescription.appendChild(p);
+    });
     modalServiceId = service.id;
 
     lastFocus = document.activeElement;

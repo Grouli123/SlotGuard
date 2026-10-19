@@ -163,7 +163,7 @@
       "action": "scrollTo #booking"
     },
 
-    "phone": "+7 (999) 123-45-67",
+    "phone": "+7 (953) 550-47-30",
     "phoneStatus": "PLACEHOLDER — заменить на реальный номер кабинета перед запуском"
   },
 
@@ -217,7 +217,7 @@
 
     "phone": {
       "visibleDesktop": true,
-      "value": "+7 (999) 123-45-67"
+      "value": "+7 (953) 550-47-30"
     },
 
     "cta": { "label": "Записаться", "href": "#booking" },
@@ -600,7 +600,7 @@
       "status": "реальный адрес"
     },
     "phone": {
-      "value": "+7 (999) 123-45-67",
+      "value": "+7 (953) 550-47-30",
       "status": "PLACEHOLDER — заменить на реальный номер"
     },
     "workingHours": {
@@ -608,7 +608,7 @@
       "status": "реальные часы работы"
     },
     "email": {
-      "value": "hello@lavie-spa.example",
+      "value": "grouli123@yandex.ru",
       "status": "PLACEHOLDER — заменить на реальную почту"
     },
 
@@ -634,8 +634,8 @@
         { "label": "LPG-массаж", "filter": "apparatus-single" }
       ],
       "contacts": [
-        "+7 (999) 123-45-67",
-        "hello@lavie-spa.example",
+        "+7 (953) 550-47-30",
+        "grouli123@yandex.ru",
         "г. Арзамас, Комсомольский бульвар, дом 8Б, 4 этаж",
         "Ежедневно, 10:00–20:00"
       ]

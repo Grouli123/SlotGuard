@@ -2278,6 +2278,35 @@ body.modal-open {
     repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.025) 0 2px, transparent 2px 18px),
     var(--sg-surface-2);
 }
+/* Карта ложится поверх блока «Загружаем карту…»: пока Яндекс её рисует, iframe прозрачный */
+.map-card {
+  position: relative;
+}
+.map-frame--overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+}
+.map-placeholder-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 1px solid rgba(214, 176, 122, 0.45);
+  background: rgba(214, 176, 122, 0.1);
+  color: var(--sg-gold);
+}
+.map-placeholder-pin svg {
+  width: 30px;
+  height: 30px;
+}
+.map-placeholder-title {
+  font-size: 17px;
+  color: var(--sg-ink);
+}
 .map-placeholder-note {
   max-width: 420px;
   font-size: 13px;

@@ -678,11 +678,18 @@
   var btn = document.getElementById("mapLoadBtn");
   if (!box || !btn) return;
   btn.addEventListener("click", function () {
+    // Карта Яндекса рисуется несколько секунд, а iframe до этого прозрачный. Поэтому блок
+    // с «Загружаем карту…» остаётся на месте, а карта ложится поверх и закрывает его, когда
+    // готова. Если карту заблокировали, остаётся подсказка открыть адрес в Яндекс Картах.
+    btn.disabled = true;
+    btn.textContent = "Загружаем карту…";
+    box.querySelector(".map-placeholder-note").textContent =
+      "Если карта не появилась, откройте адрес в Яндекс Картах кнопкой ниже.";
     var frame = document.createElement("iframe");
-    frame.className = "map-frame";
+    frame.className = "map-frame map-frame--overlay";
     frame.src = box.dataset.mapSrc;
     frame.title = "Массажный кабинет «Ла Ви» на карте: Арзамас, Комсомольский бульвар, 8Б";
     frame.setAttribute("allowfullscreen", "");
-    box.replaceWith(frame);
+    box.parentNode.insertBefore(frame, box);
   });
 })();

@@ -286,7 +286,7 @@
               <span>Как оплатить?</span>
               <span class="faq-toggle">+</span>
             </button>
-            <div class="faq-answer"><p>Оплата — на месте, в кабинете, наличными или картой. Онлайн-предоплата пока не требуется.</p></div>
+            <div class="faq-answer"><p>Оплата — на месте, в кабинете, наличными или переводом. Онлайн-предоплата не требуется.</p></div>
           </div>
           <div class="faq-item reveal">
             <button class="faq-question" type="button" aria-expanded="false">
@@ -346,8 +346,10 @@
         <div class="map-card reveal">
           <!-- Карта загружается только по нажатию: до этого Яндекс не получает IP посетителя и не ставит cookie -->
           <div class="map-frame map-placeholder" id="mapPlaceholder" data-map-src="https://yandex.ru/map-widget/v1/?ll=43.830616%2C55.404897&amp;z=17&amp;pt=43.830616%2C55.404897%2Cpm2orl">
-            <button type="button" class="btn btn-ghost" id="mapLoadBtn">Показать карту</button>
-            <span class="map-placeholder-note">Карта загружается с сервиса Яндекс Карты, который может использовать cookie. <a href="privacy.html">Подробнее</a></span>
+            <span class="map-placeholder-pin" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6.2-5.6-6.2-11a6.2 6.2 0 1 1 12.4 0c0 5.4-6.2 11-6.2 11Z"/><circle cx="12" cy="10" r="2.3"/></svg></span>
+            <b class="map-placeholder-title">Комсомольский бульвар, 8Б, 4 этаж</b>
+            <button type="button" class="btn btn-primary" id="mapLoadBtn">Показать на карте</button>
+            <span class="map-placeholder-note">Карта откроется после нажатия: она загружается с сервиса Яндекс Карты, который может использовать cookie. <a href="privacy.html">Подробнее</a></span>
           </div>
           <div class="map-panel">
             <div class="map-address">
@@ -402,7 +404,7 @@
         </div>
       </div>
       <div class="footer-legal">
-        <p>Исполнитель: самозанятый Шорников Никита Евгеньевич, ИНН 524308894435. Адрес оказания услуг: г. Арзамас, Комсомольский бульвар, д. 8Б, 4 этаж.</p>
+        <p>Исполнитель: Самозанятый Шорников Никита Евгеньевич, ИНН 524308894435. Адрес оказания услуг: г. Арзамас, Комсомольский бульвар, д. 8Б, 4 этаж.</p>
         <p>Услуги кабинета не являются медицинскими и не заменяют лечения. При наличии заболеваний и противопоказаний проконсультируйтесь с врачом до процедуры.</p>
       </div>
       <div class="footer-bottom">

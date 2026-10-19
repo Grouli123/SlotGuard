@@ -409,6 +409,18 @@
           },
         });
 
+        // Для аналитики сайта (Яндекс Метрика и т.п.) — виджет сам ничего никуда не отправляет
+        const bookedService = this.selectedService();
+        this.root.dispatchEvent(new CustomEvent("slotguard:booked", {
+          bubbles: true,
+          detail: {
+            bookingId: booking.id,
+            serviceName: bookedService ? bookedService.name : null,
+            courseSessions: booking.courseSessions || 1,
+            price: Number(booking.coursePrice || (bookedService && bookedService.price) || 0),
+          },
+        }));
+
         const coursePart = booking.courseSessions > 1
           ? ` Курс из ${booking.courseSessions} сеансов за ${rub(booking.coursePrice)}, это первый сеанс.`
           : "";

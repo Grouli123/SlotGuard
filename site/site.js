@@ -504,6 +504,7 @@
     bookingModalSlot.appendChild(widgetWrap);
     bookingModal.hidden = false;
     document.body.classList.add("modal-open");
+    document.dispatchEvent(new CustomEvent("site:booking-open"));
     var first = widgetWrap.querySelector("select");
     (first || bookingModalClose).focus();
   }

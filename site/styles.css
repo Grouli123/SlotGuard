@@ -2316,6 +2316,46 @@ body.modal-open {
   color: var(--sg-gold);
 }
 
+/* Плашка согласия на cookie (Яндекс Метрика) */
+.cookie-banner {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  z-index: 150; /* над шапкой и плавающей кнопкой, под окнами записи (200) */
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  border: 1px solid var(--sg-border-light);
+  border-radius: var(--sg-radius-md);
+  background: var(--sg-surface);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+.cookie-banner p {
+  flex: 1 1 320px;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--sg-ink-soft);
+}
+.cookie-banner a {
+  color: var(--sg-gold);
+}
+.cookie-banner-actions {
+  display: flex;
+  gap: 10px;
+}
+@media (max-width: 760px) {
+  /* выше плавающей кнопки «Записаться онлайн» */
+  .cookie-banner {
+    bottom: 84px;
+  }
+}
+
 /* Реквизиты исполнителя и документы в футере */
 .footer-legal {
   margin-top: 32px;

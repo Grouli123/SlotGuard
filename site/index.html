@@ -4,13 +4,13 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <!--
-    Политика безопасности контента: скрипты только свои (+ Яндекс SmartCaptcha), фреймы — только
-    Яндекс Карты и капча, запросы — только к своему API. Если внедрённый скрипт всё же попадёт
+    Политика безопасности контента: скрипты только свои (+ Яндекс SmartCaptcha и Яндекс Метрика),
+    фреймы — только Яндекс Карты, капча и Метрика, запросы — только к своему API и Метрике. Если внедрённый скрипт всё же попадёт
     на страницу, он не сможет загрузиться с чужого домена или отправить данные формы наружу.
     http://localhost:3000 — API при локальной разработке (на боевом домене API работает по /api).
     frame-ancestors (запрет встраивать сайт в чужие фреймы) задаётся заголовком веб-сервера — см. docs/SECURITY.md.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://smartcaptcha.yandexcloud.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' http://localhost:3000 https://smartcaptcha.yandexcloud.net; frame-src https://yandex.ru https://smartcaptcha.yandexcloud.net; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://smartcaptcha.yandexcloud.net https://mc.yandex.ru https://mc.yandex.com https://yastatic.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://mc.yandex.ru https://mc.yandex.com; connect-src 'self' http://localhost:3000 https://smartcaptcha.yandexcloud.net https://mc.yandex.ru https://mc.yandex.com; frame-src https://yandex.ru https://smartcaptcha.yandexcloud.net blob: https://mc.yandex.ru https://mc.yandex.com; child-src blob: https://mc.yandex.ru https://mc.yandex.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <title>Массаж в Арзамасе — Ла Ви | классический, антицеллюлитный, лимфодренажный и LPG-массаж</title>
   <meta name="description" content="Массаж в Арзамасе: массаж спины, общий массаж, антицеллюлитный и лимфодренажный массаж, LPG-массаж. Онлайн-запись, честные цены, абонементы со скидкой до 15%." />
@@ -412,6 +412,7 @@
         <span class="footer-docs">
           <a href="privacy.html">Политика обработки персональных данных</a>
           <a href="consent.html">Согласие на обработку персональных данных</a>
+          <a href="#" data-cookie-settings hidden>Настройки cookie</a>
         </span>
       </div>
     </div>
@@ -451,5 +452,6 @@
   <script src="config.js"></script>
   <script src="widget/slotguard-widget.js"></script>
   <script src="site.js"></script>
+  <script src="analytics.js"></script>
 </body>
 </html>

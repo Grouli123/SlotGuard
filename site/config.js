@@ -8,6 +8,11 @@
   // Ключ клиента Яндекс SmartCaptcha (консоль Yandex Cloud → SmartCaptcha → капча → «Ключ клиента»).
   // Пусто — капча не показывается (только для разработки; на боевом сайте обязательно задать).
   var CAPTCHA_SITE_KEY = "";
+  // Номер счётчика Яндекс Метрики (metrika.yandex.ru → счётчик → «Номер счётчика», только цифры).
+  // Пусто — Метрика и плашка про cookie не подключаются. Счётчик включается только после
+  // согласия посетителя (см. analytics.js).
+  var METRIKA_ID = "";
+  window.SITE_CONFIG = { metrikaId: METRIKA_ID };
   var host = location.hostname;
   var isLocal = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
   var widget = document.querySelector("[data-slotguard-widget]");

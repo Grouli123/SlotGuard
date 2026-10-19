@@ -9,7 +9,8 @@ export function adminAuth(req: Request, res: Response, next: NextFunction) {
   }
   const token = header.slice("Bearer ".length);
   try {
-    const payload = verifyToken(token);
+    // Только access-токен: refresh-токен (живёт 7 дней) и любые другие JWT здесь не принимаются.
+    const payload = verifyToken(token, "access");
     req.admin = { id: payload.sub, login: payload.login, role: payload.role };
     next();
   } catch {

@@ -1,13 +1,13 @@
-import { Router } from "express";
+import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { apiKeyAuth } from "../middleware/apiKeyAuth";
 import { csrfProtection } from "../middleware/csrfProtection";
-import { publicRateLimit } from "../middleware/rateLimit";
+import { createBookingRateLimit, publicFailureRateLimit, publicRateLimit } from "../middleware/rateLimit";
 import { HttpError } from "../lib/httpError";
 import { issueCsrfToken } from "../lib/csrf";
-import { verifyTurnstile } from "../lib/turnstile";
+import { verifyCaptcha } from "../lib/captcha";
 import {
   cancelBookingByClient,
   cancelBookingByExternalId,
@@ -20,12 +20,54 @@ import {
 
 export const publicRouter = Router();
 
-publicRouter.use(publicRateLimit, apiKeyAuth);
+publicRouter.use(publicFailureRateLimit, apiKeyAuth, publicRateLimit);
+
+const BOT_CHANNELS = new Set(["telegram", "vk", "max"]);
+
+// Ключ канала «site» лежит в HTML страницы и по сути публичен. Эндпоинты, которые работают с
+// записями конкретного человека по его id в мессенджере, доступны только серверным ботам.
+function botChannelsOnly(req: Request, res: Response, next: NextFunction) {
+  if (!req.channel || !BOT_CHANNELS.has(req.channel)) {
+    throw new HttpError(403, "This endpoint is available to messenger bots only", "BOT_CHANNEL_ONLY");
+  }
+  next();
+}
+
+type BookingLike = {
+  id: number;
+  status: string;
+  startAt: Date;
+  endAt: Date;
+  expiresAt?: Date | null;
+  channel: string;
+  service?: { id: number; name: string; durationMinutes: number; price: unknown } | null;
+};
+
+/**
+ * Что о записи можно отдать наружу: без данных клиента (имя, телефон, id в мессенджерах),
+ * внутренних id мастера/админа, ключа идемпотентности и причины отмены.
+ */
+function toPublicBooking(b: BookingLike) {
+  return {
+    id: b.id,
+    status: b.status,
+    startAt: b.startAt,
+    endAt: b.endAt,
+    expiresAt: b.expiresAt ?? null,
+    channel: b.channel,
+    service: b.service
+      ? { id: b.service.id, name: b.service.name, durationMinutes: b.service.durationMinutes, price: b.service.price }
+      : null,
+  };
+}
 
 publicRouter.get(
   "/services",
   asyncHandler(async (req, res) => {
-    const services = await prisma.service.findMany({ where: { isActive: true } });
+    const services = await prisma.service.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true, description: true, durationMinutes: true, price: true, category: true, kind: true },
+    });
     res.json(services);
   })
 );
@@ -51,6 +93,18 @@ publicRouter.get(
   })
 );
 
+const MAX_RANGE_DAYS = 93;
+function parseRange(from: string, to: string) {
+  const fromDate = new Date(`${from}T00:00:00`);
+  const toDate = new Date(`${to}T00:00:00`);
+  const days = (toDate.getTime() - fromDate.getTime()) / 86_400_000;
+  // Ограничиваем диапазон: запрос «за 100 лет» — это нагрузка на БД, а не сценарий клиента.
+  if (!(days >= 0 && days <= MAX_RANGE_DAYS)) {
+    throw new HttpError(400, `Range must be 0..${MAX_RANGE_DAYS} days`, "INVALID_RANGE");
+  }
+  return { fromDate, toDate };
+}
+
 const availabilityQuerySchema = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -62,8 +116,7 @@ publicRouter.get(
   "/availability",
   asyncHandler(async (req, res) => {
     const { from, to, service_id } = availabilityQuerySchema.parse(req.query);
-    const fromDate = new Date(`${from}T00:00:00`);
-    const toDate = new Date(`${to}T00:00:00`);
+    const { fromDate, toDate } = parseRange(from, to);
     const availability = await getAvailabilityCounts({ from: fromDate, to: toDate, serviceId: service_id });
     res.json(availability);
   })
@@ -80,39 +133,45 @@ publicRouter.get(
   "/availability-days",
   asyncHandler(async (req, res) => {
     const { from, to } = availabilityDaysQuerySchema.parse(req.query);
-    const fromDate = new Date(`${from}T00:00:00`);
-    const toDate = new Date(`${to}T00:00:00`);
+    const { fromDate, toDate } = parseRange(from, to);
     const days = await getAvailabilityDayFlags({ from: fromDate, to: toDate });
     res.json(days);
   })
 );
 
+// Id пользователя/чата в Telegram, VK, MAX — целое число (у групповых чатов Telegram отрицательное).
+const externalId = z.string().regex(/^-?\d{1,20}$/, "Invalid messenger id");
+
 const createBookingSchema = z.object({
   service_id: z.number().int().positive(),
-  start_at: z.string().min(1),
-  client_name: z.string().min(1).max(200),
-  client_phone: z.string().min(5).max(30),
-  telegram_id: z.string().optional(),
-  vk_id: z.string().optional(),
-  max_id: z.string().optional(),
-  referrer_phone: z.string().min(5).max(30).optional(),
+  start_at: z.string().min(1).max(40),
+  client_name: z.string().trim().min(1).max(100),
+  client_phone: z.string().trim().min(5).max(30).regex(/^[\d\s+()-]+$/, "Invalid phone"),
+  telegram_id: externalId.optional(),
+  vk_id: externalId.optional(),
+  max_id: externalId.optional(),
+  referrer_phone: z.string().trim().min(5).max(30).regex(/^[\d\s+()-]+$/, "Invalid phone").optional(),
   idempotency_key: z.string().max(100).optional(),
-  turnstile_token: z.string().optional(),
+  captcha_token: z.string().max(4096).optional(),
   policy_accepted: z.boolean().optional(),
 });
 
 publicRouter.post(
   "/bookings",
+  createBookingRateLimit,
   csrfProtection,
   asyncHandler(async (req, res) => {
     const body = createBookingSchema.parse(req.body);
     const idempotencyKey = req.header("Idempotency-Key") ?? body.idempotency_key;
 
+    // Согласие на обработку персональных данных обязательно в любом канале (152-ФЗ): на сайте —
+    // отдельная галочка формы, в ботах — отдельный шаг «Даю согласие» до ввода имени и телефона.
+    if (!body.policy_accepted) {
+      throw new HttpError(400, "Consent to personal data processing is required", "POLICY_NOT_ACCEPTED");
+    }
+
     if (req.channel === "site") {
-      if (!body.policy_accepted) {
-        throw new HttpError(400, "Consent to personal data processing is required", "POLICY_NOT_ACCEPTED");
-      }
-      const captchaOk = await verifyTurnstile(body.turnstile_token, req.ip);
+      const captchaOk = await verifyCaptcha(body.captcha_token, req.ip);
       if (!captchaOk) {
         throw new HttpError(400, "Captcha verification failed", "CAPTCHA_FAILED");
       }
@@ -123,26 +182,29 @@ publicRouter.post(
       throw new HttpError(400, "Invalid start_at", "INVALID_START_AT");
     }
 
+    // Id в мессенджере принимаем только от бота этого же мессенджера: иначе через публичный
+    // ключ сайта можно было бы «привязать» свою заявку к чужому Telegram/VK/MAX-аккаунту.
     const booking = await createClientBooking({
       channel: req.channel as any,
       serviceId: body.service_id,
       startAt,
       clientName: body.client_name,
       clientPhone: body.client_phone,
-      telegramId: body.telegram_id,
-      vkId: body.vk_id,
-      maxId: body.max_id,
+      telegramId: req.channel === "telegram" ? body.telegram_id : undefined,
+      vkId: req.channel === "vk" ? body.vk_id : undefined,
+      maxId: req.channel === "max" ? body.max_id : undefined,
       referrerPhone: body.referrer_phone,
       idempotencyKey,
       policyAccepted: body.policy_accepted,
     });
 
-    res.status(201).json(booking);
+    res.status(201).json(toPublicBooking(booking));
   })
 );
 
 publicRouter.get(
   "/bookings/:id/status",
+  botChannelsOnly,
   asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
@@ -151,11 +213,11 @@ publicRouter.get(
       include: { service: true },
     });
     if (!booking) throw new HttpError(404, "Booking not found");
-    res.json(booking);
+    res.json(toPublicBooking(booking));
   })
 );
 
-const cancelSchema = z.object({ phone: z.string().min(5).max(30) });
+const cancelSchema = z.object({ phone: z.string().trim().min(5).max(30) });
 
 publicRouter.post(
   "/bookings/:id/cancel",
@@ -165,18 +227,19 @@ publicRouter.post(
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
     const { phone } = cancelSchema.parse(req.body);
     const booking = await cancelBookingByClient({ bookingId: id, phone });
-    res.json(booking);
+    res.json(toPublicBooking(booking));
   })
 );
 
 const mineQuerySchema = z.object({
-  external_id: z.string().min(1),
+  external_id: externalId,
   active_only: z.enum(["true", "false"]).optional(),
 });
 
 // Список записей клиента по его id в канале (Telegram/VK/MAX) — «История»/«Активные записи» в боте.
 publicRouter.get(
   "/bookings/mine",
+  botChannelsOnly,
   asyncHandler(async (req, res) => {
     const { external_id, active_only } = mineQuerySchema.parse(req.query);
     const bookings = await listClientBookings({
@@ -184,15 +247,15 @@ publicRouter.get(
       externalId: external_id,
       activeOnly: active_only === "true",
     });
-    res.json(bookings);
+    res.json(bookings.map(toPublicBooking));
   })
 );
 
-const cancelMineSchema = z.object({ external_id: z.string().min(1) });
+const cancelMineSchema = z.object({ external_id: externalId });
 
 publicRouter.post(
   "/bookings/:id/cancel-mine",
-  csrfProtection,
+  botChannelsOnly,
   asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
@@ -202,6 +265,6 @@ publicRouter.post(
       channel: req.channel as any,
       externalId: external_id,
     });
-    res.json(booking);
+    res.json(toPublicBooking(booking));
   })
 );

@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
+import { config } from "./config";
 import { publicRouter } from "./routes/public";
 import { adminRouter } from "./routes/admin";
 import { webhookRouter } from "./routes/webhook";
@@ -9,9 +10,27 @@ import { errorHandler } from "./middleware/errorHandler";
 export function createApp() {
   const app = express();
 
-  app.use(helmet());
-  app.use(cors());
-  app.use(express.json());
+  // За обратным прокси лимиты запросов должны считаться по реальному IP клиента (X-Forwarded-For),
+  // но доверять этому заголовку можно только от своих прокси — их число задаёт TRUST_PROXY.
+  app.set("trust proxy", config.trustProxy);
+
+  // API отдаёт только JSON: запрещаем встраивание и любые активные ресурсы в ответах.
+  app.use(
+    helmet({
+      contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+      crossOriginResourcePolicy: { policy: "same-site" },
+    })
+  );
+  app.use(
+    cors({
+      // Браузерам разрешены только свои сайт и админ-панель; запросы без Origin (боты) не затрагиваются.
+      origin: (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin)),
+      methods: ["GET", "POST", "PATCH", "DELETE"],
+      allowedHeaders: ["Content-Type", "Authorization", "X-Api-Key", "X-Csrf-Token", "Idempotency-Key"],
+      maxAge: 600,
+    })
+  );
+  app.use(express.json({ limit: "32kb" }));
 
   app.get("/health", (req, res) => res.json({ status: "ok" }));
 
@@ -22,6 +41,7 @@ export function createApp() {
   app.use("/api", publicRouter);
   app.use("/webhook", webhookRouter);
 
+  app.use((req, res) => res.status(404).json({ error: "Not found" }));
   app.use(errorHandler);
 
   return app;

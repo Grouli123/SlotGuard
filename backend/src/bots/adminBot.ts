@@ -72,6 +72,12 @@ export function startAdminBot(): TelegramBot | null {
 
   bot.on("callback_query", async (query) => {
     if (!query.data || !query.message) return;
+    // Подтверждать и отклонять заявки можно только из чата администратора. Бот публичен
+    // (его может найти любой), поэтому нажатия из любых других чатов игнорируем.
+    if (!config.adminBotChatId || String(query.message.chat.id) !== String(config.adminBotChatId)) {
+      await bot.answerCallbackQuery(query.id, { text: "Нет доступа" }).catch(() => undefined);
+      return;
+    }
     const [action, bookingIdRaw] = query.data.split(":");
     const bookingId = Number(bookingIdRaw);
     if (!Number.isInteger(bookingId)) return;

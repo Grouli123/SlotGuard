@@ -123,12 +123,22 @@ export async function createClientBooking(params: {
   /** Телефон пригласившего по программе «Приведи друга» — регистрируется только для нового клиента. */
   referrerPhone?: string;
 }) {
+  // Повтор того же запроса (двойной клик, ретрай сети) возвращает уже созданную запись — но
+  // только автору: ключ мог быть угадан (раньше виджет строил его из услуги и времени), и без
+  // этой сверки чужой запрос с тем же ключом получил бы запись другого клиента.
+  const replayOf = (existing: Prisma.BookingGetPayload<{ include: typeof bookingInclude }>) => {
+    if (existing.channel !== params.channel || existing.client.phone !== params.clientPhone) {
+      throw new HttpError(409, "Idempotency key already used", "IDEMPOTENCY_KEY_REUSED");
+    }
+    return existing;
+  };
+
   if (params.idempotencyKey) {
     const existing = await prisma.booking.findUnique({
       where: { idempotencyKey: params.idempotencyKey },
       include: bookingInclude,
     });
-    if (existing) return existing;
+    if (existing) return replayOf(existing);
   }
 
   let isNewClient = false;
@@ -226,7 +236,7 @@ export async function createClientBooking(params: {
           where: { idempotencyKey: params.idempotencyKey },
           include: bookingInclude,
         });
-        if (existing) return existing;
+        if (existing) return replayOf(existing);
       }
     }
     throw err;
@@ -490,12 +500,17 @@ export async function listClientBookings(params: {
   externalId: string;
   activeOnly?: boolean;
 }) {
+  // Явно по каждому мессенджеру: раньше любой другой канал (в т.ч. публичный «site») попадал
+  // в ветку MAX и мог читать записи MAX-пользователей по подобранному id.
   const where =
     params.channel === "telegram"
       ? { telegramId: params.externalId }
       : params.channel === "vk"
         ? { vkId: params.externalId }
-        : { maxId: params.externalId };
+        : params.channel === "max"
+          ? { maxId: params.externalId }
+          : null;
+  if (!where) return [];
 
   const clients = await prisma.client.findMany({ where, select: { id: true } });
   if (!clients.length) return [];

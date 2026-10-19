@@ -78,7 +78,7 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--sg-muted);
   margin-bottom: 14px;
 }
@@ -119,8 +119,16 @@
   background: #c6f6d5;
   color: var(--sg-success);
 }
-.sg-turnstile {
+.sg-captcha {
   margin-bottom: 14px;
+}
+.sg-policy-note {
+  margin: -6px 0 14px;
+  font-size: 12px;
+  color: var(--sg-muted);
+}
+.sg-policy-note a {
+  color: var(--sg-primary);
 }
 .sg-hidden {
   display: none !important;

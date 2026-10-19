@@ -10,10 +10,13 @@ import { BookingWithRelations, registerNotifyHandlers } from "./notify";
 
 export type ServiceCategory = "manual" | "apparatus";
 
-/** Скидка на курс из 5 или 10 сеансов, % от цены одного сеанса. Не суммируется с акциями. */
-export function courseDiscountPercent(category: ServiceCategory, sessions: 5 | 10): number {
-  if (category === "manual") return sessions === 5 ? 8 : 15;
-  return sessions === 5 ? 10 : 18;
+/**
+ * Скидка на курс из 5 или 10 сеансов, % от цены одного сеанса. Не суммируется с акциями.
+ * Единая ставка для всех категорий услуг (ручной массаж и LPG) — см. раздел «Абонементы»
+ * на сайте: 5 сеансов = -10%, 10 сеансов = -15%.
+ */
+export function courseDiscountPercent(_category: ServiceCategory, sessions: 5 | 10): number {
+  return sessions === 5 ? 10 : 15;
 }
 
 /** Срок действия купленного курса в месяцах. */

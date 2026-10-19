@@ -1,5 +1,5 @@
 import { createApp } from "./app";
-import { config } from "./config";
+import { assertSecureConfig, config } from "./config";
 import { installProcessSafetyNet } from "./lib/processSafety";
 import { startAdminBot } from "./bots/adminBot";
 import { registerClientNotifications } from "./lib/clientNotifications";
@@ -7,6 +7,8 @@ import { registerReferralBonusHandler } from "./lib/discounts";
 import { startScheduler } from "./scheduler";
 
 installProcessSafetyNet("core");
+// В production небезопасная конфигурация (учебные секреты и ключи) останавливает запуск.
+assertSecureConfig();
 
 const app = createApp();
 

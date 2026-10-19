@@ -3,42 +3,61 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Ла Ви — массажный кабинет</title>
-  <meta name="description" content="Расслабляющий и косметический массаж, уход за телом и аппаратные LPG-процедуры в Арзамасе. Запись онлайн." />
-  <meta property="og:title" content="Ла Ви — массажный кабинет" />
-  <meta property="og:description" content="Расслабляющий и косметический массаж, уход за телом и аппаратные LPG-процедуры в Арзамасе. Запись онлайн." />
+  <!--
+    Политика безопасности контента: скрипты только свои (+ Яндекс SmartCaptcha), фреймы — только
+    Яндекс Карты и капча, запросы — только к своему API. Если внедрённый скрипт всё же попадёт
+    на страницу, он не сможет загрузиться с чужого домена или отправить данные формы наружу.
+    http://localhost:3000 — API при локальной разработке (на боевом домене API работает по /api).
+    frame-ancestors (запрет встраивать сайт в чужие фреймы) задаётся заголовком веб-сервера — см. docs/SECURITY.md.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://smartcaptcha.yandexcloud.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' http://localhost:3000 https://smartcaptcha.yandexcloud.net; frame-src https://yandex.ru https://smartcaptcha.yandexcloud.net; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <title>Массаж в Арзамасе — Ла Ви | классический, антицеллюлитный, лимфодренажный и LPG-массаж</title>
+  <meta name="description" content="Массаж в Арзамасе: массаж спины, общий массаж, антицеллюлитный и лимфодренажный массаж, LPG-массаж. Онлайн-запись, честные цены, абонементы со скидкой до 15%." />
+  <meta property="og:title" content="Массаж в Арзамасе — Ла Ви" />
+  <meta property="og:description" content="Массаж спины, общий массаж, антицеллюлитный и лимфодренажный массаж, LPG-массаж в Арзамасе. Онлайн-запись без звонков." />
   <meta property="og:type" content="business.business" />
   <meta property="og:locale" content="ru_RU" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8C%BF%3C/text%3E%3C/svg%3E" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/png" href="images/brand/favicon-64.png" />
+  <link rel="apple-touch-icon" href="images/brand/apple-touch-icon.png" />
+  <link rel="stylesheet" href="fonts.css" />
+  <meta name="theme-color" content="#090909" />
   <link rel="stylesheet" href="widget/slotguard-widget.css" />
   <link rel="stylesheet" href="styles.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "HealthAndBeautyBusiness",
+    "name": "Массажный кабинет «Ла Ви»",
+    "description": "Массаж в Арзамасе: массаж спины, общий, антицеллюлитный, лимфодренажный и LPG-массаж. Онлайн-запись.",
+    "address": {
+      "@type": "PostalAddress",
+      "addressLocality": "Арзамас",
+      "streetAddress": "Комсомольский бульвар, 8Б",
+      "addressCountry": "RU"
+    },
+    "openingHoursSpecification": [{
+      "@type": "OpeningHoursSpecification",
+      "dayOfWeek": ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],
+      "opens": "10:00",
+      "closes": "20:00"
+    }]
+  }
+  </script>
 </head>
 <body>
+  <a href="#main" class="skip-link">Перейти к содержимому</a>
 
   <header class="site-header" id="siteHeader">
     <div class="container">
-      <a href="#top" class="logo">
-        <svg class="logo-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <path d="M24 44c0-11 7-16 7-24 0 8 7 13 7 24" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-          <path d="M24 44c0-11-7-16-7-24 0 8-7 13-7 24" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-          <path d="M24 44V16" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-          <path d="M24 16c0-7 4-11 10-12-1 7-4 11-10 12Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-          <path d="M24 16c0-7-4-11-10-12 1 7 4 11 10 12Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-        </svg>
-        <span class="logo-text">
-          <span class="logo-title">Ла <em>Ви</em></span>
-          <span class="logo-sub">массажный кабинет</span>
-        </span>
+      <a href="#top" class="logo" aria-label="Ла Ви — массажный кабинет, на главную">
+        <img class="logo-img" src="images/brand/logo-gold-160.png" width="160" height="154" alt="Ла Ви — массажный кабинет" />
       </a>
       <nav class="main-nav">
         <a href="#top">Главная</a>
         <a href="#services">Услуги</a>
         <a href="#about">Обо мне</a>
-        <a href="#services">Прайс</a>
-        <a href="#reviews">Отзывы</a>
+        <a href="#subscriptions">Абонементы</a>
         <a href="#contact">Контакты</a>
       </nav>
       <div class="header-actions">
@@ -55,8 +74,8 @@
     </div>
   </header>
 
-  <main id="top">
-    <section class="hero">
+  <main id="main">
+    <section class="hero" id="top">
       <div class="hero-media">
         <img class="hero-media-img" src="images/ambiance/hero-main.jpg" alt="Массажный стол со свечами" />
         <div class="hero-media-overlay"></div>
@@ -65,15 +84,20 @@
         <div class="hero-copy">
           <h1>Место, где<br />вы отдыхаете телом<br />и душой</h1>
           <p>
-            Профессиональный массаж для вашего здоровья, красоты и внутренней гармонии
+            Профессиональный массаж в Арзамасе для вашего здоровья, красоты и внутренней гармонии — от классического массажа спины до аппаратного LPG-ухода
           </p>
+          <ul class="hero-meta">
+            <li>Арзамас, Комсомольский бульвар, 8Б</li>
+            <li>Ежедневно 10:00–20:00</li>
+            <li id="heroFrom">Запись онлайн, без звонков</li>
+          </ul>
           <div class="hero-actions">
             <a href="#booking" class="btn btn-primary">Записаться онлайн</a>
-            <a href="#about" class="btn btn-play">
+            <a href="#services" class="btn btn-play">
               <span class="play-circle" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M9 7.5v9l7.5-4.5-7.5-4.5Z" fill="currentColor"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 5v14m0 0-5-5m5 5 5-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </span>
-              Узнать больше
+              Популярные услуги
             </a>
           </div>
         </div>
@@ -100,44 +124,21 @@
       </div>
     </section>
 
-    <section id="promo" class="promo">
-      <div class="container">
-        <div class="section-head reveal">
-          <span class="eyebrow" style="justify-content:center">Акции</span>
-          <h2>Выгоднее записаться сейчас</h2>
-        </div>
-        <div class="promo-grid">
-          <div class="promo-card reveal">
-            <div class="promo-icon"><img src="images/promo/first-visit.jpg" alt="" /></div>
-            <h3>Скидка 10% на первый визит</h3>
-            <p>Любая процедура из каталога — минус 10% при первом посещении кабинета.</p>
-          </div>
-          <div class="promo-card reveal">
-            <div class="promo-icon"><img src="images/promo/referral.jpg" alt="" /></div>
-            <h3>«Приведи друга»</h3>
-            <p>Вам — 15% на следующий визит, приглашённому — 10% на первую процедуру. Начисляется после первого визита приглашённого.</p>
-          </div>
-          <div class="promo-card reveal">
-            <div class="promo-icon"><img src="images/promo/course.jpg" alt="" /></div>
-            <h3>Курс 5 или 10 сеансов</h3>
-            <p>Скидка до 18% при покупке курса — чем больше сеансов, тем выгоднее цена за визит.</p>
-          </div>
-          <div class="promo-card reveal">
-            <div class="promo-icon"><img src="images/promo/beauty-day.jpg" alt="" /></div>
-            <h3>«День красоты»</h3>
-            <p>Раз в месяц, в будний день с низкой загрузкой — скидка до 20% на комплексы. Следите за анонсами.</p>
-          </div>
-        </div>
-        <p class="promo-note">Акции не суммируются между собой. Точную скидку на вашу процедуру уточнит администратор при подтверждении записи.</p>
-      </div>
-    </section>
-
     <section id="services">
       <div class="container">
         <div class="section-head reveal">
-          <span class="eyebrow" style="justify-content:center">Наши услуги</span>
-          <h2>Программы для тела и разума</h2>
-          <p>Подбираем технику под ваш запрос — от лёгкого расслабления до глубокой проработки мышц.</p>
+          <span class="eyebrow" style="justify-content:center">Популярные процедуры</span>
+          <h2>Выбирают чаще всего</h2>
+          <p>Шесть программ, с которых удобно начать: самые востребованные в Арзамасе и с лучшим результатом при курсе.</p>
+        </div>
+
+        <div class="featured-grid" id="featuredGrid">
+          <div class="services-loading">Загружаем актуальные услуги…</div>
+        </div>
+
+        <div class="section-head price-head reveal">
+          <span class="eyebrow" style="justify-content:center">Прайс-лист</span>
+          <h2>Остальные услуги</h2>
         </div>
 
         <div class="services-tabs reveal" id="filterTabs" role="tablist" aria-label="Фильтр услуг">
@@ -148,9 +149,7 @@
           <button type="button" class="tab-btn" data-filter="apparatus-complex" role="tab" aria-selected="false">Аппаратные комплексы</button>
         </div>
 
-        <div class="services-grid" id="servicesGrid">
-          <div class="services-loading">Загружаем актуальные услуги…</div>
-        </div>
+        <div class="price-list" id="servicesGrid"></div>
 
         <div class="icon-strip reveal">
           <div class="feature-item">
@@ -173,6 +172,61 @@
       </div>
     </section>
 
+    <section id="promo" class="promo">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="eyebrow" style="justify-content:center">Акции</span>
+          <h2>Выгоднее записаться сейчас</h2>
+        </div>
+        <div class="promo-grid">
+          <div class="promo-card reveal">
+            <div class="promo-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 12v8H4v-8M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7Zm0 0h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7Z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <h3>Скидка 10% на первый визит</h3>
+            <p>Любая процедура из каталога — минус 10% при первом посещении кабинета.</p>
+          </div>
+          <div class="promo-card reveal">
+            <div class="promo-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="9" cy="8" r="3.5" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M17 4.5a3.5 3.5 0 0 1 0 7M18.5 14.3c2 .7 3 2.6 3 5.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></div>
+            <h3>«Приведи друга»</h3>
+            <p>Вам — 15% на следующий визит, приглашённому — 10% на первую процедуру. Начисляется после первого визита приглашённого.</p>
+          </div>
+          <div class="promo-card reveal">
+            <div class="promo-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3" stroke="currentColor" stroke-width="1.4"/><path d="M3.5 10h17M8 3v4M16 3v4M8.5 15l2.2 2.2L15.5 13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <h3>Курс 5 или 10 сеансов</h3>
+            <p>Скидка до 15% при покупке курса — чем больше сеансов, тем выгоднее цена за визит.</p>
+          </div>
+          <div class="promo-card reveal">
+            <div class="promo-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3ZM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></div>
+            <h3>«День красоты»</h3>
+            <p>Раз в месяц, в будний день с низкой загрузкой — скидка до 20% на комплексы. Следите за анонсами.</p>
+          </div>
+        </div>
+        <p class="promo-note">Акции не суммируются между собой. Точную скидку на вашу процедуру уточнит администратор при подтверждении записи.</p>
+      </div>
+    </section>
+
+    <section id="subscriptions" class="subscriptions">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="eyebrow" style="justify-content:center">Абонементы</span>
+          <h2>Курсом выгоднее</h2>
+          <p>При покупке курса на любую процедуру — скидка 10% за 5 сеансов и 15% за 10 сеансов. Абонементы не суммируются с другими акциями; оформить курс и подобрать удобный график поможет администратор.</p>
+        </div>
+
+        <div id="pricingGroups"></div>
+
+        <div class="subscriptions-cta reveal">
+          <a href="#booking" class="btn btn-primary">Записаться на первый сеанс</a>
+        </div>
+
+        <div class="section-head reveal" style="margin-top:80px">
+          <span class="eyebrow" style="justify-content:center">Фирменные абонементы</span>
+          <h2>Готовые курсы под конкретный запрос</h2>
+          <p>10 сеансов одной процедуры по цене со скидкой 15% — оформлены как отдельная программа, чтобы было проще выбрать.</p>
+        </div>
+        <div class="abonement-grid" id="abonementGrid"></div>
+      </div>
+    </section>
+
     <section id="benefits" class="benefits">
       <div class="container">
         <div class="section-head reveal">
@@ -182,22 +236,22 @@
         </div>
         <div class="benefits-grid">
           <div class="benefit-card reveal">
-            <div class="benefit-icon">🎓</div>
+            <div class="benefit-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="5.5"/><path d="m12 6.4.8 1.7 1.8.25-1.3 1.25.3 1.8-1.6-.85-1.6.85.3-1.8-1.3-1.25 1.8-.25Z"/><path d="M8.6 13.4 7.2 21l4.8-2.5 4.8 2.5-1.4-7.6"/></svg></div>
             <h3>Диплом и сертификация</h3>
             <p>Профессиональное обучение массажу и работе на аппарате LPG BEAUTY OK, регулярное развитие техник.</p>
           </div>
           <div class="benefit-card reveal">
-            <div class="benefit-icon">⏱️</div>
+            <div class="benefit-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v3.8h-3.8"/><path d="M12 8v4l2.6 1.8"/></svg></div>
             <h3>Онлайн-запись 24/7</h3>
             <p>Выбирайте удобное время на сайте или в мессенджере в любой момент — без звонков.</p>
           </div>
           <div class="benefit-card reveal">
-            <div class="benefit-icon">🌿</div>
+            <div class="benefit-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11.6s-3.6-2.2-3.6-4.8A2 2 0 0 1 12 5.5a2 2 0 0 1 3.6 1.3c0 2.6-3.6 4.8-3.6 4.8Z"/><path d="M2.5 15H6l3.5 1.5h3a1.4 1.4 0 0 1 0 2.8H9"/><path d="m12.5 19.3 5.4-2.3a1.4 1.4 0 0 1 1.2 2.5L13.5 22H6.5l-4-1.5"/></svg></div>
             <h3>Индивидуальный подход</h3>
             <p>Подбираем программу и интенсивность под ваш запрос и самочувствие — вы всегда у одного мастера.</p>
           </div>
           <div class="benefit-card reveal">
-            <div class="benefit-icon">🔒</div>
+            <div class="benefit-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-3.5 7-9V6l-7-3-7 3v6c0 5.5 7 9 7 9Z"/><path d="m9 12 2.1 2.1L15.2 10"/></svg></div>
             <h3>Конфиденциальность</h3>
             <p>Ваши данные защищены и используются только для подтверждения записи.</p>
           </div>
@@ -209,7 +263,7 @@
       <div class="container about-layout">
         <div class="about-visual reveal">
           <div class="about-photo-placeholder">
-            <img class="scene-illustration" src="images/ambiance/scene-2.jpg" alt="Атмосфера кабинета" />
+            <img class="scene-illustration" src="images/about/master.jpg" alt="Мастер массажного кабинета «Ла Ви» в кабинете" />
           </div>
         </div>
         <div class="about-copy reveal">
@@ -221,7 +275,7 @@
             Кабинет открылся в Арзамасе — здесь каждая процедура подбирается индивидуально, под ваш запрос и самочувствие.
           </p>
           <p>
-            Работаю одна, без потока — это значит, что вы всегда попадаете к одному и тому же мастеру,
+            Работаю один, без потока — это значит, что вы всегда попадаете к одному и тому же мастеру,
             который помнит вашу историю и подстраивает программу под результат.
           </p>
           <a href="#booking" class="btn btn-primary">Записаться на консультацию</a>
@@ -235,6 +289,10 @@
           <span class="eyebrow">Онлайн-запись</span>
           <h2>Запишитесь на массаж</h2>
           <p>Выберите удобное время и позвольте себе немного времени для себя.</p>
+          <div class="quick-picks" id="quickPicks" hidden>
+            <span class="quick-picks-label">Быстрый выбор</span>
+            <div class="quick-picks-list" id="quickPicksList"></div>
+          </div>
           <div class="booking-perks">
             <div class="feature-item">
               <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="4" y="5" width="16" height="16" rx="3" stroke="currentColor" stroke-width="1.4"/><path d="M4 10h16M8 3v4M16 3v4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -253,60 +311,9 @@
         <div class="booking-widget-wrap reveal">
           <div
             data-slotguard-widget
-            data-api-base="http://localhost:3000/api"
-            data-api-key="site-dev-key"
             data-privacy-url="privacy.html"
+            data-consent-url="consent.html"
           ></div>
-        </div>
-      </div>
-    </section>
-
-    <!--
-      ЗАГЛУШКА: карточки ниже — placeholder-отзывы, а НЕ реальные отзывы клиентов.
-      Кабинет ещё не открылся, реальных отзывов пока нет. Замените на настоящие,
-      как только появятся первые клиенты — до этого момента не публиковать как факт.
-    -->
-    <section id="reviews">
-      <div class="container">
-        <div class="section-head reveal">
-          <span class="eyebrow" style="justify-content:center">Отзывы</span>
-          <h2>Что говорят клиенты</h2>
-          <p>Кабинет открывается 23 августа — здесь будут отзывы первых гостей. Пример оформления ниже.</p>
-        </div>
-        <div class="reviews-grid">
-          <div class="review-card reveal">
-            <div class="review-stars">★★★★★</div>
-            <p class="review-text">«Здесь будет реальный отзыв клиента — пример оформления карточки».</p>
-            <div class="review-author">
-              <div class="review-avatar">?</div>
-              <div>
-                <b>Имя клиента</b>
-                <span>Дата визита</span>
-              </div>
-            </div>
-          </div>
-          <div class="review-card reveal">
-            <div class="review-stars">★★★★★</div>
-            <p class="review-text">«Здесь будет реальный отзыв клиента — пример оформления карточки».</p>
-            <div class="review-author">
-              <div class="review-avatar">?</div>
-              <div>
-                <b>Имя клиента</b>
-                <span>Дата визита</span>
-              </div>
-            </div>
-          </div>
-          <div class="review-card reveal">
-            <div class="review-stars">★★★★★</div>
-            <p class="review-text">«Здесь будет реальный отзыв клиента — пример оформления карточки».</p>
-            <div class="review-author">
-              <div class="review-avatar">?</div>
-              <div>
-                <b>Имя клиента</b>
-                <span>Дата визита</span>
-              </div>
-            </div>
-          </div>
         </div>
       </div>
     </section>
@@ -367,6 +374,13 @@
             </button>
             <div class="faq-answer"><p>Ручной массаж — это работа руками мастера (классический, антицеллюлитный, лимфодренажный, баночный, медовый). Аппаратный — вакуумно-роликовый LPG-массаж на LPG BEAUTY OK, который прорабатывает ткани иначе и решает другие задачи. Мастер поможет подобрать подходящий вариант.</p></div>
           </div>
+          <div class="faq-item reveal">
+            <button class="faq-question" type="button" aria-expanded="false">
+              <span>Есть ли противопоказания?</span>
+              <span class="faq-toggle">+</span>
+            </button>
+            <div class="faq-answer"><p>Да. Массаж не проводится при острых воспалительных и инфекционных заболеваниях, повышенной температуре, кожных заболеваниях и повреждениях кожи в зоне массажа, тромбозе и варикозе в выраженной форме, онкологических заболеваниях, во время беременности (для ряда процедур) и при других состояниях. Услуги кабинета не являются медицинскими. Если у вас есть хронические заболевания, проконсультируйтесь с врачом и предупредите мастера перед процедурой.</p></div>
+          </div>
         </div>
       </div>
     </section>
@@ -379,24 +393,43 @@
         </div>
         <div class="contact-grid">
           <div class="contact-card reveal">
-            <div class="contact-icon">📍</div>
+            <div class="contact-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.2-5.6-6.2-11a6.2 6.2 0 1 1 12.4 0c0 5.4-6.2 11-6.2 11Z"/><circle cx="12" cy="10" r="2.3"/></svg></div>
             <b>Адрес</b>
             <span>г. Арзамас, Комсомольский бульвар, дом 8Б, 4 этаж</span>
           </div>
           <div class="contact-card reveal">
-            <div class="contact-icon">📞</div>
+            <div class="contact-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1.1-.2 1.2.4 2.5.6 3.8.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.9 21 3 13.1 3 3.5c0-.6.4-1 1-1H7.7c.6 0 1 .4 1 1 0 1.3.2 2.6.6 3.8.1.4 0 .8-.2 1.1L6.6 10.8Z"/></svg></div>
             <b>Телефон</b>
             <a href="tel:+79991234567">+7 (999) 123-45-67</a>
           </div>
           <div class="contact-card reveal">
-            <div class="contact-icon">🕒</div>
+            <div class="contact-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></div>
             <b>Часы работы</b>
             <span>Ежедневно, 10:00–20:00</span>
           </div>
           <div class="contact-card reveal">
-            <div class="contact-icon">✉️</div>
+            <div class="contact-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m4 7.5 8 5.5 8-5.5"/></svg></div>
             <b>Почта</b>
             <a href="mailto:hello@lavie-spa.example">hello@lavie-spa.example</a>
+          </div>
+        </div>
+
+        <!-- Карта: Яндекс Карты, метка на здании Комсомольский бульвар, 8Б (координаты из OpenStreetMap) -->
+        <div class="map-card reveal">
+          <!-- Карта загружается только по нажатию: до этого Яндекс не получает IP посетителя и не ставит cookie -->
+          <div class="map-frame map-placeholder" id="mapPlaceholder" data-map-src="https://yandex.ru/map-widget/v1/?ll=43.830616%2C55.404897&amp;z=17&amp;pt=43.830616%2C55.404897%2Cpm2orl">
+            <button type="button" class="btn btn-ghost" id="mapLoadBtn">Показать карту</button>
+            <span class="map-placeholder-note">Карта загружается с сервиса Яндекс Карты, который может использовать cookie. <a href="privacy.html">Подробнее</a></span>
+          </div>
+          <div class="map-panel">
+            <div class="map-address">
+              <b>Комсомольский бульвар, 8Б, 4 этаж</b>
+              <span>г. Арзамас · ежедневно 10:00–20:00</span>
+            </div>
+            <div class="map-actions">
+              <a class="btn btn-primary btn-sm" href="https://yandex.ru/maps/?rtext=~55.404897%2C43.830616&amp;rtt=auto" target="_blank" rel="noopener">Построить маршрут</a>
+              <a class="btn btn-ghost btn-sm" href="https://yandex.ru/maps/?pt=43.830616%2C55.404897&amp;z=17&amp;l=map" target="_blank" rel="noopener">Открыть в Яндекс Картах</a>
+            </div>
           </div>
         </div>
       </div>
@@ -407,21 +440,11 @@
     <div class="container">
       <div class="footer-grid">
         <div class="footer-col footer-brand">
-          <a href="#top" class="logo">
-            <svg class="logo-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <path d="M24 44c0-11 7-16 7-24 0 8 7 13 7 24" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-              <path d="M24 44c0-11-7-16-7-24 0 8-7 13-7 24" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-              <path d="M24 44V16" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-              <path d="M24 16c0-7 4-11 10-12-1 7-4 11-10 12Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-              <path d="M24 16c0-7-4-11-10-12 1 7 4 11 10 12Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-            </svg>
-            <span class="logo-text">
-              <span class="logo-title">Ла <em>Ви</em></span>
-              <span class="logo-sub">массажный кабинет</span>
-            </span>
+          <a href="#top" class="logo logo--footer" aria-label="Ла Ви — массажный кабинет, на главную">
+            <img class="logo-img" src="images/brand/logo-gold.png" width="600" height="577" alt="Ла Ви — массажный кабинет" />
           </a>
           <p class="footer-tagline">Ручной и аппаратный массаж в уютном отдельном кабинете. Запись онлайн — без звонков и ожидания.</p>
-          <div class="footer-socials">
+          <div class="footer-socials" hidden><!-- вернуть, когда появятся реальные ссылки на VK/Telegram -->
             <a href="#" class="footer-social" aria-label="Мы во ВКонтакте (ссылка появится позже)">VK</a>
             <a href="#" class="footer-social" aria-label="Мы в Telegram (ссылка появится позже)">TG</a>
           </div>
@@ -431,8 +454,8 @@
           <a href="#top">Главная</a>
           <a href="#services">Услуги</a>
           <a href="#about">Обо мне</a>
-          <a href="#reviews">Отзывы</a>
-          <a href="#faq">Вопросы</a>
+          <a href="#subscriptions">Абонементы</a>
+            <a href="#faq">Вопросы</a>
           <a href="#contact">Контакты</a>
         </div>
         <div class="footer-col">
@@ -440,7 +463,6 @@
           <a href="#services" data-filter-link="manual-single">Ручной массаж</a>
           <a href="#services" data-filter-link="manual-complex">Ручные комплексы</a>
           <a href="#services" data-filter-link="apparatus-single">LPG-массаж</a>
-          <a href="#services" data-filter-link="apparatus-complex">Аппаратные комплексы</a>
         </div>
         <div class="footer-col">
           <b class="footer-col-title">Контакты</b>
@@ -450,9 +472,16 @@
           <span>Ежедневно, 10:00–20:00</span>
         </div>
       </div>
+      <div class="footer-legal">
+        <p>Исполнитель: самозанятый Шорников Никита Евгеньевич, ИНН 524308894435. Адрес оказания услуг: г. Арзамас, Комсомольский бульвар, д. 8Б, 4 этаж.</p>
+        <p>Услуги кабинета не являются медицинскими и не заменяют лечения. При наличии заболеваний и противопоказаний проконсультируйтесь с врачом до процедуры.</p>
+      </div>
       <div class="footer-bottom">
         <span>© 2026 Массажный кабинет «Ла Ви»</span>
-        <a href="privacy.html">Политика конфиденциальности</a>
+        <span class="footer-docs">
+          <a href="privacy.html">Политика обработки персональных данных</a>
+          <a href="consent.html">Согласие на обработку персональных данных</a>
+        </span>
       </div>
     </div>
   </footer>
@@ -473,6 +502,22 @@
     </div>
   </div>
 
+  <!-- Окно записи: сюда на время переносится виджет из блока #booking (одна форма на всю страницу) -->
+  <div class="modal-overlay booking-modal" id="bookingModal" role="dialog" aria-modal="true" aria-labelledby="bookingModalTitle" hidden>
+    <div class="modal-card booking-modal-card">
+      <button class="modal-close" type="button" id="bookingModalClose" aria-label="Закрыть">✕</button>
+      <div class="booking-modal-head">
+        <span class="eyebrow">Онлайн-запись</span>
+        <h3 id="bookingModalTitle">Запишитесь на массаж</h3>
+        <p>Выберите услугу, день и удобное время. Оплата на месте, без предоплаты.</p>
+      </div>
+      <div class="booking-modal-slot" id="bookingModalSlot"></div>
+    </div>
+  </div>
+
+  <a href="#booking" class="sticky-cta is-hidden" id="stickyCta">Записаться онлайн</a>
+
+  <script src="config.js"></script>
   <script src="widget/slotguard-widget.js"></script>
   <script src="site.js"></script>
 </body>

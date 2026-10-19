@@ -3,8 +3,21 @@ import { config } from "../config";
 import { BookingConversation, ConversationReply } from "../services/bookingConversation";
 import { vkAnswerMessageEvent, vkDeleteMessage, vkEditMessage, vkSendMessage } from "../lib/vkApi";
 import { maxSendMessage } from "../lib/maxApi";
+import { safeEqual } from "../lib/secureCompare";
 
 export const webhookRouter = Router();
+
+// Диалоги живут в памяти процесса. Ограничиваем их число, чтобы поток событий от множества
+// пользователей не съел всю память: при переполнении вытесняем самый давний диалог.
+const MAX_CONVERSATIONS = 5000;
+function remember<K, V>(map: Map<K, V>, key: K, value: V): void {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > MAX_CONVERSATIONS) {
+    const oldest = map.keys().next().value as K;
+    map.delete(oldest);
+  }
+}
 
 const vkConversations = new Map<number, BookingConversation>();
 // Последнее отправленное боту сообщение на пользователя — чтобы редактировать его при
@@ -12,11 +25,8 @@ const vkConversations = new Map<number, BookingConversation>();
 const vkLastMessageId = new Map<number, number>();
 
 function getVkConversation(userId: number): BookingConversation {
-  let c = vkConversations.get(userId);
-  if (!c) {
-    c = new BookingConversation("vk", String(userId));
-    vkConversations.set(userId, c);
-  }
+  const c = vkConversations.get(userId) ?? new BookingConversation("vk", String(userId));
+  remember(vkConversations, userId, c);
   return c;
 }
 
@@ -54,7 +64,7 @@ async function renderVk(userId: number, replies: ConversationReply[]) {
       ...sendOpts,
       clearKeyboard: reply.removeKeyboard || reply.requestContact,
     });
-    if (messageId) vkLastMessageId.set(userId, messageId);
+    if (messageId) remember(vkLastMessageId, userId, messageId);
   }
 }
 
@@ -96,6 +106,7 @@ async function handleVkMessage(userId: number, text: string, payloadRaw?: string
     if (payload.v.startsWith("kind:")) return renderVk(userId, await conversation.selectKind(payload.v));
     if (payload.v.startsWith("item:")) return renderVk(userId, await conversation.selectItem(payload.v));
     if (payload.v.startsWith("view:")) return renderVk(userId, await conversation.viewItem(payload.v));
+    if (payload.v.startsWith("consent:")) return renderVk(userId, await conversation.giveConsent(payload.v));
 
     switch (conversation.step) {
       case "choose_date":
@@ -136,9 +147,10 @@ async function handleVkMessage(userId: number, text: string, payloadRaw?: string
  */
 webhookRouter.post("/vk", (req, res) => {
   const body = req.body ?? {};
-  console.log("VK webhook hit:", { type: body.type, group_id: body.group_id, has_secret: !!body.secret });
 
-  if (!config.vk.groupToken || !config.vk.groupId) {
+  // Без секрета вебхук принимал бы поддельные события от кого угодно — бот отключён, пока
+  // VK_SECRET_KEY не задан (см. assertSecureConfig в config.ts).
+  if (!config.vk.groupToken || !config.vk.groupId || !config.vk.secretKey) {
     return res.status(503).send("VK bot is not configured");
   }
 
@@ -151,7 +163,7 @@ webhookRouter.post("/vk", (req, res) => {
     return res.status(200).send(config.vk.confirmationCode ?? "");
   }
 
-  if (config.vk.secretKey && body.secret !== config.vk.secretKey) {
+  if (!safeEqual(body.secret, config.vk.secretKey)) {
     console.warn("VK webhook: invalid secret, rejecting event", body.type);
     return res.status(403).send("forbidden");
   }
@@ -189,11 +201,8 @@ webhookRouter.post("/vk", (req, res) => {
 const maxConversations = new Map<string, BookingConversation>();
 
 function getMaxConversation(chatId: string): BookingConversation {
-  let c = maxConversations.get(chatId);
-  if (!c) {
-    c = new BookingConversation("max", chatId);
-    maxConversations.set(chatId, c);
-  }
+  const c = maxConversations.get(chatId) ?? new BookingConversation("max", chatId);
+  remember(maxConversations, chatId, c);
   return c;
 }
 
@@ -222,6 +231,7 @@ async function handleMaxMessage(chatId: string, text: string, callbackPayload?: 
     if (callbackPayload.startsWith("kind:")) return renderMax(chatId, await conversation.selectKind(callbackPayload));
     if (callbackPayload.startsWith("item:")) return renderMax(chatId, await conversation.selectItem(callbackPayload));
     if (callbackPayload.startsWith("view:")) return renderMax(chatId, await conversation.viewItem(callbackPayload));
+    if (callbackPayload.startsWith("consent:")) return renderMax(chatId, await conversation.giveConsent(callbackPayload));
 
     switch (conversation.step) {
       case "choose_date":
@@ -259,16 +269,15 @@ async function handleMaxMessage(chatId: string, text: string, callbackPayload?: 
 webhookRouter.post("/max", (req, res) => {
   const body = req.body ?? {};
 
-  if (!config.max.botToken) {
+  // Секрет обязателен: без него любой мог бы слать боту поддельные события от имени клиентов.
+  if (!config.max.botToken || !config.max.webhookSecret) {
     return res.status(503).send("MAX bot is not configured");
   }
 
-  if (config.max.webhookSecret) {
-    const providedSecret = req.header("X-Max-Bot-Api-Secret") ?? body.secret;
-    if (providedSecret !== config.max.webhookSecret) {
-      console.warn("MAX webhook: invalid secret, rejecting event");
-      return res.status(403).send("forbidden");
-    }
+  const providedSecret = req.header("X-Max-Bot-Api-Secret") ?? body.secret;
+  if (!safeEqual(providedSecret, config.max.webhookSecret)) {
+    console.warn("MAX webhook: invalid secret, rejecting event");
+    return res.status(403).send("forbidden");
   }
 
   res.status(200).json({ ok: true });

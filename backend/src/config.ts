@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { createHmac } from "crypto";
 
 function required(name: string, fallback?: string): string {
   const value = process.env[name] ?? fallback;
@@ -18,10 +19,29 @@ export const config = {
   jwtAccessTtl: process.env.JWT_ACCESS_TTL ?? "15m",
   jwtRefreshTtl: process.env.JWT_REFRESH_TTL ?? "7d",
 
-  // "||", а не "??" — CSRF_SECRET="" (пустая строка в .env) не должен считаться заданным значением
-  csrfSecret: process.env.CSRF_SECRET || required("JWT_SECRET"),
+  // CSRF-токены формы выдаются анонимно, поэтому их секрет НИКОГДА не должен совпадать с секретом
+  // токенов админки. Если CSRF_SECRET не задан, выводим отдельный ключ из JWT_SECRET через HMAC.
+  // "||", а не "??" — CSRF_SECRET="" (пустая строка в .env) не должен считаться заданным значением.
+  csrfSecret:
+    process.env.CSRF_SECRET ||
+    createHmac("sha256", required("JWT_SECRET")).update("slotguard:csrf-secret:v1").digest("hex"),
 
-  turnstileSecretKey: process.env.TURNSTILE_SECRET_KEY,
+  // Серверный ключ Яндекс SmartCaptcha (капча на форме записи сайта). Пусто = проверка отключена (dev).
+  smartCaptchaServerKey: process.env.SMARTCAPTCHA_SERVER_KEY,
+
+  // Публичный адрес сайта — для ссылок на Политику и Согласие в сообщениях ботов.
+  sitePublicUrl: (process.env.SITE_PUBLIC_URL ?? "").replace(/\/+$/, ""),
+
+  // Откуда браузеру разрешено обращаться к API (сайт и админ-панель). Через запятую.
+  // Запросы без Origin (боты, сервер-сервер) CORS не касается.
+  corsOrigins: (process.env.CORS_ORIGINS ?? "http://localhost:8080,http://localhost:5173")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
+
+  // Сколько обратных прокси (nginx и т.п.) стоит перед backend: нужно, чтобы лимиты запросов
+  // считались по реальному IP клиента, а не по IP прокси. 0 — backend смотрит прямо в интернет.
+  trustProxy: Number(process.env.TRUST_PROXY ?? 0),
 
   // Каждому каналу — свой ключ. Формат: "site:key1,telegram:key2,vk:key3"
   channelApiKeys: parseChannelKeys(process.env.CHANNEL_API_KEYS ?? ""),
@@ -73,6 +93,51 @@ export const config = {
     apiBaseUrl: process.env.MAX_API_BASE_URL ?? "https://botapi.max.ru",
   },
 };
+
+/**
+ * Проверки безопасности конфигурации. В production при нарушении процесс не стартует —
+ * лучше упасть при деплое, чем работать с учебным паролем или публично известным ключом.
+ * В development те же проблемы выводятся предупреждениями.
+ */
+export function assertSecureConfig(): void {
+  const problems: string[] = [];
+  const isProd = config.nodeEnv === "production";
+
+  if (config.jwtSecret.length < 32 || /change-me/i.test(config.jwtSecret)) {
+    problems.push("JWT_SECRET слишком короткий или учебный — сгенерируйте: openssl rand -hex 32");
+  }
+  if (process.env.CSRF_SECRET && process.env.CSRF_SECRET === config.jwtSecret) {
+    problems.push("CSRF_SECRET совпадает с JWT_SECRET — задайте разные значения");
+  }
+  for (const [channel, key] of config.channelApiKeysByName) {
+    if (/-dev-key$/.test(key) || key.length < 16) {
+      problems.push(`Ключ канала "${channel}" учебный или короче 16 символов (CHANNEL_API_KEYS)`);
+    }
+  }
+  if (!config.smartCaptchaServerKey) {
+    // Не блокирует запуск: без капчи возможен спам заявками, но не утечка данных.
+    console.warn("[security] SMARTCAPTCHA_SERVER_KEY не задан — форма записи на сайте не защищена капчей от спама");
+  }
+  if (!config.sitePublicUrl) {
+    problems.push("SITE_PUBLIC_URL не задан — боты не смогут дать клиенту ссылку на Политику и Согласие");
+  }
+  if (config.vk.groupToken && !config.vk.secretKey) {
+    problems.push("VK-бот включён, но VK_SECRET_KEY не задан — вебхук принимает поддельные события");
+  }
+  if (config.max.botToken && !config.max.webhookSecret) {
+    problems.push("MAX-бот включён, но MAX_WEBHOOK_SECRET не задан — вебхук принимает поддельные события");
+  }
+  if (isProd && config.corsOrigins.some((o) => /localhost|127\.0\.0\.1/.test(o))) {
+    problems.push("CORS_ORIGINS содержит localhost — укажите боевые адреса сайта и админки");
+  }
+
+  if (!problems.length) return;
+  const text = problems.map((p) => `  • ${p}`).join("\n");
+  if (isProd) {
+    throw new Error(`Небезопасная конфигурация, запуск остановлен:\n${text}`);
+  }
+  console.warn(`[security] Конфигурация не готова к production:\n${text}`);
+}
 
 function parseChannelKeys(raw: string): Map<string, string> {
   const map = new Map<string, string>();

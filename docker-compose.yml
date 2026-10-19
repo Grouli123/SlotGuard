@@ -3,11 +3,15 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
+      # Пароль БД берётся из окружения (файл .env рядом с docker-compose.yml, в git не попадает).
+      # Без него compose не стартует — учебный пароль «slotguard» на сервере недопустим.
       POSTGRES_USER: slotguard
-      POSTGRES_PASSWORD: slotguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env}
       POSTGRES_DB: slotguard
+    # Только для этой машины: база не должна быть доступна из интернета. Backend ходит к ней
+    # по внутренней сети docker, а этот порт нужен лишь для локальных миграций и отладки.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -25,9 +29,11 @@ services:
     env_file:
       - ./backend/.env
     environment:
-      DATABASE_URL: "postgresql://slotguard:slotguard@postgres:5432/slotguard?schema=public"
+      NODE_ENV: production
+      DATABASE_URL: "postgresql://slotguard:${POSTGRES_PASSWORD}@postgres:5432/slotguard?schema=public"
+    # Наружу backend публикуется через обратный прокси с HTTPS (nginx/Caddy), а не напрямую.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
 
 volumes:
   pgdata:

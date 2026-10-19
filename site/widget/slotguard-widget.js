@@ -4,7 +4,8 @@
  *   <div data-slotguard-widget
  *        data-api-base="https://api.example.com/api"
  *        data-api-key="site-dev-key"
- *        data-turnstile-sitekey="0x..."      (опционально)
+ *        data-captcha-sitekey="ysc1_..."     (опционально, ключ клиента Яндекс SmartCaptcha)
+ *        data-consent-url="/consent.html"
  *        data-privacy-url="/privacy.html"></div>
  *   <link rel="stylesheet" href="slotguard-widget.css">
  *   <script src="slotguard-widget.js"></script>
@@ -17,6 +18,9 @@
     if (attrs) {
       for (const key in attrs) {
         if (key === "class") node.className = attrs[key];
+        // "text" — для любых данных из API и ввода пользователя (без интерпретации как HTML);
+        // "html" — только для статичных строк, написанных здесь же в коде.
+        else if (key === "text") node.textContent = attrs[key];
         else if (key === "html") node.innerHTML = attrs[key];
         else node.setAttribute(key, attrs[key]);
       }
@@ -35,6 +39,15 @@
     return `${y}-${m}-${day}`;
   }
 
+  // Случайный ключ на одну попытку записи: защищает от двойной отправки (двойной клик, ретрай),
+  // но не позволяет постороннему подобрать ключ чужой заявки.
+  function newIdempotencyKey() {
+    if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
   function formatTime(iso) {
     const d = new Date(iso);
     return d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
@@ -45,14 +58,15 @@
       this.root = root;
       this.apiBase = root.dataset.apiBase;
       this.apiKey = root.dataset.apiKey;
-      this.turnstileSiteKey = root.dataset.turnstileSitekey || "";
+      this.captchaSiteKey = root.dataset.captchaSitekey || "";
       this.privacyUrl = root.dataset.privacyUrl || "/privacy.html";
+      this.consentUrl = root.dataset.consentUrl || "/consent.html";
 
       this.services = [];
       this.slots = [];
       this.selectedSlot = null;
-      this.turnstileToken = "";
-      this.turnstileWidgetId = null;
+      this.captchaToken = "";
+      this.captchaWidgetId = null;
 
       if (!this.apiBase || !this.apiKey) {
         root.textContent = "SlotGuard widget: не задан data-api-base или data-api-key.";
@@ -100,13 +114,20 @@
       this.nameInput = el("input", { type: "text", placeholder: "Ваше имя", maxlength: "200" });
       this.phoneInput = el("input", { type: "tel", placeholder: "+7 900 000-00-00", maxlength: "30" });
 
+      // Согласие на обработку персональных данных — отдельным документом и отдельной
+      // галочкой, которая не стоит заранее (152-ФЗ). Политика — ссылкой для ознакомления.
       this.consentCheckbox = el("input", { type: "checkbox", id: "sg-consent" });
       const consentLabel = el("label", { for: "sg-consent" }, [
-        document.createTextNode("Согласен(на) на обработку персональных данных согласно "),
-        el("a", { href: this.privacyUrl, target: "_blank", rel: "noopener", html: "политике конфиденциальности" }),
+        document.createTextNode("Даю "),
+        el("a", { href: this.consentUrl, target: "_blank", rel: "noopener", text: "согласие на обработку персональных данных" }),
+      ]);
+      const policyNote = el("p", { class: "sg-policy-note" }, [
+        document.createTextNode("Как мы обрабатываем и защищаем данные — в "),
+        el("a", { href: this.privacyUrl, target: "_blank", rel: "noopener", text: "Политике обработки персональных данных" }),
+        document.createTextNode("."),
       ]);
 
-      this.turnstileContainer = el("div", { class: "sg-turnstile" });
+      this.captchaContainer = el("div", { class: "sg-captcha" });
 
       this.submitBtn = el("button", { class: "sg-submit", type: "button", html: "Записаться" });
       this.submitBtn.addEventListener("click", () => this.submit());
@@ -118,15 +139,16 @@
           el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Имя")]), this.nameInput]),
           el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Телефон")]), this.phoneInput]),
           el("div", { class: "sg-consent" }, [this.consentCheckbox, consentLabel]),
-          this.turnstileContainer,
+          policyNote,
+          this.captchaContainer,
           this.submitBtn,
         ]
       );
 
       this.root.appendChild(el("h3", {}, [document.createTextNode("Онлайн-запись")]));
       this.root.appendChild(this.messageEl);
-      this.root.appendChild(el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Дата")]), this.dateInput]));
       this.root.appendChild(el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Услуга")]), this.serviceSelect]));
+      this.root.appendChild(el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Дата")]), this.dateInput]));
       this.root.appendChild(this.slotsContainer);
       this.root.appendChild(this.formSection);
     }
@@ -141,11 +163,23 @@
       try {
         this.services = await this.api("/services");
         this.serviceSelect.innerHTML = "";
-        this.services.forEach((s) => {
-          this.serviceSelect.appendChild(
-            el("option", { value: s.id, html: `${s.name} (${s.durationMinutes} мин, ${s.price} ₽)` })
-          );
-        });
+        // data-featured='["Название", ...]' — эти услуги выводятся первыми, в отдельной группе
+        let featuredNames = [];
+        try { featuredNames = JSON.parse(this.root.dataset.featured || "[]"); } catch (e) { featuredNames = []; }
+        const option = (s) => el("option", { value: s.id, text: `${s.name} (${s.durationMinutes} мин, ${s.price} ₽)` });
+        const featured = featuredNames.map((n) => this.services.find((s) => s.name === n)).filter(Boolean);
+        if (featured.length) {
+          const rest = this.services.filter((s) => !featured.includes(s));
+          const g1 = el("optgroup", { label: "Популярные" });
+          featured.forEach((s) => g1.appendChild(option(s)));
+          const g2 = el("optgroup", { label: "Все услуги" });
+          rest.forEach((s) => g2.appendChild(option(s)));
+          this.serviceSelect.appendChild(g1);
+          this.serviceSelect.appendChild(g2);
+          this.serviceSelect.value = String(featured[0].id);
+        } else {
+          this.services.forEach((s) => this.serviceSelect.appendChild(option(s)));
+        }
         this.loadSlots();
       } catch (err) {
         this.showMessage("Не удалось загрузить список услуг: " + err.message, "error");
@@ -160,7 +194,7 @@
       try {
         const serviceId = this.serviceSelect.value;
         const date = this.dateInput.value;
-        this.slots = await this.api(`/slots?date=${date}&service_id=${serviceId}`);
+        this.slots = await this.api(`/slots?date=${encodeURIComponent(date)}&service_id=${encodeURIComponent(serviceId)}`);
         this.renderSlots();
       } catch (err) {
         this.slotsContainer.innerHTML = "";
@@ -175,7 +209,7 @@
         return;
       }
       this.slots.forEach((slot) => {
-        const btn = el("button", { type: "button", class: "sg-slot-btn", html: formatTime(slot.startAt) });
+        const btn = el("button", { type: "button", class: "sg-slot-btn", text: formatTime(slot.startAt) });
         btn.addEventListener("click", () => this.selectSlot(slot, btn));
         this.slotsContainer.appendChild(btn);
       });
@@ -183,27 +217,31 @@
 
     selectSlot(slot, btn) {
       this.selectedSlot = slot;
+      this.idempotencyKey = newIdempotencyKey();
       Array.from(this.slotsContainer.children).forEach((c) => c.classList.remove("sg-selected"));
       btn.classList.add("sg-selected");
       this.formSection.classList.remove("sg-hidden");
       this.showMessage("");
-      this.maybeRenderTurnstile();
+      this.maybeRenderCaptcha();
     }
 
-    maybeRenderTurnstile() {
-      if (!this.turnstileSiteKey || this.turnstileWidgetId !== null) return;
+    // Яндекс SmartCaptcha (российский сервис — данные посетителей не уходят за рубеж).
+    maybeRenderCaptcha() {
+      if (!this.captchaSiteKey || this.captchaWidgetId !== null) return;
       const renderWhenReady = () => {
-        if (!window.turnstile) return setTimeout(renderWhenReady, 200);
-        this.turnstileWidgetId = window.turnstile.render(this.turnstileContainer, {
-          sitekey: this.turnstileSiteKey,
-          callback: (token) => { this.turnstileToken = token; },
+        if (!window.smartCaptcha) return setTimeout(renderWhenReady, 200);
+        this.captchaWidgetId = window.smartCaptcha.render(this.captchaContainer, {
+          sitekey: this.captchaSiteKey,
+          hl: "ru",
+          callback: (token) => { this.captchaToken = token; },
         });
       };
-      if (!document.getElementById("sg-turnstile-script")) {
+      if (!document.getElementById("sg-captcha-script")) {
         const script = document.createElement("script");
-        script.id = "sg-turnstile-script";
-        script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js";
+        script.id = "sg-captcha-script";
+        script.src = "https://smartcaptcha.yandexcloud.net/captcha.js";
         script.async = true;
+        script.defer = true;
         document.head.appendChild(script);
       }
       renderWhenReady();
@@ -218,7 +256,7 @@
       if (!this.consentCheckbox.checked) {
         return this.showMessage("Необходимо согласие на обработку персональных данных.", "error");
       }
-      if (this.turnstileSiteKey && !this.turnstileToken) {
+      if (this.captchaSiteKey && !this.captchaToken) {
         return this.showMessage("Подтвердите, что вы не робот.", "error");
       }
 
@@ -235,8 +273,8 @@
             client_name: this.nameInput.value.trim(),
             client_phone: this.phoneInput.value.trim(),
             policy_accepted: true,
-            turnstile_token: this.turnstileToken || undefined,
-            idempotency_key: `${this.serviceSelect.value}-${this.selectedSlot.startAt}`,
+            captcha_token: this.captchaToken || undefined,
+            idempotency_key: this.idempotencyKey || newIdempotencyKey(),
           },
         });
 
@@ -245,6 +283,7 @@
           "success"
         );
         this.formSection.classList.add("sg-hidden");
+        this.idempotencyKey = null;
         this.loadSlots();
       } catch (err) {
         if (err.code === "SLOT_TAKEN" || err.code === "OUTSIDE_AVAILABILITY") {

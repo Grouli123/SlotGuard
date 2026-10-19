@@ -5,7 +5,7 @@ import { z } from "zod";
 import { prisma } from "../db";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { adminAuth } from "../middleware/adminAuth";
-import { adminLoginRateLimit } from "../middleware/rateLimit";
+import { adminLoginRateLimit, adminRefreshRateLimit } from "../middleware/rateLimit";
 import { HttpError } from "../lib/httpError";
 import { signAccessToken, signRefreshToken, verifyToken } from "../lib/jwt";
 import {
@@ -27,9 +27,10 @@ import { getBookingAnalytics, getRevenue, getServiceAnalytics } from "../service
 export const adminRouter = Router();
 
 const loginSchema = z.object({
-  login: z.string().min(1),
-  password: z.string().min(1),
-  totp_code: z.string().optional(),
+  login: z.string().min(1).max(100),
+  // argon2 хэширует пароль любой длины — без ограничения мегабайтный «пароль» нагружает CPU.
+  password: z.string().min(1).max(256),
+  totp_code: z.string().max(10).optional(),
 });
 
 adminRouter.post(
@@ -61,20 +62,24 @@ adminRouter.post(
   })
 );
 
-const refreshSchema = z.object({ refresh_token: z.string() });
+const refreshSchema = z.object({ refresh_token: z.string().max(2048) });
 
 adminRouter.post(
   "/refresh",
+  adminRefreshRateLimit,
   asyncHandler(async (req, res) => {
     const { refresh_token } = refreshSchema.parse(req.body);
     let payload;
     try {
-      payload = verifyToken(refresh_token);
+      payload = verifyToken(refresh_token, "refresh");
     } catch {
       throw new HttpError(401, "Invalid or expired refresh token");
     }
-    const clean = { sub: payload.sub, login: payload.login, role: payload.role };
-    res.json({ access_token: signAccessToken(clean) });
+    // Берём логин и роль из БД, а не из токена: удалённый админ не продлит доступ,
+    // а смена роли вступает в силу при следующем обновлении токена.
+    const admin = await prisma.admin.findUnique({ where: { id: payload.sub } });
+    if (!admin) throw new HttpError(401, "Invalid or expired refresh token");
+    res.json({ access_token: signAccessToken({ sub: admin.id, login: admin.login, role: admin.role }) });
   })
 );
 

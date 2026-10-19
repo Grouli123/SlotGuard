@@ -159,6 +159,7 @@ export function startClientBot(): TelegramBot | null {
       if (query.data.startsWith("kind:")) return render(chatId, await conversation.selectKind(query.data), editTarget);
       if (query.data.startsWith("item:")) return render(chatId, await conversation.selectItem(query.data), editTarget);
       if (query.data.startsWith("view:")) return render(chatId, await conversation.viewItem(query.data), editTarget);
+      if (query.data.startsWith("consent:")) return render(chatId, await conversation.giveConsent(query.data), editTarget);
 
       switch (conversation.step) {
         case "choose_date":
@@ -171,8 +172,10 @@ export function startClientBot(): TelegramBot | null {
           return;
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : "неизвестная ошибка";
-      await bot.sendMessage(chatId, `Ошибка: ${message}`);
+      // Текст внутренней ошибки клиенту не показываем: в сетевых ошибках библиотеки бывает
+      // адрес запроса к Telegram API вместе с токеном бота. Подробности — только в лог сервера.
+      console.error("Client Telegram bot handler failed:", err);
+      await bot.sendMessage(chatId, "Что-то пошло не так. Попробуйте ещё раз чуть позже или позвоните нам.").catch(() => undefined);
     }
   });
 
@@ -192,6 +195,11 @@ export function startClientBot(): TelegramBot | null {
         return render(chatId, await conversation.history());
       }
       if (msg.contact?.phone_number) {
+        // Кнопка «Отправить номер» присылает контакт самого пользователя. Чужой пересланный
+        // контакт не принимаем: так нельзя записать кого-то на его номер «от его имени».
+        if (msg.contact.user_id !== msg.from?.id) {
+          return bot.sendMessage(chatId, "Пожалуйста, отправьте свой номер кнопкой ниже или введите его текстом.");
+        }
         return render(chatId, await conversation.providePhone(msg.contact.phone_number));
       }
       if (msg.text) {
@@ -199,8 +207,10 @@ export function startClientBot(): TelegramBot | null {
         if (replies) await render(chatId, replies);
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : "неизвестная ошибка";
-      await bot.sendMessage(chatId, `Ошибка: ${message}`);
+      // Текст внутренней ошибки клиенту не показываем: в сетевых ошибках библиотеки бывает
+      // адрес запроса к Telegram API вместе с токеном бота. Подробности — только в лог сервера.
+      console.error("Client Telegram bot handler failed:", err);
+      await bot.sendMessage(chatId, "Что-то пошло не так. Попробуйте ещё раз чуть позже или позвоните нам.").catch(() => undefined);
     }
   });
 

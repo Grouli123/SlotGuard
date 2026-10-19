@@ -1,0 +1,699 @@
+{
+  "project": {
+    "name": "Ла Ви — массажный кабинет",
+    "type": "premium_massage_studio",
+    "language": "ru",
+    "currency": "RUB",
+    "timezone": "Europe/Moscow",
+
+    "brand": {
+      "name": "Ла Ви",
+      "subtitle": "МАССАЖНЫЙ КАБИНЕТ",
+      "style": "dark_luxury_wellness",
+      "positioning": "Премиальный массажный кабинет в Арзамасе с ручными и аппаратными (LPG) техниками; один мастер без потока, индивидуальный подбор программы, запись онлайн без звонков"
+    },
+
+    "designSystem": {
+      "theme": "dark",
+      "style": "luxury_minimalism",
+      "note": "Применена дизайн-система из исходного JSON-шаблона (тёмная luxury-палитра) к реальному контенту и разметке сайта",
+      "mood": [
+        "премиальность",
+        "спокойствие",
+        "тепло",
+        "камерность",
+        "забота о деталях"
+      ],
+
+      "colors": {
+        "background": "#090909",
+        "backgroundSoft": "#111111",
+        "surface": "#141414",
+        "surfaceAlt": "#171717",
+        "headerBg": "rgba(9, 9, 9, 0.7)",
+        "headerBgScrolled": "rgba(9, 9, 9, 0.92)",
+
+        "ink": "#f5f1eb",
+        "inkSoft": "#b4aea5",
+        "inkMuted": "#78716c",
+        "inkOnGold": "#171310",
+
+        "sage": "#b89563",
+        "sageDark": "#8e6a3f",
+        "sageLight": "rgba(214, 176, 122, 0.12)",
+
+        "gold": "#d6b07a",
+        "goldDark": "#a98250",
+        "goldLight": "#e7c894",
+        "border": "#2a2a2a",
+        "borderLight": "#3a342d",
+
+        "note2": "Встраиваемый booking-виджет (site/widget/slotguard-widget.css) не менялся сам по себе — он подхватывает золотой акцент через переменные --sg-primary/--sg-primary-dark, переопределённые в .booking-widget-wrap .slotguard-widget (styles.css)",
+        "widgetPrimary": "#d6b07a (наследуется от --sg-terracotta на странице)",
+        "widgetDefaultStandalone": "#2b6cb0 (синий) — таким виджет остаётся на demo.html без сайта, это осознанно не менялось"
+      },
+
+      "typography": {
+        "headingFont": "Cormorant Garamond",
+        "bodyFont": "Inter",
+        "fallbackHeading": "Georgia, serif",
+        "fallbackBody": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif",
+        "googleFontsWeights": "Inter:400;500;600;700;800 + Cormorant Garamond:400;500;600 italic:400",
+
+        "h1": {
+          "sizeClamp": "clamp(38px, 4.6vw, 60px)",
+          "mobile": 38,
+          "weight": 400,
+          "lineHeight": 1
+        },
+
+        "h2": {
+          "sizeClamp": "clamp(28px, 4vw, 40px)",
+          "weight": 400,
+          "lineHeight": 1.05
+        },
+
+        "bodyLarge": {
+          "size": 17,
+          "lineHeight": 1.6,
+          "color": "inkSoft"
+        },
+
+        "body": {
+          "size": 16,
+          "lineHeight": 1.6
+        },
+
+        "eyebrow": {
+          "size": 13,
+          "weight": 700,
+          "letterSpacing": "0.14em",
+          "textTransform": "uppercase",
+          "color": "gold",
+          "decoration": "24px горизонтальная линия перед текстом (::before)"
+        }
+      },
+
+      "container": {
+        "maxWidth": 1200,
+        "padding": 24
+      },
+
+      "radius": {
+        "small": 8,
+        "medium": 14,
+        "large": 20
+      },
+
+      "shadows": {
+        "card": "0 10px 40px -14px rgba(0,0,0,0.5)",
+        "elevated": "0 30px 100px -20px rgba(0,0,0,0.6)"
+      },
+
+      "breakpoints": {
+        "navCollapse": 1100,
+        "tablet": 900,
+        "mobile": 760
+      },
+
+      "animations": {
+        "scrollBehavior": "smooth",
+        "revealClass": "reveal",
+        "note": "Секции и карточки помечены классом .reveal — появляются при скролле через IntersectionObserver в site.js"
+      }
+    }
+  },
+
+  "assets": {
+    "hero": {
+      "image": "images/ambiance/hero-main.jpg",
+      "description": "Массажный стол со свечами — тёплый естественный свет, атмосфера кабинета"
+    },
+    "ambiance": [
+      "images/ambiance/scene-1.jpg",
+      "images/ambiance/scene-2.jpg",
+      "images/ambiance/scene-3.jpg"
+    ],
+    "promo": [
+      "images/promo/first-visit.jpg",
+      "images/promo/referral.jpg",
+      "images/promo/course.jpg",
+      "images/promo/beauty-day.jpg"
+    ],
+    "services": {
+      "folder": "images/services/",
+      "namingPattern": "NN-slug.jpg (например 05-spiny.jpg)",
+      "count": 20,
+      "note": "Файл сопоставляется с услугой по имени через словарь SERVICE_IMAGES в site.js; если картинки нет — рендерится SVG-заглушка с эмодзи-иконкой по категории"
+    }
+  },
+
+  "navigation": {
+    "desktop": [
+      { "label": "Главная", "href": "#top" },
+      { "label": "Услуги", "href": "#services" },
+      { "label": "Обо мне", "href": "#about" },
+      { "label": "Абонементы", "href": "#subscriptions" },
+      { "label": "Отзывы", "href": "#reviews" },
+      { "label": "Контакты", "href": "#contact" }
+    ],
+
+    "headerCta": {
+      "label": "Записаться",
+      "action": "scrollTo #booking"
+    },
+
+    "phone": "+7 (999) 123-45-67",
+    "phoneStatus": "PLACEHOLDER — заменить на реальный номер кабинета перед запуском"
+  },
+
+  "pages": {
+    "home": {
+      "route": "/index.html",
+      "title": "Ла Ви — массажный кабинет",
+      "description": "Расслабляющий и косметический массаж, уход за телом и аппаратные LPG-процедуры в Арзамасе. Запись онлайн."
+    },
+    "demo": {
+      "route": "/demo.html",
+      "title": "SlotGuard — демо виджета записи",
+      "note": "Голая демо-страница встраиваемого виджета без стилей сайта — для показа партнёрам/клиентам SlotGuard как продукта"
+    },
+    "privacy": {
+      "route": "/privacy.html",
+      "title": "Политика конфиденциальности"
+    }
+  },
+
+  "homePage": {
+    "sections": [
+      "header",
+      "hero",
+      "promo",
+      "services",
+      "subscriptions",
+      "benefits",
+      "about",
+      "booking",
+      "reviews",
+      "faq",
+      "contact",
+      "footer",
+      "serviceModal"
+    ]
+  },
+
+  "header": {
+    "position": "fixed",
+    "background": "headerBg",
+    "backgroundScrolled": "headerBgScrolled",
+    "blurOnScroll": true,
+    "height": 78,
+
+    "logo": {
+      "icon": "svg-лотос (два лепестка + стебель, inline SVG)",
+      "title": "Ла <em>Ви</em>",
+      "subtitle": "массажный кабинет"
+    },
+
+    "phone": {
+      "visibleDesktop": true,
+      "value": "+7 (999) 123-45-67"
+    },
+
+    "cta": { "label": "Записаться", "href": "#booking" },
+
+    "mobileMenu": {
+      "enabled": true,
+      "toggleClass": "nav-toggle",
+      "items": ["Главная", "Услуги", "Обо мне", "Абонементы", "Отзывы", "Контакты", "Записаться"]
+    }
+  },
+
+  "hero": {
+    "id": "top",
+    "background": {
+      "type": "image",
+      "src": "images/ambiance/hero-main.jpg",
+      "overlay": "hero-media-overlay (тёмный градиент для читаемости заголовка)"
+    },
+
+    "content": {
+      "headline": "Место, где вы отдыхаете телом и душой",
+      "subheadline": "Профессиональный массаж для вашего здоровья, красоты и внутренней гармонии",
+
+      "buttons": [
+        { "label": "Записаться онлайн", "href": "#booking", "style": "primary" },
+        { "label": "Узнать больше", "href": "#about", "style": "play", "icon": "play-circle" }
+      ]
+    },
+
+    "featureRow": [
+      { "icon": "heart-outline", "title": "Атмосфера спокойствия" },
+      { "icon": "heart-hands", "title": "Индивидуальный подход" },
+      { "icon": "leaf-drop", "title": "Польза для тела и души" },
+      { "icon": "circle-loop", "title": "Чистота и комфорт" }
+    ]
+  },
+
+  "promo": {
+    "id": "promo",
+    "eyebrow": "Акции",
+    "title": "Выгоднее записаться сейчас",
+
+    "items": [
+      {
+        "image": "images/promo/first-visit.jpg",
+        "title": "Скидка 10% на первый визит",
+        "description": "Любая процедура из каталога — минус 10% при первом посещении кабинета."
+      },
+      {
+        "image": "images/promo/referral.jpg",
+        "title": "«Приведи друга»",
+        "description": "Вам — 15% на следующий визит, приглашённому — 10% на первую процедуру. Начисляется после первого визита приглашённого."
+      },
+      {
+        "image": "images/promo/course.jpg",
+        "title": "Курс 5 или 10 сеансов",
+        "description": "Скидка до 15% при покупке курса — чем больше сеансов, тем выгоднее цена за визит."
+      },
+      {
+        "image": "images/promo/beauty-day.jpg",
+        "title": "«День красоты»",
+        "description": "Раз в месяц, в будний день с низкой загрузкой — скидка до 20% на комплексы. Следите за анонсами."
+      }
+    ],
+
+    "note": "Акции не суммируются между собой. Точную скидку на процедуру уточнит администратор при подтверждении записи.",
+    "logicSource": "backend/src/lib/discounts.ts — реальный расчёт скидок и начисление бонуса за реферала"
+  },
+
+  "services": {
+    "id": "services",
+    "eyebrow": "Наши услуги",
+    "title": "Программы для тела и разума",
+    "subtitle": "Подбираем технику под ваш запрос — от лёгкого расслабления до глубокой проработки мышц.",
+
+    "dataSource": "GET /api/services — карточки рендерятся динамически в site.js, не хардкод в HTML",
+
+    "filterTabs": [
+      { "key": "all", "label": "Все" },
+      { "key": "manual-single", "label": "Ручной массаж" },
+      { "key": "manual-complex", "label": "Ручные комплексы" },
+      { "key": "apparatus-single", "label": "LPG-массаж" },
+      { "key": "apparatus-complex", "label": "Аппаратные комплексы", "status": "скрыта автоматически — позиций с category=apparatus/kind=complex сейчас нет (updateTabVisibility в site.js)" }
+    ],
+
+    "filterKeyLogic": "category + '-' + kind, например 'manual-single' или 'apparatus-complex'",
+
+    "pricingNote": "Полный пересмотр прайса и описаний 2026-09-29 по ТЗ владельца (см. [[pricing_relaunch_2026_09_29]] в project-memory) — заменяет более раннюю калибровку от 2026-09-16 по конкуренту spaasia.ru. LPG-раздел возвращён к 2 отдельным услугам (лимфодренаж 2200₽ и антицеллюлитный 2500₽, по 45 мин), вместо единственной комбинированной позиции 3500₽. Комплексы получили структурированные описания (Состав / Подходит для / Результат, разделены \\n\\n — модалка отображает их через white-space:pre-line). Курсовая скидка унифицирована: 5 сеансов = -10%, 10 сеансов = -15% для ВСЕХ категорий (было 8/15% ручной, 10/18% аппаратный) — см. backend/src/lib/discounts.ts.",
+
+    "catalog": {
+      "fullCatalogSource": "backend/prisma/seed.ts (единственный источник состава/цен/описаний, 27 позиций: 16 ручных одиночных + 2 LPG + 9 ручных комплексов)",
+      "sampleItems": [
+        {
+          "name": "Массаж головы",
+          "category": "manual",
+          "kind": "single",
+          "durationMinutes": 20,
+          "price": 700
+        },
+        {
+          "name": "Массаж лица",
+          "category": "manual",
+          "kind": "single",
+          "durationMinutes": 30,
+          "price": 1000
+        },
+        {
+          "name": "Массаж спины",
+          "category": "manual",
+          "kind": "single",
+          "durationMinutes": 40,
+          "price": 1400
+        },
+        {
+          "name": "Лимфодренажный массаж тела",
+          "category": "manual",
+          "kind": "single",
+          "durationMinutes": 60,
+          "price": 2700
+        },
+        {
+          "name": "Общий массаж тела",
+          "category": "manual",
+          "kind": "single",
+          "durationMinutes": 80,
+          "price": 3200
+        },
+        {
+          "name": "LPG-массаж: лимфодренаж",
+          "category": "apparatus",
+          "kind": "single",
+          "durationMinutes": 45,
+          "price": 2200
+        },
+        {
+          "name": "LPG-массаж: антицеллюлитный",
+          "category": "apparatus",
+          "kind": "single",
+          "durationMinutes": 45,
+          "price": 2500
+        },
+        {
+          "name": "«Отдых»",
+          "category": "manual",
+          "kind": "complex",
+          "durationMinutes": 52,
+          "price": 1800,
+          "composition": "Массаж спины (40 мин) + экспресс-массаж лица (12 мин)"
+        },
+        {
+          "name": "«Антистресс»",
+          "category": "manual",
+          "kind": "complex",
+          "durationMinutes": 57,
+          "price": 1900,
+          "composition": "ШВЗ + массаж головы + экспресс-лицо"
+        },
+        {
+          "name": "«Офисный»",
+          "category": "manual",
+          "kind": "complex",
+          "durationMinutes": 87,
+          "price": 3000,
+          "composition": "Спина + ШВЗ + голова + экспресс-лицо"
+        },
+        {
+          "name": "«Стройность»",
+          "category": "manual",
+          "kind": "complex",
+          "durationMinutes": 110,
+          "price": 5000,
+          "composition": "Антицеллюлитный массаж + лимфодренаж всего тела"
+        }
+      ]
+    },
+
+    "card": {
+      "photo": "images/services/{slug}.jpg либо SVG-заглушка с эмодзи-иконкой по категории (PHOTO_BAND_SVG)",
+      "onClick": "открывает модалку serviceModal с фото/ценой/длительностью/описанием и кнопкой «Записаться» → scroll к #booking",
+      "complexDescriptionFormat": "Описания комплексов теперь структурированы: 'Состав: ...\\n\\nПодходит для: ...\\n\\nРезультат: ...' — .modal-body p использует white-space:pre-line, поэтому переносы строк реально отображаются; на самой карточке (.service-card p, white-space:normal) переносы схлопываются в обычный текст"
+    },
+
+    "progressiveDisclosure": {
+      "note": "Каталог большой — чтобы сетка карточек не выглядела громоздкой, в каждой вкладке фильтра изначально показываются первые 6 услуг",
+      "initialVisible": 6,
+      "expandControl": "Кнопка «Показать ещё (N)» в конце сетки — раскрывает остальные карточки той же вкладки без перезагрузки; состояние (раскрыта вкладка или нет) хранится отдельно на каждый фильтр"
+    },
+
+    "iconStrip": [
+      "Снятие стресса и усталости",
+      "Улучшение самочувствия",
+      "Поддержка здоровья спины и суставов",
+      "Крепкий сон и восстановление сил"
+    ]
+  },
+
+  "subscriptions": {
+    "id": "subscriptions",
+    "eyebrow": "Абонементы",
+    "title": "Курсом выгоднее",
+    "subtitle": "При покупке курса на любую процедуру — скидка 10% за 5 сеансов и 15% за 10 сеансов. Не суммируется с другими акциями.",
+
+    "note": "Раздел полностью статический HTML (как promo/benefits), не дёргает API — числа посчитаны вручную от базовых цен backend/prisma/seed.ts по формуле courseDiscountPercent() из backend/src/lib/discounts.ts. При изменении базовой цены услуги нужно вручную пересчитать и обновить обе таблицы (общий прайс и «Фирменные абонементы») в site/index.html — единый источник истины здесь отсутствует, это осознанный компромисс ради простоты (нет отдельной сущности «курс» в БД/бронировании).",
+
+    "discountFormula": { "sessions5": "-10%", "sessions10": "-15%" },
+
+    "pricingGroups": [
+      {
+        "title": "Локальные массажи",
+        "rows": [
+          { "service": "Массаж головы", "single": 700, "x5": 3150, "x10": 5950 },
+          { "service": "Массаж лица", "single": 1000, "x5": 4500, "x10": 8500 },
+          { "service": "Экспресс-лицо", "single": 600, "x5": 2700, "x10": 5100 },
+          { "service": "Массаж ШВЗ", "single": 800, "x5": 3600, "x10": 6800 },
+          { "service": "Массаж спины", "single": 1400, "x5": 6300, "x10": 11900 },
+          { "service": "Массаж грудной клетки", "single": 700, "x5": 3150, "x10": 5950 },
+          { "service": "Массаж живота", "single": 800, "x5": 3600, "x10": 6800 },
+          { "service": "Массаж рук", "single": 700, "x5": 3150, "x10": 5950 },
+          { "service": "Массаж ног", "single": 1000, "x5": 4500, "x10": 8500 }
+        ]
+      },
+      {
+        "title": "Коррекция фигуры",
+        "rows": [
+          { "service": "Лимфодренаж, 1 зона", "single": 1200, "x5": 5400, "x10": 10200 },
+          { "service": "Лимфодренаж тела", "single": 2700, "x5": 12150, "x10": 22950 },
+          { "service": "Антицеллюлитный, 1 зона", "single": 1500, "x5": 6750, "x10": 12750 },
+          { "service": "Антицеллюлитный, тело", "single": 3000, "x5": 13500, "x10": 25500 },
+          { "service": "Баночный массаж", "single": 1200, "x5": 5400, "x10": 10200 },
+          { "service": "Медовый массаж", "single": 1400, "x5": 6300, "x10": 11900 }
+        ]
+      },
+      {
+        "title": "LPG-массаж",
+        "rows": [
+          { "service": "LPG-массаж: лимфодренаж", "single": 2200, "x5": 9900, "x10": 18700 },
+          { "service": "LPG-массаж: антицеллюлитный", "single": 2500, "x5": 11250, "x10": 21250 }
+        ]
+      },
+      {
+        "title": "Общий массаж тела",
+        "rows": [
+          { "service": "Общий массаж тела", "single": 3200, "x5": 14400, "x10": 27200 }
+        ]
+      }
+    ],
+
+    "cta": { "label": "Уточнить и оформить абонемент", "href": "#contact" },
+
+    "brandedPackages": {
+      "eyebrow": "Фирменные абонементы",
+      "title": "Готовые курсы под конкретный запрос",
+      "subtitle": "10 сеансов одной процедуры по цене со скидкой 15% — оформлены как отдельная программа, чтобы было проще выбрать.",
+      "note": "Каждый пакет — это просто 10-сессионная (-15%) цена одной конкретной услуги под маркетинговым названием, не отдельная сущность в БД",
+      "items": [
+        { "name": "«Здоровая спина»", "price": 11900, "basis": "10 сеансов массажа спины", "description": "Подходит людям с сидячей работой, водителям и тем, кто испытывает регулярное напряжение в области спины." },
+        { "name": "«Антистресс»", "price": 6800, "basis": "10 сеансов массажа ШВЗ", "description": "Для снятия напряжения в области шеи и плеч, особенно при работе за компьютером." },
+        { "name": "«Лёгкие ноги»", "price": 10200, "basis": "10 сеансов лимфодренажа", "description": "Подходит при ощущении тяжести и усталости в ногах." },
+        { "name": "«Стройность»", "price": 21250, "basis": "10 сеансов LPG антицеллюлит", "description": "Курс аппаратного ухода за телом для комплексной работы над силуэтом и состоянием кожи." },
+        { "name": "«Полное восстановление»", "price": 27200, "basis": "10 сеансов общего массажа", "description": "Для регулярного восстановления, поддержания тонуса и общего расслабления организма." }
+      ]
+    }
+  },
+
+  "benefits": {
+    "id": "benefits",
+    "eyebrow": "Почему стоит выбрать этот кабинет",
+    "title": "Забота о деталях, которую вы почувствуете",
+    "subtitle": "Мы избавили запись от лишних звонков и ожидания — остальное время достаётся отдыху.",
+
+    "items": [
+      { "icon": "🎓", "title": "Диплом и сертификация", "description": "Профессиональное обучение массажу и работе на аппарате LPG BEAUTY OK, регулярное развитие техник." },
+      { "icon": "⏱️", "title": "Онлайн-запись 24/7", "description": "Выбирайте удобное время на сайте или в мессенджере в любой момент — без звонков." },
+      { "icon": "🌿", "title": "Индивидуальный подход", "description": "Подбираем программу и интенсивность под ваш запрос и самочувствие — вы всегда у одного мастера." },
+      { "icon": "🔒", "title": "Конфиденциальность", "description": "Ваши данные защищены и используются только для подтверждения записи." }
+    ]
+  },
+
+  "about": {
+    "id": "about",
+    "eyebrow": "Обо мне",
+    "title": "Мастер, который заботится о каждой детали",
+    "image": "images/ambiance/scene-2.jpg",
+
+    "description": [
+      "Здравствуйте! Я сертифицированный массажист, специализируюсь на ручных техниках (классический, антицеллюлитный, лимфодренажный, баночный, медовый массаж) и аппаратном LPG-уходе на LPG BEAUTY OK. Кабинет открылся в Арзамасе — здесь каждая процедура подбирается индивидуально, под ваш запрос и самочувствие.",
+      "Работаю один, без потока — это значит, что вы всегда попадаете к одному и тому же мастеру, который помнит вашу историю и подстраивает программу под результат."
+    ],
+
+    "button": { "label": "Записаться на консультацию", "href": "#booking" }
+  },
+
+  "onlineBooking": {
+    "id": "booking",
+    "eyebrow": "Онлайн-запись",
+    "title": "Запишитесь на массаж",
+    "subtitle": "Выберите удобное время и позвольте себе немного времени для себя.",
+
+    "perks": [
+      "Удобное онлайн-расписание",
+      "Конфиденциальность и комфорт",
+      "Забота о вашем благополучии"
+    ],
+
+    "widget": {
+      "component": "site/widget/slotguard-widget.js + slotguard-widget.css",
+      "embedAttrs": {
+        "data-slotguard-widget": true,
+        "data-api-base": "http://localhost:3000/api",
+        "data-api-key": "site-dev-key",
+        "data-privacy-url": "privacy.html"
+      },
+
+      "flow": {
+        "type": "single_screen_progressive",
+        "note": "Не пошаговый визард — одна форма, поля появляются по мере заполнения",
+        "order": [
+          "1. Дата (input[type=date], по умолчанию сегодня, min=сегодня)",
+          "2. Услуга (select, подгружается из GET /api/services, опция вида 'Название (60 мин, 3000 ₽)')",
+          "3. Слоты (GET /api/slots?date=&service_id=, кнопки-таймслоты)",
+          "4. При выборе слота появляются: Имя, Телефон, чекбокс согласия на обработку ПД (ссылка на consent.html) + ссылка на privacy.html, Яндекс SmartCaptcha",
+          "5. Кнопка «Записаться» → POST /api/bookings с idempotency_key"
+        ]
+      },
+
+      "successMessage": "Заявка №{id} принята! Мы позвоним вам на {phone} для подтверждения записи.",
+
+      "errorMessages": {
+        "SLOT_TAKEN": "Это время только что заняли. Выберите другое.",
+        "OUTSIDE_AVAILABILITY": "Это время только что заняли. Выберите другое.",
+        "TOO_MANY_PENDING": "У вас уже есть неподтверждённые заявки. Дождитесь звонка администратора."
+      },
+
+      "status": "pending_by_default",
+      "confirmationNote": "Заявка создаётся со статусом pending и блокирует слот; финальное подтверждение — звонком администратора, не автоматическое"
+    }
+  },
+
+  "reviews": {
+    "id": "reviews",
+    "eyebrow": "Отзывы",
+    "title": "Что говорят клиенты",
+    "subtitle": "Кабинет открывается 23 августа — здесь будут отзывы первых гостей. Пример оформления ниже.",
+
+    "status": "PLACEHOLDER — реальных отзывов пока нет, карточки помечены как пример оформления, не выдавать за факт",
+
+    "sampleCard": {
+      "stars": 5,
+      "text": "«Здесь будет реальный отзыв клиента — пример оформления карточки».",
+      "author": "Имя клиента",
+      "meta": "Дата визита"
+    }
+  },
+
+  "faq": {
+    "id": "faq",
+    "eyebrow": "Вопросы",
+    "title": "Часто спрашивают",
+
+    "items": [
+      { "q": "Как проходит процедура?", "a": "Вы приходите к назначенному времени, переодеваетесь в удобную зону, а дальше — расслабляетесь, пока мастер подбирает технику под ваш запрос и самочувствие." },
+      { "q": "Нужно ли что-то брать с собой?", "a": "Нет, всё необходимое (полотенца, одноразовые простыни) есть в кабинете. Возьмите только хорошее настроение." },
+      { "q": "Как подготовиться к массажу?", "a": "Специальной подготовки не требуется. Желательно не приходить сразу после плотного приёма пищи." },
+      { "q": "Можно ли отменить запись?", "a": "Да, отменить или перенести запись можно в разделе «Активные записи» в боте, либо позвонив администратору заранее." },
+      { "q": "Как оплатить?", "a": "Оплата — на месте, в кабинете, наличными или картой. Онлайн-предоплата пока не требуется." },
+      { "q": "Можно ли выбрать несколько зон?", "a": "Да — в каталоге есть готовые комплексы на несколько зон, либо обсудите индивидуальную программу с мастером при записи." },
+      { "q": "Чем отличается ручной массаж от аппаратного?", "a": "Ручной массаж — это работа руками мастера. Аппаратный — вакуумно-роликовый LPG-массаж на LPG BEAUTY OK, который прорабатывает ткани иначе." }
+    ],
+
+    "accordionBehavior": "по одному открытому вопросу, toggle через aria-expanded, плюс-иконка вращается"
+  },
+
+  "contact": {
+    "id": "contact",
+    "eyebrow": "Контакты",
+    "title": "Ждём вас в гости",
+
+    "address": {
+      "value": "г. Арзамас, Комсомольский бульвар, дом 8Б, 4 этаж",
+      "status": "реальный адрес"
+    },
+    "phone": {
+      "value": "+7 (999) 123-45-67",
+      "status": "PLACEHOLDER — заменить на реальный номер"
+    },
+    "workingHours": {
+      "value": "Ежедневно, 10:00–20:00",
+      "status": "реальные часы работы"
+    },
+    "email": {
+      "value": "hello@lavie-spa.example",
+      "status": "PLACEHOLDER — заменить на реальную почту"
+    },
+
+    "map": {
+      "provider": "не подключена",
+      "enabled": false
+    }
+  },
+
+  "footer": {
+    "brand": { "logo": true, "tagline": "Ручной и аппаратный массаж в уютном отдельном кабинете. Запись онлайн — без звонков и ожидания." },
+
+    "socials": [
+      { "label": "VK", "href": "#", "status": "PLACEHOLDER — ссылка появится позже" },
+      { "label": "TG", "href": "#", "status": "PLACEHOLDER — ссылка появится позже" }
+    ],
+
+    "columns": {
+      "navigation": ["Главная", "Услуги", "Обо мне", "Абонементы", "Отзывы", "Вопросы", "Контакты"],
+      "services": [
+        { "label": "Ручной массаж", "filter": "manual-single" },
+        { "label": "Ручные комплексы", "filter": "manual-complex" },
+        { "label": "LPG-массаж", "filter": "apparatus-single" }
+      ],
+      "contacts": [
+        "+7 (999) 123-45-67",
+        "hello@lavie-spa.example",
+        "г. Арзамас, Комсомольский бульвар, дом 8Б, 4 этаж",
+        "Ежедневно, 10:00–20:00"
+      ]
+    },
+
+    "bottom": {
+      "copyright": "© 2026 Массажный кабинет «Ла Ви»",
+      "legal": ["Политика конфиденциальности → privacy.html"]
+    }
+  },
+
+  "serviceModal": {
+    "trigger": "клик по карточке услуги",
+    "fields": ["photo", "title", "price", "duration", "description"],
+    "cta": { "label": "Записаться", "action": "scrollTo #booking + предвыбор услуги" }
+  },
+
+  "backendIntegration": {
+    "apiBase": "http://localhost:3000/api (dev) — берётся из data-api-base виджета",
+    "apiKeyHeader": "channel api-key: site-dev-key (CHANNEL_API_KEYS в backend/.env, канал 'site')",
+    "endpointsUsed": [
+      "GET /api/services",
+      "GET /api/slots?date=&service_id=",
+      "GET /api/csrf-token",
+      "POST /api/bookings"
+    ],
+    "captcha": "Яндекс SmartCaptcha — включается, если заданы SMARTCAPTCHA_SERVER_KEY (backend) и CAPTCHA_SITE_KEY (site/config.js)",
+    "adminNotification": "новая заявка уходит служебным Telegram-ботом администратору (backend/src/bots/adminBot.ts) с кнопками Подтвердить/Отклонить"
+  },
+
+  "otherChannels": {
+    "note": "Сайт — лишь один из 4 каналов записи; тот же backend обслуживает также:",
+    "telegramClientBot": "backend/src/bots/clientBot.ts — отдельный процесс, свой conversational-флоу",
+    "vkBot": "webhook POST /webhook/vk",
+    "maxBot": "webhook POST /webhook/max (схема не подтверждена официальной документацией MAX)"
+  },
+
+  "uxRules": {
+    "booking": [
+      "Кнопка «Записаться» видна в header, hero, about, booking-секции и модалке услуги.",
+      "Слоты — простые кнопки времени, без цветовой дифференциации available/pending/booked (в отличие от шаблона-примера) — занятые слоты просто не приходят в ответе /api/slots.",
+      "После отправки заявки клиент видит номер заявки и статус ожидания звонка — не мгновенное подтверждение.",
+      "Отзывы и цена в карточке услуги должны быть видны без дополнительных кликов, кроме случая комплекса (описание в модалке)."
+    ],
+    "visual": [
+      "Тёмная luxury-палитра (фон #090909, золото #d6b07a) — применена дизайн-система из шаблона dark_luxury.",
+      "Крупная элегантная типографика Cormorant Garamond для заголовков, Inter для текста.",
+      "Много свободного пространства, глубокие мягкие тени, скругления 8–20px.",
+      "Фотографии — тёплый естественный свет, затемнены градиентом до фона сайта в hero."
+    ]
+  },
+
+  "technicalStack": {
+    "site": "статический HTML/CSS/vanilla JS (site/index.html, styles.css, site.js) — без сборки",
+    "widget": "встраиваемый vanilla-JS виджет (site/widget/) — без зависимостей, для встраивания на сторонние сайты",
+    "backend": "Node.js + Express + Prisma + PostgreSQL (backend/)",
+    "adminPanel": "React + Vite + Recharts (admin/)",
+    "bots": "node-telegram-bot-api (Telegram), VK Callback API, MAX Bot API (webhook-based)",
+    "hosting": "не определён в репозитории — docker-compose поднимает только postgres+backend"
+  }
+}

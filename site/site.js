@@ -31,8 +31,6 @@
     observer.observe(el);
   });
 
-  var SERVICE_ICONS = ["💆", "💧", "🌸", "🪷", "🌿", "✨"];
-
   // Реальные фото услуг (нарезаны из предоставленного коллажа) — ключ строго совпадает с
   // Service.name в каталоге (см. backend/prisma/seed.ts). Если для услуги фото нет — используем
   // SVG-заглушку ниже (PHOTO_BAND_SVG) как резервный вариант.
@@ -62,8 +60,9 @@
     "«Стройность»": "23-stroynost.jpg",
     "«Медовое очищение»": "24-medovoe-ochischenie.jpg",
     "«Баночный антицеллюлитный уход»": "25-banochny-antitsellyulit.jpg",
-    // Аппаратные (LPG) сейчас отключены и фото под них пока нет — при включении
-    // используется резервная SVG-заглушка ниже, пока не появятся реальные фото.
+    // LPG — временные сгенерированные кадры; заменить реальными фото аппарата кабинета.
+    "LPG-массаж: лимфодренаж": "26-lpg-limfodrenazh.jpg",
+    "LPG-массаж: антицеллюлитный": "27-lpg-antitsellyulit.jpg",
   };
 
   // Иллюстрированный "фото-блок" — резервный вариант для услуги без фото в SERVICE_IMAGES.
@@ -83,59 +82,285 @@
       "</svg>",
   };
 
+  // Топ-программы: самый устойчивый спрос на рынке массажа (спина/шея, общий массаж, коррекция
+  // фигуры) + высокий средний чек и курсовая повторяемость. Цены/длительность берём из API по name,
+  // здесь только маркетинговая подача. parts — состав комплекса для расчёта экономии.
+  var FEATURED = [
+    { name: "Массаж спины", tag: "Популярное", hook: "Снимает напряжение от сидячей работы и нагрузок" },
+    { name: "«Офисный»", tag: "Выгодно", hook: "Спина, шея, голова и лицо за один визит",
+      parts: ["Массаж спины", "Массаж ШВЗ", "Массаж головы", "Экспресс-лицо"] },
+    { name: "«Общий + лицо»", tag: "Отдых", hook: "Расслабление всего тела и уход за лицом",
+      parts: ["Общий массаж тела", "Экспресс-лицо"] },
+    { name: "Антицеллюлитный массаж тела", tag: "Для фигуры", hook: "Системная работа над контурами и кожей" },
+    { name: "LPG-массаж: антицеллюлитный", tag: "LPG", hook: "Аппаратный уход, лучший результат — курсом" },
+    { name: "Лимфодренажный массаж тела", tag: "Для фигуры", hook: "Против отёков и ощущения тяжести" },
+  ];
+  var QUICK_PICKS = 4;
+  (function () {
+    var w = document.querySelector("[data-slotguard-widget]");
+    if (w) w.dataset.featured = JSON.stringify(FEATURED.map(function (f) { return f.name; }));
+  })();
+
   var allServices = [];
   var activeFilter = "all";
+  var INITIAL_VISIBLE = 8;
+  var expandedFilters = {};
 
   function filterKey(service) {
     return service.category + "-" + service.kind;
   }
 
-  function renderServiceCard(service, index) {
-    var icon = SERVICE_ICONS[index % SERVICE_ICONS.length];
-    var imageFile = SERVICE_IMAGES[service.name];
-    var photoInner = imageFile
-      ? '<img src="images/services/' + imageFile + '" alt="' + service.name + '">'
-      : (PHOTO_BAND_SVG[service.category] || PHOTO_BAND_SVG.manual) +
-        '<span class="service-photo-emoji">' + icon + "</span>";
-    var card = document.createElement("div");
-    card.className = "service-card reveal" + (service.kind === "complex" ? " is-complex" : "");
-    card.innerHTML =
-      '<div class="service-photo service-photo--' + service.category + '">' +
-      photoInner +
-      "</div>" +
-      (service.kind === "complex" ? '<div class="service-badge">Комплекс</div>' : "") +
-      "<h3></h3>" +
-      "<p></p>" +
-      '<div class="service-meta">' +
-      '<div><div class="service-price"></div><div class="service-duration"></div></div>' +
-      '<button class="service-more" type="button">Подробнее</button>' +
-      "</div>";
-    card.querySelector("h3").textContent = service.name;
-    card.querySelector("p").textContent = service.description || "Индивидуальная программа под ваш запрос.";
-    card.querySelector(".service-price").textContent = "от " + service.price + " ₽";
-    card.querySelector(".service-duration").textContent = service.durationMinutes + " минут";
-    card.querySelector(".service-more").addEventListener("click", function () {
-      openServiceModal(service, imageFile);
+  function rub(n) {
+    return Math.round(Number(n)).toLocaleString("ru-RU") + " ₽";
+  }
+
+  function plainName(service) {
+    return service.name.replace(/[«»]/g, "");
+  }
+
+  function serviceByName(name) {
+    return allServices.filter(function (s) { return s.name === name; })[0];
+  }
+
+  function isFeatured(service) {
+    return FEATURED.some(function (f) { return f.name === service.name; });
+  }
+
+  function photoHtml(service, imageFile) {
+    return imageFile
+      ? '<img src="images/services/' + imageFile + '" alt="" loading="lazy">'
+      : PHOTO_BAND_SVG[service.category] || PHOTO_BAND_SVG.manual;
+  }
+
+  function makeButton(cls, text, onClick) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = cls;
+    b.textContent = text;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  function savingFor(conf) {
+    if (!conf.parts) return 0;
+    var svc = serviceByName(conf.name);
+    var sum = 0;
+    for (var i = 0; i < conf.parts.length; i++) {
+      var part = serviceByName(conf.parts[i]);
+      if (!part) return 0;
+      sum += Number(part.price);
+    }
+    return svc && sum > Number(svc.price) ? sum - Number(svc.price) : 0;
+  }
+
+  function renderFeatured() {
+    var grid = document.getElementById("featuredGrid");
+    grid.innerHTML = "";
+    var shown = [];
+    FEATURED.forEach(function (conf) {
+      var service = serviceByName(conf.name);
+      if (!service) return;
+      shown.push(service);
+      var imageFile = SERVICE_IMAGES[service.name];
+      var saving = savingFor(conf);
+      var card = document.createElement("article");
+      card.className = "featured-card reveal";
+      card.innerHTML =
+        '<div class="featured-photo service-photo--' + service.category + '">' + photoHtml(service, imageFile) +
+        '<span class="featured-tag"></span></div>' +
+        '<div class="featured-body">' +
+        '<h3></h3><p class="featured-hook"></p>' +
+        '<div class="featured-price-row"><span class="featured-price"></span>' +
+        '<span class="featured-duration"></span></div>' +
+        '<div class="featured-course"></div>' +
+        '<div class="featured-actions"></div></div>';
+      card.querySelector(".featured-tag").textContent = conf.tag;
+      card.querySelector("h3").textContent = plainName(service);
+      card.querySelector(".featured-hook").textContent = conf.hook;
+      card.querySelector(".featured-price").textContent = rub(service.price);
+      card.querySelector(".featured-duration").textContent = service.durationMinutes + " мин";
+      card.querySelector(".featured-course").textContent = saving
+        ? "Выгоднее раздельных процедур на " + rub(saving)
+        : "Курс из 10 сеансов — " + rub(service.price * 0.85) + " за визит";
+      var actions = card.querySelector(".featured-actions");
+      actions.appendChild(makeButton("btn btn-primary btn-sm", "Записаться", function () {
+        selectServiceInWidget(service.id);
+      }));
+      actions.appendChild(makeButton("btn btn-ghost btn-sm", "Подробнее", function () {
+        openServiceModal(service, imageFile);
+      }));
+      var photo = card.querySelector(".featured-photo");
+      photo.style.cursor = "pointer";
+      photo.addEventListener("click", function () { openServiceModal(service, imageFile); });
+      grid.appendChild(card);
+      observer.observe(card);
     });
-    return card;
+    if (!shown.length) grid.innerHTML = '<div class="services-error">Популярные программы скоро появятся.</div>';
+    renderQuickPicks(shown.slice(0, QUICK_PICKS));
+  }
+
+  function renderQuickPicks(services) {
+    var box = document.getElementById("quickPicks");
+    var list = document.getElementById("quickPicksList");
+    list.innerHTML = "";
+    services.forEach(function (service) {
+      list.appendChild(makeButton("quick-chip", plainName(service) + " · " + rub(service.price), function () {
+        selectServiceInWidget(service.id, true);
+      }));
+    });
+    box.hidden = !services.length;
+  }
+
+  function renderServiceRow(service) {
+    var imageFile = SERVICE_IMAGES[service.name];
+    var row = document.createElement("div");
+    row.className = "price-row reveal";
+    row.innerHTML =
+      '<div class="price-thumb service-photo--' + service.category + '">' + photoHtml(service, imageFile) + "</div>" +
+      '<div class="price-info"><h3></h3><span class="price-sub"></span></div>' +
+      '<div class="price-cost"></div>' +
+      '<div class="price-actions"></div>';
+    row.querySelector("h3").textContent = plainName(service);
+    row.querySelector(".price-sub").textContent =
+      (service.kind === "complex" ? "Комплекс · " : "") + service.durationMinutes + " мин";
+    row.querySelector(".price-cost").textContent = rub(service.price);
+    var actions = row.querySelector(".price-actions");
+    actions.appendChild(makeButton("service-more", "Подробнее", function () {
+      openServiceModal(service, imageFile);
+    }));
+    actions.appendChild(makeButton("btn btn-primary btn-sm", "Записаться", function () {
+      selectServiceInWidget(service.id);
+    }));
+    return row;
   }
 
   function renderActiveTab() {
     var grid = document.getElementById("servicesGrid");
-    var items = activeFilter === "all"
-      ? allServices
-      : allServices.filter(function (s) { return filterKey(s) === activeFilter; });
+    var items = allServices.filter(function (s) {
+      return !isFeatured(s) && (activeFilter === "all" || filterKey(s) === activeFilter);
+    }).sort(function (a, b) { return Number(b.price) - Number(a.price); });
 
     grid.innerHTML = "";
     if (!items.length) {
-      grid.innerHTML = '<div class="services-error">В этой категории пока нет позиций.</div>';
+      grid.innerHTML = '<div class="services-error">В этой категории остались только популярные программы — они выше.</div>';
       return;
     }
-    items.forEach(function (service, i) {
-      var card = renderServiceCard(service, i);
-      grid.appendChild(card);
+
+    var isExpanded = !!expandedFilters[activeFilter];
+    var visibleItems = isExpanded ? items : items.slice(0, INITIAL_VISIBLE);
+
+    visibleItems.forEach(function (service) {
+      var row = renderServiceRow(service);
+      grid.appendChild(row);
+      observer.observe(row);
+    });
+
+    if (!isExpanded && items.length > INITIAL_VISIBLE) {
+      var wrap = document.createElement("div");
+      wrap.className = "services-show-more";
+      wrap.appendChild(makeButton("btn btn-ghost", "Показать весь прайс-лист (ещё " + (items.length - INITIAL_VISIBLE) + ")", function () {
+        expandedFilters[activeFilter] = true;
+        renderActiveTab();
+      }));
+      grid.appendChild(wrap);
+    }
+  }
+
+  // ---------- Абонементы: таблицы и карточки считаются из цен каталога ----------
+  // Скидка на курс — как в backend/src/lib/discounts.ts: 10% за 5 сеансов, 15% за 10.
+  // Ручных цен здесь нет: изменили цену в seed.ts — таблицы обновятся сами.
+  var COURSE_5 = 0.9;
+  var COURSE_10 = 0.85;
+
+  var PRICING_GROUPS = [
+    { title: "Локальные массажи", names: ["Массаж головы", "Массаж лица", "Экспресс-лицо", "Массаж ШВЗ", "Массаж спины",
+      "Массаж грудной клетки", "Массаж живота", "Массаж рук", "Массаж ног"] },
+    { title: "Коррекция фигуры", names: ["Лимфодренажный массаж, 1 зона", "Лимфодренажный массаж тела",
+      "Антицеллюлитный массаж, 1 зона", "Антицеллюлитный массаж тела", "Баночный массаж, 1 зона", "Медовый массаж, 1 зона"] },
+    { title: "LPG и общий массаж", names: ["LPG-массаж: лимфодренаж", "LPG-массаж: антицеллюлитный", "Общий массаж тела"] },
+  ];
+
+  var ABONEMENTS = [
+    { title: "«Здоровая спина»", service: "Массаж спины", unit: "массажа спины",
+      text: "Для сидячей работы, водителей и всех, у кого спина напрягается регулярно." },
+    { title: "«Свободная шея»", service: "Массаж ШВЗ", unit: "массажа ШВЗ",
+      text: "Снять зажатость в шее и плечах, особенно если день проходит за компьютером." },
+    { title: "«Свежие ноги»", service: "Лимфодренажный массаж, 1 зона", unit: "лимфодренажа",
+      text: "Когда к вечеру ноги тяжёлые и отекают." },
+    { title: "«Лёгкий силуэт»", service: "LPG-массаж: антицеллюлитный", unit: "LPG антицеллюлит",
+      text: "Аппаратный курс для работы над силуэтом и состоянием кожи." },
+    { title: "«Полное восстановление»", service: "Общий массаж тела", unit: "общего массажа",
+      text: "Регулярное восстановление, тонус и глубокое расслабление." },
+  ];
+
+  function renderSubscriptions() {
+    var groupsBox = document.getElementById("pricingGroups");
+    var packsBox = document.getElementById("abonementGrid");
+    if (!groupsBox || !packsBox) return;
+    groupsBox.innerHTML = "";
+    packsBox.innerHTML = "";
+
+    PRICING_GROUPS.forEach(function (group) {
+      var rows = group.names.map(serviceByName).filter(Boolean);
+      if (!rows.length) return;
+      var wrap = document.createElement("div");
+      wrap.className = "pricing-group reveal";
+      var body = rows.map(function (svc) {
+        var p = Number(svc.price);
+        return "<tr><td data-label=\"Услуга\"></td>" +
+          "<td data-label=\"1 сеанс\">" + rub(p) + "</td>" +
+          "<td data-label=\"5 сеансов\">" + rub(p * 5 * COURSE_5) + "</td>" +
+          "<td data-label=\"10 сеансов\">" + rub(p * 10 * COURSE_10) + "</td></tr>";
+      }).join("");
+      wrap.innerHTML =
+        '<h3 class="pricing-group-title"><button type="button" class="pricing-toggle" aria-expanded="false"><span></span><i aria-hidden="true">+</i></button></h3>' +
+        '<div class="pricing-table-wrap"><table class="pricing-table"><thead><tr>' +
+        '<th>Услуга</th><th>1 сеанс</th><th>5 сеансов <span class="pricing-badge">−10%</span></th>' +
+        '<th>10 сеансов <span class="pricing-badge">−15%</span></th></tr></thead><tbody>' + body + "</tbody></table></div>";
+      wrap.querySelector(".pricing-toggle span").textContent = group.title + " · " + rows.length;
+      wrap.querySelector(".pricing-toggle").addEventListener("click", function () {
+        var open = wrap.classList.toggle("is-open");
+        this.setAttribute("aria-expanded", open ? "true" : "false");
+      });
+      var cells = wrap.querySelectorAll("tbody tr");
+      rows.forEach(function (svc, i) { cells[i].firstChild.textContent = plainName(svc); });
+      groupsBox.appendChild(wrap);
+      observer.observe(wrap);
+    });
+
+    ABONEMENTS.forEach(function (pack) {
+      var svc = serviceByName(pack.service);
+      if (!svc) return;
+      var base = Number(svc.price);
+      var card = document.createElement("div");
+      card.className = "abonement-card reveal";
+      card.innerHTML =
+        "<h3></h3>" +
+        '<div class="abonement-price"><span class="abonement-old"></span><span class="abonement-new"></span>' +
+        "<span class=\"abonement-unit\"></span></div>" +
+        "<p></p>";
+      card.querySelector("h3").textContent = pack.title;
+      card.querySelector(".abonement-old").textContent = rub(base * 10);
+      card.querySelector(".abonement-new").textContent = rub(base * 10 * COURSE_10);
+      card.querySelector(".abonement-unit").textContent =
+        "10 сеансов " + pack.unit + " · " + rub(base * COURSE_10) + " за визит";
+      card.querySelector("p").textContent = pack.text;
+      card.appendChild(makeButton("service-more", "Записаться на первый сеанс", function () {
+        selectServiceInWidget(svc.id);
+      }));
+      packsBox.appendChild(card);
       observer.observe(card);
     });
+  }
+
+  // «от N ₽» в первом экране — по самой доступной отдельной услуге (экспресс-лицо отдельно не бронируется)
+  function renderHeroFrom() {
+    var el = document.getElementById("heroFrom");
+    if (!el) return;
+    var prices = allServices
+      .filter(function (s) { return s.kind === "single" && s.name !== "Экспресс-лицо"; })
+      .map(function (s) { return Number(s.price); });
+    if (prices.length) el.textContent = "Массаж от " + rub(Math.min.apply(null, prices)) + " · запись онлайн";
   }
 
   function setupTabs() {
@@ -164,11 +389,18 @@
   var modalDescription = document.getElementById("modalDescription");
   var modalBook = document.getElementById("modalBook");
   var modalServiceId = null;
+  var lastFocus = null;
 
   function openServiceModal(service, imageFile) {
-    modalPhoto.innerHTML = imageFile
-      ? '<img src="images/services/' + imageFile + '" alt="' + service.name + '">'
-      : "";
+    // Через DOM, а не строкой HTML: название услуги приходит из API и не должно
+    // интерпретироваться как разметка (кавычка в названии ломала бы атрибут alt).
+    modalPhoto.innerHTML = "";
+    if (imageFile) {
+      var photo = document.createElement("img");
+      photo.src = "images/services/" + imageFile;
+      photo.alt = service.name;
+      modalPhoto.appendChild(photo);
+    }
     modalPhoto.className = "modal-photo service-photo--" + service.category;
     modalTitle.textContent = service.name;
     modalPrice.textContent = service.price + " ₽";
@@ -176,13 +408,16 @@
     modalDescription.textContent = service.description || "Индивидуальная программа под ваш запрос.";
     modalServiceId = service.id;
 
+    lastFocus = document.activeElement;
     modal.hidden = false;
     document.body.classList.add("modal-open");
+    modalClose.focus();
   }
 
   function closeServiceModal() {
     modal.hidden = true;
     document.body.classList.remove("modal-open");
+    if (lastFocus && lastFocus.focus) lastFocus.focus();
   }
 
   modalClose.addEventListener("click", closeServiceModal);
@@ -190,11 +425,76 @@
     if (e.target === modal) closeServiceModal();
   });
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && !modal.hidden) closeServiceModal();
+    if (modal.hidden) return;
+    if (e.key === "Escape") return closeServiceModal();
+    if (e.key !== "Tab") return;
+    var items = modal.querySelectorAll("button:not([disabled])");
+    var first = items[0];
+    var last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
   modalBook.addEventListener("click", function () {
     closeServiceModal();
     if (modalServiceId != null) selectServiceInWidget(modalServiceId);
+  });
+
+  // ---------- Окно записи ----------
+  // Не второй виджет, а тот же самый: на время открытия переносим .booking-widget-wrap в окно,
+  // при закрытии возвращаем в блок #booking. Так у формы одно состояние и нет дублей id.
+  var bookingModal = document.getElementById("bookingModal");
+  var bookingModalSlot = document.getElementById("bookingModalSlot");
+  var bookingModalClose = document.getElementById("bookingModalClose");
+  var widgetWrap = document.querySelector(".booking-widget-wrap");
+  var widgetHome = widgetWrap ? widgetWrap.parentNode : null;
+  var widgetHomeNext = widgetWrap ? widgetWrap.nextSibling : null;
+  var bookingLastFocus = null;
+
+  function openBookingModal() {
+    if (!widgetWrap || !bookingModal.hidden) return;
+    bookingLastFocus = document.activeElement;
+    widgetWrap.classList.add("is-visible");
+    bookingModalSlot.appendChild(widgetWrap);
+    bookingModal.hidden = false;
+    document.body.classList.add("modal-open");
+    var first = widgetWrap.querySelector("select");
+    (first || bookingModalClose).focus();
+  }
+
+  function closeBookingModal() {
+    if (bookingModal.hidden) return;
+    bookingModal.hidden = true;
+    document.body.classList.remove("modal-open");
+    widgetHome.insertBefore(widgetWrap, widgetHomeNext);
+    if (bookingLastFocus && bookingLastFocus.focus) bookingLastFocus.focus();
+  }
+
+  bookingModalClose.addEventListener("click", closeBookingModal);
+  bookingModal.addEventListener("click", function (e) {
+    if (e.target === bookingModal) closeBookingModal();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (bookingModal.hidden) return;
+    if (e.key === "Escape") return closeBookingModal();
+    if (e.key !== "Tab") return;
+    var items = Array.prototype.filter.call(
+      bookingModal.querySelectorAll("button, select, input, a[href]"),
+      function (el) { return !el.disabled && el.offsetParent !== null; }
+    );
+    if (!items.length) return;
+    var first = items[0];
+    var last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+
+  // Все кнопки «Записаться» со ссылкой на #booking открывают окно вместо прокрутки вниз
+  document.querySelectorAll('a[href="#booking"]').forEach(function (link) {
+    link.addEventListener("click", function (e) {
+      e.preventDefault();
+      header.classList.remove("nav-open");
+      openBookingModal();
+    });
   });
 
   // ---------- Ссылки на фильтры из футера ----------
@@ -224,9 +524,10 @@
     });
   });
 
-  function selectServiceInWidget(serviceId) {
+  // inline=true — выбор из «Быстрого выбора», который уже стоит рядом с формой: окно не открываем
+  function selectServiceInWidget(serviceId, inline) {
     var widgetRoot = document.querySelector("[data-slotguard-widget]");
-    document.getElementById("booking").scrollIntoView({ behavior: "smooth" });
+    if (!inline) openBookingModal();
     if (widgetRoot && widgetRoot.sgWidget) {
       var instance = widgetRoot.sgWidget;
       var trySelect = function () {
@@ -252,7 +553,7 @@
     var activeHidden = false;
     tabs.forEach(function (btn) {
       var key = btn.dataset.filter;
-      var hasItems = key === "all" || allServices.some(function (s) { return filterKey(s) === key; });
+      var hasItems = key === "all" || allServices.some(function (s) { return !isFeatured(s) && filterKey(s) === key; });
       btn.style.display = hasItems ? "" : "none";
       if (!hasItems && btn.classList.contains("is-active")) activeHidden = true;
     });
@@ -276,18 +577,58 @@
       })
       .then(function (services) {
         if (!services.length) {
+          document.getElementById("featuredGrid").innerHTML = "";
           grid.innerHTML = '<div class="services-error">Пока нет доступных услуг.</div>';
           return;
         }
         allServices = services;
+        renderFeatured();
+        renderSubscriptions();
+        renderHeroFrom();
         updateTabVisibility();
         renderActiveTab();
       })
       .catch(function () {
+        document.getElementById("featuredGrid").innerHTML = "";
         grid.innerHTML = '<div class="services-error">Не удалось загрузить услуги. Обновите страницу позже.</div>';
       });
   }
 
   setupTabs();
   loadServices();
+})();
+
+// Плавающая кнопка «Записаться» на телефоне: не показываем на первом экране (там своя кнопка),
+// у виджета записи и в футере.
+(function () {
+  var cta = document.getElementById("stickyCta");
+  if (!cta || !("IntersectionObserver" in window)) return;
+  var busy = { hero: false, booking: false, footer: false };
+  function update() {
+    cta.classList.toggle("is-hidden", busy.hero || busy.booking || busy.footer);
+  }
+  [["hero", ".hero"], ["booking", "#booking"], ["footer", ".site-footer"]].forEach(function (pair) {
+    var target = document.querySelector(pair[1]);
+    if (!target) return;
+    new IntersectionObserver(function (entries) {
+      busy[pair[0]] = entries[0].isIntersecting;
+      update();
+    }, { threshold: pair[0] === "hero" ? 0.35 : 0 }).observe(target);
+  });
+})();
+
+// Яндекс Карта — только по нажатию «Показать карту»: до согласия посетителя сторонний сервис
+// не получает его IP-адрес и не ставит cookie (см. раздел 6 Политики).
+(function () {
+  var box = document.getElementById("mapPlaceholder");
+  var btn = document.getElementById("mapLoadBtn");
+  if (!box || !btn) return;
+  btn.addEventListener("click", function () {
+    var frame = document.createElement("iframe");
+    frame.className = "map-frame";
+    frame.src = box.dataset.mapSrc;
+    frame.title = "Массажный кабинет «Ла Ви» на карте: Арзамас, Комсомольский бульвар, 8Б";
+    frame.setAttribute("allowfullscreen", "");
+    box.replaceWith(frame);
+  });
 })();

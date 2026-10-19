@@ -132,8 +132,8 @@ npm run dev
 Для канала `site` `POST /api/bookings` и `POST /api/bookings/:id/cancel` дополнительно требуют
 заголовок `X-Csrf-Token` (значение из `/api/csrf-token`, живёт 5 минут) и в теле запроса
 `policy_accepted: true` (согласие на обработку персональных данных). Если задан
-`TURNSTILE_SECRET_KEY`, также требуется `turnstile_token` — результат прохождения капчи
-Cloudflare Turnstile на клиенте.
+`SMARTCAPTCHA_SERVER_KEY`, также требуется `captcha_token` — результат прохождения капчи
+Яндекс SmartCaptcha на клиенте.
 
 Админские эндпоинты (`/api/admin/*`) требуют `Authorization: Bearer <JWT>`, кроме `/login`.
 
@@ -209,7 +209,7 @@ curl -s -X POST localhost:3000/api/bookings \
   data-slotguard-widget
   data-api-base="https://api.your-domain.ru/api"
   data-api-key="<ключ канала site из CHANNEL_API_KEYS>"
-  data-turnstile-sitekey="<site key Cloudflare Turnstile>"  <!-- опционально -->
+  data-captcha-sitekey="<ключ клиента Яндекс SmartCaptcha>"  <!-- опционально; на сайте задаётся в site/config.js -->
   data-privacy-url="/privacy.html"
 ></div>
 <script src="https://your-cdn/slotguard-widget.js"></script>
@@ -217,10 +217,10 @@ curl -s -X POST localhost:3000/api/bookings \
 
 Виджет: подтягивает услуги → показывает свободные слоты на выбранную дату → форма
 имя/телефон + чекбокс согласия на обработку персональных данных → (опционально) Cloudflare
-Turnstile → запрашивает CSRF-токен → отправляет заявку. При гонке за слот (`SLOT_TAKEN`)
+SmartCaptcha → запрашивает CSRF-токен → отправляет заявку. При гонке за слот (`SLOT_TAKEN`)
 список слотов обновляется автоматически.
 
-Капча (Turnstile) включается только если в backend `.env` задан `TURNSTILE_SECRET_KEY`;
+Капча (Яндекс SmartCaptcha) включается только если в backend `.env` задан `SMARTCAPTCHA_SERVER_KEY`;
 без него проверка на сервере пропускается (удобно для локальной разработки).
 
 Заглушка политики конфиденциальности — [`site/privacy.html`](site/privacy.html);

@@ -1,4 +1,5 @@
 import { ApiClientError, createApiClient } from "../lib/internalApiClient";
+import { config } from "../config";
 
 interface Service {
   id: number;
@@ -24,7 +25,7 @@ const PROMO_BANNER =
   "✨ Акции сейчас:\n" +
   "🎁 Скидка 10% на первую процедуру\n" +
   "👯 «Приведи друга» — 15% вам, 10% приглашённому\n" +
-  "💳 Курс 5/10 сеансов — скидка до 18%\n" +
+  "💳 Курс 5/10 сеансов — скидка до 15%\n" +
   "🗓 «День красоты» — уточняйте у администратора";
 
 interface Slot {
@@ -51,6 +52,7 @@ type Step =
   | "view_item"
   | "choose_date"
   | "choose_slot"
+  | "consent"
   | "enter_name"
   | "enter_phone"
   | "enter_referrer"
@@ -68,6 +70,8 @@ interface Session {
   dateOffset?: number;
   date?: string;
   slot?: Slot;
+  /** Клиент дал согласие на обработку персональных данных (152-ФЗ) — до ввода имени и телефона. */
+  consentGiven?: boolean;
   name?: string;
   phone?: string;
   referrerPhone?: string;
@@ -419,8 +423,50 @@ export class BookingConversation {
     }
 
     this.session.slot = slot;
+    this.session.step = "consent";
+    return [this.consentReply()];
+  }
+
+  /**
+   * Согласие на обработку персональных данных — отдельным шагом до сбора имени и телефона
+   * (152-ФЗ: согласие оформляется отдельно от других документов, конкретно и информированно).
+   */
+  private consentReply(): ConversationReply {
+    const site = config.sitePublicUrl;
+    const links = site
+      ? `Текст согласия: ${site}/consent.html\nПолитика обработки персональных данных: ${site}/privacy.html\n\n`
+      : "Тексты Согласия и Политики обработки персональных данных размещены на нашем сайте.\n\n";
+    return {
+      text:
+        "🔒 Для записи нам нужны ваше имя и номер телефона — только чтобы подтвердить запись и связаться с вами.\n\n" +
+        links +
+        "Нажимая «Даю согласие», вы даёте согласие на обработку персональных данных на условиях, указанных в Согласии.",
+      options: [
+        { label: "✅ Даю согласие", value: "consent:yes" },
+        { label: "❌ Не согласен(на)", value: "consent:no" },
+      ],
+      columns: 1,
+      replace: true,
+    };
+  }
+
+  async giveConsent(value: string): Promise<ConversationReply[]> {
+    if (this.session.step !== "consent") {
+      return [{ text: "Нажмите «Записаться», чтобы начать запись." }];
+    }
+    if (value !== "consent:yes") {
+      this.session = { step: "idle" };
+      return [
+        {
+          text: "Без согласия на обработку персональных данных мы не можем оформить запись онлайн. Вы можете записаться по телефону.",
+          edit: true,
+        },
+        this.restoreKeyboardReply(),
+      ];
+    }
+    this.session.consentGiven = true;
     this.session.step = "enter_name";
-    return [{ text: "Как к вам обращаться? Напишите имя.", replace: true }];
+    return [{ text: "Спасибо! Как к вам обращаться? Напишите имя.", edit: true }];
   }
 
   async provideName(name: string): Promise<ConversationReply[]> {
@@ -509,6 +555,7 @@ export class BookingConversation {
         client_name: s.name,
         client_phone: s.phone,
         referrer_phone: s.referrerPhone,
+        policy_accepted: s.consentGiven === true,
         idempotency_key: `${this.externalId}-${s.serviceId}-${s.slot!.startAt}`,
         ...this.externalIdField(),
       });
@@ -602,6 +649,7 @@ export class BookingConversation {
 
   /** Пытается интерпретировать свободный текст в зависимости от текущего шага. */
   async handleText(text: string): Promise<ConversationReply[] | null> {
+    if (this.session.step === "consent") return [this.consentReply()];
     if (this.session.step === "enter_name") return this.provideName(text);
     if (this.session.step === "enter_phone") return this.providePhone(text);
     if (this.session.step === "enter_referrer") return this.provideReferrerPhone(text);

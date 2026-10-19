@@ -2,21 +2,22 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "backend",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--prefix", "backend"],
-      "port": 3000
-    },
-    {
       "name": "site-static",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["-y", "http-server", "site", "-p", "8081", "-c-1"],
-      "port": 8081
+      "runtimeArgs": ["-y", "http-server", "site", "-p", "8080", "-c-1"],
+      "port": 8080
+    },
+    {
+      "name": "backend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "backend", "run", "dev"],
+      "port": 3000,
+      "autoPort": false
     },
     {
       "name": "admin",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--prefix", "admin"],
+      "runtimeArgs": ["--prefix", "admin", "run", "dev"],
       "port": 5173
     }
   ]

@@ -8,6 +8,7 @@ import { createBookingRateLimit, publicFailureRateLimit, publicRateLimit } from 
 import { HttpError } from "../lib/httpError";
 import { issueCsrfToken } from "../lib/csrf";
 import { verifyCaptcha } from "../lib/captcha";
+import { courseOptions } from "../lib/discounts";
 import {
   cancelBookingByClient,
   cancelBookingByExternalId,
@@ -40,6 +41,8 @@ type BookingLike = {
   endAt: Date;
   expiresAt?: Date | null;
   channel: string;
+  courseSessions?: number;
+  coursePrice?: unknown;
   service?: { id: number; name: string; durationMinutes: number; price: unknown } | null;
 };
 
@@ -55,6 +58,8 @@ function toPublicBooking(b: BookingLike) {
     endAt: b.endAt,
     expiresAt: b.expiresAt ?? null,
     channel: b.channel,
+    courseSessions: b.courseSessions ?? 1,
+    coursePrice: b.coursePrice ?? null,
     service: b.service
       ? { id: b.service.id, name: b.service.name, durationMinutes: b.service.durationMinutes, price: b.service.price }
       : null,
@@ -68,7 +73,9 @@ publicRouter.get(
       where: { isActive: true },
       select: { id: true, name: true, description: true, durationMinutes: true, price: true, category: true, kind: true },
     });
-    res.json(services);
+    // Курсы 5/10 сеансов — не позиции каталога, а скидка от цены услуги: отдаём готовые цены,
+    // чтобы сайт и боты не дублировали правило скидки у себя.
+    res.json(services.map((s) => ({ ...s, courses: courseOptions(Number(s.price), s.category) })));
   })
 );
 
@@ -151,6 +158,7 @@ const createBookingSchema = z.object({
   vk_id: externalId.optional(),
   max_id: externalId.optional(),
   referrer_phone: z.string().trim().min(5).max(30).regex(/^[\d\s+()-]+$/, "Invalid phone").optional(),
+  course_sessions: z.union([z.literal(1), z.literal(5), z.literal(10)]).optional(),
   idempotency_key: z.string().max(100).optional(),
   captcha_token: z.string().max(4096).optional(),
   policy_accepted: z.boolean().optional(),
@@ -194,6 +202,7 @@ publicRouter.post(
       vkId: req.channel === "vk" ? body.vk_id : undefined,
       maxId: req.channel === "max" ? body.max_id : undefined,
       referrerPhone: body.referrer_phone,
+      courseSessions: body.course_sessions,
       idempotencyKey,
       policyAccepted: body.policy_accepted,
     });

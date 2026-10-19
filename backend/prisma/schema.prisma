@@ -126,6 +126,11 @@ model Booking {
   expiresAt       DateTime?   @map("expires_at")
   idempotencyKey  String?     @unique @map("idempotency_key")
   reminderSentAt  DateTime?   @map("reminder_sent_at")
+  // Заявка на курс: 1 — разовый сеанс, 5 или 10 — курс со скидкой (см. lib/discounts.ts).
+  // Время записи — первый сеанс курса, остальные мастер согласует с клиентом.
+  courseSessions  Int         @default(1) @map("course_sessions")
+  // Цена всего курса на момент заявки (со скидкой); null — разовый сеанс по Service.price.
+  coursePrice     Decimal?    @db.Decimal(10, 2) @map("course_price")
 
   notifications NotificationLog[]
 

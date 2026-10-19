@@ -363,15 +363,15 @@
           "name": "«Отдых»",
           "category": "manual",
           "kind": "complex",
-          "durationMinutes": 52,
+          "durationMinutes": 50,
           "price": 1800,
-          "composition": "Массаж спины (40 мин) + экспресс-массаж лица (12 мин)"
+          "composition": "Массаж спины (40 мин) + экспресс-массаж лица (10 мин)"
         },
         {
           "name": "«Антистресс»",
           "category": "manual",
           "kind": "complex",
-          "durationMinutes": 57,
+          "durationMinutes": 55,
           "price": 1900,
           "composition": "ШВЗ + массаж головы + экспресс-лицо"
         },
@@ -379,7 +379,7 @@
           "name": "«Офисный»",
           "category": "manual",
           "kind": "complex",
-          "durationMinutes": 87,
+          "durationMinutes": 85,
           "price": 3000,
           "composition": "Спина + ШВЗ + голова + экспресс-лицо"
         },

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
-import { Booking } from "../types";
+import { Booking, courseLabel } from "../types";
 import { StatusBadge } from "../components/StatusBadge";
 
 function formatDateTime(iso: string): string {
@@ -83,6 +83,11 @@ export function RequestsPage() {
               <div className="muted">
                 {b.service?.name} · {formatDateTime(b.startAt)}
               </div>
+              {courseLabel(b) && (
+                <div>
+                  <strong>🎟 {courseLabel(b)}</strong> — это первый сеанс, остальные согласуйте с клиентом
+                </div>
+              )}
               {b.expiresAt && (
                 <div className="muted">Авто-отмена, если не подтвердить до {formatDateTime(b.expiresAt)}</div>
               )}

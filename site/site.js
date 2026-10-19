@@ -217,7 +217,9 @@
       card.querySelector(".featured-duration").textContent = service.durationMinutes + " мин";
       card.querySelector(".featured-course").textContent = saving
         ? "Выгоднее раздельных процедур на " + rub(saving)
-        : "Курс из 10 сеансов — " + rub(service.price * 0.85) + " за визит";
+        : courseOf(service, 10)
+          ? "Курс из 10 сеансов — " + rub(courseOf(service, 10).price / 10) + " за визит"
+          : "";
       var actions = card.querySelector(".featured-actions");
       actions.appendChild(makeButton("btn btn-primary btn-sm", "Записаться", function () {
         selectServiceInWidget(service.id);
@@ -325,10 +327,12 @@
     }
   }
 
-  // ---------- Абонементы: карточки считаются из цен каталога ----------
-  // Скидка на курс — как в backend/src/lib/discounts.ts: 10% за 5 сеансов, 15% за 10.
-  // Таблицу «цена × 5 / × 10» по каждой услуге не выводим: одна фраза про скидку понятнее.
-  var COURSE_10 = 0.85;
+  // ---------- Абонементы ----------
+  // Цены курсов приходят из API (service.courses, правило — backend/src/lib/discounts.ts),
+  // здесь своей формулы скидки нет. Таблицу «× 5 / × 10» по каждой услуге не выводим.
+  function courseOf(service, sessions) {
+    return (service.courses || []).filter(function (c) { return c.sessions === sessions; })[0];
+  }
 
   var ABONEMENTS = [
     { title: "«Здоровая спина»", service: "Массаж спины", unit: "массажа спины",
@@ -350,7 +354,8 @@
 
     ABONEMENTS.forEach(function (pack) {
       var svc = serviceByName(pack.service);
-      if (!svc) return;
+      var course = svc && courseOf(svc, 10);
+      if (!course) return;
       var base = Number(svc.price);
       var card = document.createElement("div");
       card.className = "abonement-card reveal";
@@ -361,12 +366,12 @@
         "<p></p>";
       card.querySelector("h3").textContent = pack.title;
       card.querySelector(".abonement-old").textContent = rub(base * 10);
-      card.querySelector(".abonement-new").textContent = rub(base * 10 * COURSE_10);
+      card.querySelector(".abonement-new").textContent = rub(course.price);
       card.querySelector(".abonement-unit").textContent =
-        "10 сеансов " + pack.unit + " · " + rub(base * COURSE_10) + " за визит";
+        "10 сеансов " + pack.unit + " · " + rub(course.price / 10) + " за визит";
       card.querySelector("p").textContent = pack.text;
-      card.appendChild(makeButton("service-more", "Записаться на первый сеанс", function () {
-        selectServiceInWidget(svc.id);
+      card.appendChild(makeButton("btn btn-primary btn-sm", "Купить курс", function () {
+        selectServiceInWidget(svc.id, false, 10);
       }));
       packsBox.appendChild(card);
       observer.observe(card);
@@ -550,8 +555,9 @@
     });
   });
 
-  // inline=true — выбор из «Быстрого выбора», который уже стоит рядом с формой: окно не открываем
-  function selectServiceInWidget(serviceId, inline) {
+  // inline=true — выбор из «Быстрого выбора», который уже стоит рядом с формой: окно не открываем.
+  // sessions — сразу выбрать курс (5/10) вместо разового сеанса.
+  function selectServiceInWidget(serviceId, inline, sessions) {
     var widgetRoot = document.querySelector("[data-slotguard-widget]");
     if (!inline) openBookingModal();
     if (widgetRoot && widgetRoot.sgWidget) {
@@ -562,6 +568,7 @@
         });
         if (hasOption) {
           instance.serviceSelect.value = String(serviceId);
+          instance.setCourse(sessions || 1);
           instance.loadSlots();
         } else {
           setTimeout(trySelect, 150);

@@ -1779,6 +1779,23 @@ body.modal-open {
   background: var(--sg-terracotta);
   color: var(--sg-ink-on-light);
 }
+.booking-widget-wrap .sg-course-btn {
+  border-radius: 12px;
+  background: var(--sg-surface);
+  color: var(--sg-ink);
+  border-color: var(--sg-border-light);
+}
+.booking-widget-wrap .sg-course-btn.sg-selected {
+  border-color: var(--sg-gold);
+  box-shadow: 0 0 0 1px var(--sg-gold) inset;
+}
+.booking-widget-wrap .sg-course-price {
+  color: var(--sg-gold);
+}
+.booking-widget-wrap .sg-course-save,
+.booking-widget-wrap .sg-course-note {
+  color: var(--sg-ink-soft);
+}
 .booking-widget-wrap .sg-next-free {
   border-radius: 12px;
   border-color: var(--sg-gold);

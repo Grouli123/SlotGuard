@@ -38,6 +38,10 @@ async function formatBooking(b: BookingWithRelations): Promise<string> {
     `Клиент: ${b.client.name}\n` +
     `Телефон: ${b.client.phone}\n` +
     `Услуга: ${b.service.name}\n` +
+    (b.courseSessions > 1
+      ? `🎟 Курс: ${b.courseSessions} сеансов · ${Number(b.coursePrice).toLocaleString("ru-RU")} ₽ ` +
+        `(без скидки ${(Number(b.service.price) * b.courseSessions).toLocaleString("ru-RU")} ₽), это первый сеанс\n`
+      : "") +
     `Время: ${start}\n` +
     `Канал: ${b.channel}` +
     (hints.length ? `\n\n${hints.join("\n")}` : "")

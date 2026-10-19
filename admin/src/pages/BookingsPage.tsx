@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
-import { Booking, SlotStatus } from "../types";
+import { Booking, SlotStatus, courseLabel } from "../types";
 import { StatusBadge } from "../components/StatusBadge";
 
 function formatDateTime(iso: string): string {
@@ -123,7 +123,15 @@ export function BookingsPage() {
                     <br />
                     <span className="muted">{b.client?.phone}</span>
                   </td>
-                  <td>{b.service?.name}</td>
+                  <td>
+                    {b.service?.name}
+                    {courseLabel(b) && (
+                      <>
+                        <br />
+                        <span className="muted">🎟 {courseLabel(b)}</span>
+                      </>
+                    )}
+                  </td>
                   <td>{formatDateTime(b.startAt)}</td>
                   <td>
                     <StatusBadge status={b.status} />

@@ -4,7 +4,7 @@ import { config } from "../config";
 import { HttpError } from "../lib/httpError";
 import { writeAudit } from "../lib/audit";
 import { notify } from "../lib/notify";
-import { registerReferral } from "../lib/discounts";
+import { CourseSessions, coursePrice, registerReferral } from "../lib/discounts";
 
 const bookingInclude = { client: true, service: true } as const;
 
@@ -122,6 +122,8 @@ export async function createClientBooking(params: {
   policyAccepted?: boolean;
   /** Телефон пригласившего по программе «Приведи друга» — регистрируется только для нового клиента. */
   referrerPhone?: string;
+  /** 1 — разовый сеанс (по умолчанию), 5 или 10 — заявка на курс; запись — его первый сеанс. */
+  courseSessions?: CourseSessions;
 }) {
   // Повтор того же запроса (двойной клик, ретрай сети) возвращает уже созданную запись — но
   // только автору: ключ мог быть угадан (раньше виджет строил его из услуги и времени), и без
@@ -156,6 +158,7 @@ export async function createClientBooking(params: {
       const startAt = params.startAt;
       const endAt = new Date(startAt.getTime() + service.durationMinutes * 60_000);
       await assertSlotAvailable(tx, { masterId, startAt, endAt });
+      const courseSessions = params.courseSessions ?? 1;
 
       const pendingCount = await tx.booking.count({
         where: { status: "pending_confirmation", client: { phone: params.clientPhone } },
@@ -203,6 +206,12 @@ export async function createClientBooking(params: {
           status: "pending_confirmation",
           expiresAt,
           idempotencyKey: params.idempotencyKey,
+          courseSessions,
+          // Цену курса считаем здесь, от цены услуги в БД, — не доверяем сумме от клиента.
+          coursePrice:
+            courseSessions === 1
+              ? null
+              : coursePrice(Number(service.price), service.category, courseSessions),
         },
         include: bookingInclude,
       });
@@ -212,7 +221,7 @@ export async function createClientBooking(params: {
         entityId: created.id,
         action: "created_pending",
         actor: `client:${params.channel}`,
-        details: { masterId, startAt, serviceId: params.serviceId, phone: params.clientPhone },
+        details: { masterId, startAt, serviceId: params.serviceId, phone: params.clientPhone, courseSessions },
       });
 
       return created;

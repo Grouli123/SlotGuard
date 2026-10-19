@@ -63,6 +63,14 @@
   // Сколько дней вперёд искать ближайшее свободное время, если на выбранную дату его нет.
   const NEXT_FREE_LOOKAHEAD_DAYS = 31;
 
+  function rub(n) {
+    return `${Math.round(Number(n)).toLocaleString("ru-RU")} ₽`;
+  }
+
+  function sessionsWord(n) {
+    return n === 1 ? "сеанс" : n < 5 ? "сеанса" : "сеансов";
+  }
+
   function formatTime(iso) {
     const d = new Date(iso);
     return d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
@@ -79,6 +87,7 @@
 
       this.services = [];
       this.slots = [];
+      this.courseSessions = 1; // 1 — разовый сеанс, 5/10 — курс (запись — его первый сеанс)
       this.selectedSlot = null;
       this.captchaToken = "";
       this.captchaWidgetId = null;
@@ -119,7 +128,14 @@
       this.messageEl = el("div", { class: "sg-message sg-hidden" });
 
       this.serviceSelect = el("select", {}, []);
-      this.serviceSelect.addEventListener("change", () => this.loadSlots());
+      this.serviceSelect.addEventListener("change", () => {
+        this.renderCourseOptions();
+        this.loadSlots();
+      });
+
+      // Сколько сеансов покупает клиент: цены курсов приходят из API вместе с услугой
+      this.courseOptions = el("div", { class: "sg-course-options", role: "radiogroup", "aria-label": "Количество сеансов" });
+      this.courseNote = el("p", { class: "sg-course-note sg-hidden" });
 
       this.dateInput = el("input", { type: "date", value: todayISO(), min: todayISO() });
       this.dateInput.addEventListener("change", () => this.loadSlots());
@@ -163,6 +179,11 @@
       this.root.appendChild(el("h3", {}, [document.createTextNode("Онлайн-запись")]));
       this.root.appendChild(this.messageEl);
       this.root.appendChild(el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Услуга")]), this.serviceSelect]));
+      this.root.appendChild(el("div", { class: "sg-field" }, [
+        el("label", {}, [document.createTextNode("Сколько сеансов")]),
+        this.courseOptions,
+        this.courseNote,
+      ]));
       this.root.appendChild(el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Дата")]), this.dateInput]));
       this.root.appendChild(this.slotsContainer);
       this.root.appendChild(this.formSection);
@@ -199,10 +220,57 @@
         } else {
           this.services.forEach((s) => this.serviceSelect.appendChild(option(s)));
         }
+        this.renderCourseOptions();
         this.loadSlots();
       } catch (err) {
         this.showMessage("Не получилось загрузить список услуг. Обновите страницу или позвоните нам — запишем по телефону.", "error");
       }
+    }
+
+    selectedService() {
+      return this.services.find((s) => String(s.id) === this.serviceSelect.value);
+    }
+
+    /** Выбрать количество сеансов снаружи (напр. кнопка «Купить курс» у абонемента на сайте). */
+    setCourse(sessions) {
+      this.courseSessions = sessions;
+      this.renderCourseOptions();
+    }
+
+    renderCourseOptions() {
+      const service = this.selectedService();
+      this.courseOptions.innerHTML = "";
+      if (!service) return;
+      const options = [{ sessions: 1, price: Number(service.price), discountPercent: 0 }].concat(service.courses || []);
+      if (!options.some((o) => o.sessions === this.courseSessions)) this.courseSessions = 1;
+      options.forEach((o) => {
+        const active = o.sessions === this.courseSessions;
+        const btn = el("button", {
+          type: "button",
+          class: "sg-course-btn" + (active ? " sg-selected" : ""),
+          role: "radio",
+          "aria-checked": active ? "true" : "false",
+        }, [
+          el("span", { class: "sg-course-count", text: `${o.sessions} ${sessionsWord(o.sessions)}` }),
+          el("span", { class: "sg-course-price", text: rub(o.price) }),
+          el("span", {
+            class: "sg-course-save",
+            text: o.discountPercent ? `−${o.discountPercent}% · ${rub(o.price / o.sessions)} за сеанс` : "разовый визит",
+          }),
+        ]);
+        btn.addEventListener("click", () => this.setCourse(o.sessions));
+        this.courseOptions.appendChild(btn);
+      });
+      const course = options.find((o) => o.sessions === this.courseSessions);
+      if (this.courseSessions > 1) {
+        this.courseNote.textContent =
+          `Сейчас выберите время первого сеанса — остальные ${this.courseSessions - 1} мастер согласует с вами. ` +
+          `Курс действует ${course.validityMonths} мес., оплата на месте при первом визите.`;
+        this.courseNote.classList.remove("sg-hidden");
+      } else {
+        this.courseNote.classList.add("sg-hidden");
+      }
+      this.submitBtn.textContent = this.courseSessions > 1 ? `Оформить курс и записаться` : "Записаться";
     }
 
     async loadSlots() {
@@ -328,11 +396,15 @@
             policy_accepted: true,
             captcha_token: this.captchaToken || undefined,
             idempotency_key: this.idempotencyKey || newIdempotencyKey(),
+            course_sessions: this.courseSessions,
           },
         });
 
+        const coursePart = booking.courseSessions > 1
+          ? ` Курс из ${booking.courseSessions} сеансов за ${rub(booking.coursePrice)}, это первый сеанс.`
+          : "";
         this.showMessage(
-          `Заявка №${booking.id} принята! Мастер позвонит вам на ${this.phoneInput.value.trim()}, чтобы подтвердить время.`,
+          `Заявка №${booking.id} принята!${coursePart} Мастер позвонит вам на ${this.phoneInput.value.trim()}, чтобы подтвердить время.`,
           "success"
         );
         this.formSection.classList.add("sg-hidden");

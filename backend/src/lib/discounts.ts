@@ -24,6 +24,24 @@ export function courseValidityMonths(sessions: 5 | 10): number {
   return sessions === 5 ? 2 : 3;
 }
 
+export const COURSE_SIZES = [5, 10] as const;
+export type CourseSessions = 1 | (typeof COURSE_SIZES)[number];
+
+/** Цена всего курса со скидкой, в целых рублях. */
+export function coursePrice(unitPrice: number, category: ServiceCategory, sessions: 5 | 10): number {
+  return Math.round(unitPrice * sessions * (1 - courseDiscountPercent(category, sessions) / 100));
+}
+
+/** Варианты покупки для витрины (сайт, боты): сколько стоит курс и сколько он действует. */
+export function courseOptions(unitPrice: number, category: ServiceCategory) {
+  return COURSE_SIZES.map((sessions) => ({
+    sessions,
+    discountPercent: courseDiscountPercent(category, sessions),
+    price: coursePrice(unitPrice, category, sessions),
+    validityMonths: courseValidityMonths(sessions),
+  }));
+}
+
 /** Скидка на первый визит клиента — альтернатива программе «Приведи друга», не суммируется с ней. */
 export const FIRST_VISIT_DISCOUNT_PERCENT = 10;
 

@@ -1187,7 +1187,8 @@ body.modal-open {
 }
 .abonement-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  /* 200px — чтобы все 5 абонементов помещались в один ряд на десктопе, без «сиротки» во втором */
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 20px;
 }
 .abonement-card {
@@ -1498,6 +1499,41 @@ body.modal-open {
 .price-list .services-show-more {
   justify-content: center;
 }
+.price-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.price-group + .price-group {
+  margin-top: 22px;
+}
+.price-group-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  list-style: none;
+  cursor: pointer;
+  font-family: "Inter", sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sg-gold);
+}
+.price-group-title::-webkit-details-marker {
+  display: none;
+}
+.price-group-from {
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--sg-ink-soft);
+}
+.price-thumb,
+.price-info {
+  cursor: pointer;
+}
 
 /* ---------- Быстрый выбор в блоке записи ---------- */
 .quick-picks {
@@ -1554,15 +1590,62 @@ body.modal-open {
   }
   .price-row {
     grid-template-columns: 48px 1fr auto;
-    gap: 12px;
+    grid-template-areas: "thumb info cost" "thumb actions actions";
+    gap: 6px 12px;
   }
   .price-thumb {
+    grid-area: thumb;
     width: 48px;
     height: 48px;
   }
+  .price-info {
+    grid-area: info;
+  }
+  .price-cost {
+    grid-area: cost;
+    text-align: right;
+  }
   .price-actions {
-    grid-column: 1 / -1;
+    grid-area: actions;
     justify-content: flex-end;
+  }
+  .price-actions .service-more {
+    display: none;
+  }
+  /* Группы прайса — свёрнутые аккордеоны, вкладки дублировали бы их */
+  #filterTabs {
+    display: none;
+  }
+  .price-group {
+    gap: 8px;
+    padding: 14px 16px;
+    border: 1px solid var(--sg-border);
+    border-radius: var(--sg-radius-md);
+    background: var(--sg-surface);
+  }
+  .price-group + .price-group {
+    margin-top: 10px;
+  }
+  .price-group-title::after {
+    content: "+";
+    margin-left: auto;
+    font-size: 18px;
+    line-height: 1;
+    color: var(--sg-gold);
+  }
+  .price-group[open] .price-group-title::after {
+    content: "−";
+  }
+  .price-group[open] .price-group-title {
+    margin-bottom: 6px;
+  }
+  /* Внутри группы строки — без своих рамок, просто разделители */
+  .price-group .price-row {
+    padding: 12px 0 0;
+    border: 0;
+    border-top: 1px solid var(--sg-border);
+    border-radius: 0;
+    background: none;
   }
   .sticky-cta {
     display: flex;
@@ -1694,6 +1777,15 @@ body.modal-open {
 }
 .booking-widget-wrap .sg-slot-btn.sg-selected {
   background: var(--sg-terracotta);
+  color: var(--sg-ink-on-light);
+}
+.booking-widget-wrap .sg-next-free {
+  border-radius: 12px;
+  border-color: var(--sg-gold);
+  color: var(--sg-gold);
+}
+.booking-widget-wrap .sg-next-free:hover {
+  background: var(--sg-gold);
   color: var(--sg-ink-on-light);
 }
 .booking-widget-wrap .sg-field label {

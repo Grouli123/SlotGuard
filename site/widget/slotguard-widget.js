@@ -6,7 +6,9 @@
  *        data-api-key="site-dev-key"
  *        data-captcha-sitekey="ysc1_..."     (опционально, ключ клиента Яндекс SmartCaptcha)
  *        data-consent-url="/consent.html"
- *        data-privacy-url="/privacy.html"></div>
+ *        data-privacy-url="/privacy.html"
+ *        data-featured='["Название", ...]'   (опционально, услуги в группу «Популярные»)
+ *        data-exclude='["Название", ...]'></div>  (опционально, услуги, которые отдельно не бронируются)
  *   <link rel="stylesheet" href="slotguard-widget.css">
  *   <script src="slotguard-widget.js"></script>
  */
@@ -47,6 +49,19 @@
     window.crypto.getRandomValues(bytes);
     return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   }
+
+  function addDaysISO(iso, days) {
+    const d = new Date(`${iso}T00:00:00`);
+    d.setDate(d.getDate() + days);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function formatDay(iso) {
+    return new Date(`${iso}T00:00:00`).toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "long" });
+  }
+
+  // Сколько дней вперёд искать ближайшее свободное время, если на выбранную дату его нет.
+  const NEXT_FREE_LOOKAHEAD_DAYS = 31;
 
   function formatTime(iso) {
     const d = new Date(iso);
@@ -166,6 +181,10 @@
         // data-featured='["Название", ...]' — эти услуги выводятся первыми, в отдельной группе
         let featuredNames = [];
         try { featuredNames = JSON.parse(this.root.dataset.featured || "[]"); } catch (e) { featuredNames = []; }
+        // data-exclude — услуги, которые отдельно не бронируются (напр. часть комплексов)
+        let excludeNames = [];
+        try { excludeNames = JSON.parse(this.root.dataset.exclude || "[]"); } catch (e) { excludeNames = []; }
+        this.services = this.services.filter((s) => !excludeNames.includes(s.name));
         const option = (s) => el("option", { value: s.id, text: `${s.name} (${s.durationMinutes} мин, ${s.price} ₽)` });
         const featured = featuredNames.map((n) => this.services.find((s) => s.name === n)).filter(Boolean);
         if (featured.length) {
@@ -182,7 +201,7 @@
         }
         this.loadSlots();
       } catch (err) {
-        this.showMessage("Не удалось загрузить список услуг: " + err.message, "error");
+        this.showMessage("Не получилось загрузить список услуг. Обновите страницу или позвоните нам — запишем по телефону.", "error");
       }
     }
 
@@ -191,21 +210,55 @@
       this.selectedSlot = null;
       this.formSection.classList.add("sg-hidden");
       this.slotsContainer.innerHTML = '<div class="sg-empty">Загрузка...</div>';
+      // Ответы могут прийти не по порядку (быстро переключали дату/услугу) — рисуем только последний.
+      const requestId = (this.slotsRequestId = (this.slotsRequestId || 0) + 1);
       try {
         const serviceId = this.serviceSelect.value;
         const date = this.dateInput.value;
-        this.slots = await this.api(`/slots?date=${encodeURIComponent(date)}&service_id=${encodeURIComponent(serviceId)}`);
+        const slots = await this.api(`/slots?date=${encodeURIComponent(date)}&service_id=${encodeURIComponent(serviceId)}`);
+        if (requestId !== this.slotsRequestId) return;
+        this.slots = slots;
         this.renderSlots();
+        if (!slots.length) this.suggestNextFreeDay(serviceId, date, requestId);
       } catch (err) {
+        if (requestId !== this.slotsRequestId) return;
         this.slotsContainer.innerHTML = "";
-        this.showMessage("Не удалось загрузить свободные слоты: " + err.message, "error");
+        this.showMessage("Не получилось загрузить свободное время. Попробуйте ещё раз или позвоните нам.", "error");
       }
+    }
+
+    // На выбранную дату пусто — не оставляем клиента перебирать даты вслепую, а сразу
+    // предлагаем ближайший день, где есть время под эту услугу.
+    async suggestNextFreeDay(serviceId, date, requestId) {
+      let counts;
+      try {
+        counts = await this.api(
+          `/availability?from=${addDaysISO(date, 1)}&to=${addDaysISO(date, 1 + NEXT_FREE_LOOKAHEAD_DAYS)}` +
+            `&service_id=${encodeURIComponent(serviceId)}`
+        );
+      } catch (err) {
+        return; // подсказка необязательна — остаётся обычное «нет времени»
+      }
+      if (requestId !== this.slotsRequestId) return;
+      const nextDay = Object.keys(counts).filter((d) => counts[d] > 0).sort()[0];
+      const hint = this.slotsContainer.querySelector(".sg-empty");
+      if (!hint) return;
+      if (!nextDay) {
+        hint.textContent = "В ближайший месяц свободного времени на эту услугу нет. Позвоните нам — постараемся подобрать время.";
+        return;
+      }
+      const btn = el("button", { type: "button", class: "sg-next-free", text: `Ближайшее свободное: ${formatDay(nextDay)} →` });
+      btn.addEventListener("click", () => {
+        this.dateInput.value = nextDay;
+        this.loadSlots();
+      });
+      this.slotsContainer.appendChild(btn);
     }
 
     renderSlots() {
       this.slotsContainer.innerHTML = "";
       if (!this.slots.length) {
-        this.slotsContainer.appendChild(el("div", { class: "sg-empty", html: "На эту дату свободных слотов нет." }));
+        this.slotsContainer.appendChild(el("div", { class: "sg-empty", html: "На эту дату свободного времени нет." }));
         return;
       }
       this.slots.forEach((slot) => {
@@ -279,7 +332,7 @@
         });
 
         this.showMessage(
-          `Заявка №${booking.id} принята! Мы позвоним вам на ${this.phoneInput.value.trim()} для подтверждения записи.`,
+          `Заявка №${booking.id} принята! Мастер позвонит вам на ${this.phoneInput.value.trim()}, чтобы подтвердить время.`,
           "success"
         );
         this.formSection.classList.add("sg-hidden");
@@ -290,9 +343,13 @@
           this.showMessage("Это время только что заняли. Выберите другое.", "error");
           this.loadSlots();
         } else if (err.code === "TOO_MANY_PENDING") {
-          this.showMessage("У вас уже есть неподтверждённые заявки. Дождитесь звонка администратора.", "error");
+          this.showMessage("У вас уже есть неподтверждённые заявки. Дождитесь звонка мастера.", "error");
+        } else if (err.code === "CAPTCHA_FAILED") {
+          this.showMessage("Подтвердите, что вы не робот, и отправьте заявку ещё раз.", "error");
+        } else if (err.status === 429) {
+          this.showMessage(err.message, "error"); // текст лимита уже по-русски, с сервера
         } else {
-          this.showMessage("Не удалось создать запись: " + err.message, "error");
+          this.showMessage("Не получилось отправить заявку. Попробуйте ещё раз или позвоните нам.", "error");
         }
       } finally {
         this.submitBtn.disabled = false;

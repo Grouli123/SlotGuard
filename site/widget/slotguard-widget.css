@@ -70,9 +70,26 @@
   color: #fff;
 }
 .sg-empty {
+  grid-column: 1 / -1;
   color: var(--sg-muted);
   font-size: 13px;
   padding: 8px 0;
+}
+.sg-next-free {
+  grid-column: 1 / -1;
+  justify-self: start;
+  padding: 9px 14px;
+  border: 1px solid var(--sg-primary);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sg-primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sg-next-free:hover {
+  background: var(--sg-primary);
+  color: #fff;
 }
 .sg-consent {
   display: flex;

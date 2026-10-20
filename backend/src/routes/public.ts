@@ -18,6 +18,7 @@ import {
   getAvailabilityCounts,
   getAvailabilityDayFlags,
   listClientBookings,
+  listClientCourses,
   findAvailableStartTimes,
 } from "../services/slotBooking";
 
@@ -297,6 +298,16 @@ publicRouter.get(
       activeOnly: active_only === "true",
     });
     res.json(bookings.map(toPublicBooking));
+  })
+);
+
+// Действующие курсы клиента — остаток сеансов в «Активных записях» бота.
+publicRouter.get(
+  "/courses/mine",
+  botChannelsOnly,
+  asyncHandler(async (req, res) => {
+    const { external_id } = mineQuerySchema.parse(req.query);
+    res.json(await listClientCourses({ channel: req.channel as any, externalId: external_id }));
   })
 );
 

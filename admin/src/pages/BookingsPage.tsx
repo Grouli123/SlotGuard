@@ -67,13 +67,34 @@ export function BookingsPage() {
   }
 
   async function unmarkVisit(b: Booking) {
-    if (!window.confirm(`Снять отметку «Клиент пришёл» у записи №${b.id}? Бонусы «Приведи друга» вернутся как были.`)) return;
+    const course = b.courseSubscriptionId ? " Сеанс курса вернётся на курс (курс, купленный на этом визите, удалится)." : "";
+    if (!window.confirm(`Снять отметку «Клиент пришёл» у записи №${b.id}? Бонусы «Приведи друга» вернутся как были.${course}`)) return;
     setBusyId(b.id);
     try {
       await api.delete(`/admin/bookings/${b.id}/visit`);
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось снять отметку");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  /** Ручное списание (+1) или возврат (−1) сеанса курса — сеанс прошёл без записи в системе. */
+  async function adjustCourse(b: Booking, delta: 1 | -1) {
+    const course = b.discount?.course;
+    if (!course) return;
+    const question =
+      delta > 0
+        ? `Списать вручную ещё один сеанс с курса клиента ${b.client?.name ?? ""}? Сейчас списано ${course.sessionsUsed} из ${course.sessionsTotal}.`
+        : `Вернуть вручную списанный сеанс на курс клиента ${b.client?.name ?? ""}?`;
+    if (!window.confirm(question)) return;
+    setBusyId(b.id);
+    try {
+      await api.post(`/admin/courses/${course.id}/sessions`, { delta });
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось изменить курс");
     } finally {
       setBusyId(null);
     }
@@ -175,6 +196,26 @@ export function BookingsPage() {
                           </button>
                           <button className="btn-danger" disabled={busyId === b.id} onClick={() => cancelBooking(b)}>
                             Отменить
+                          </button>
+                        </>
+                      )}
+                      {b.discount?.course && (
+                        <>
+                          <button
+                            className="btn-secondary btn-sm"
+                            title="Сеанс прошёл без записи в системе"
+                            disabled={busyId === b.id || b.discount.course.sessionsLeft <= 0}
+                            onClick={() => adjustCourse(b, 1)}
+                          >
+                            Списать сеанс курса
+                          </button>
+                          <button
+                            className="btn-secondary btn-sm"
+                            title="Вернуть ручное списание"
+                            disabled={busyId === b.id || b.discount.course.sessionsUsed <= 0}
+                            onClick={() => adjustCourse(b, -1)}
+                          >
+                            Вернуть сеанс
                           </button>
                         </>
                       )}
@@ -285,20 +326,24 @@ function rub(n: number): string {
 /** «Клиент пришёл»: какую скидку дали (одну — скидки не суммируются) и сколько к оплате. */
 function VisitModal({ booking, onClose, onDone }: { booking: Booking; onClose: () => void; onDone: () => void }) {
   const options = booking.discount?.options ?? [];
-  const [choice, setChoice] = useState<VisitDiscountKind | "">(options[0]?.kind ?? "");
+  const course = booking.discount?.courseAvailable ? booking.discount.course : null;
+  const [choice, setChoice] = useState<VisitDiscountKind | "course" | "">(course ? "course" : options[0]?.kind ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const isCourse = booking.courseSessions > 1;
   const base = isCourse ? Number(booking.coursePrice) : Number(booking.service?.price ?? 0);
   const percent = options.find((o) => o.kind === choice)?.percent ?? 0;
-  const toPay = base * (1 - percent / 100);
+  const toPay = choice === "course" ? 0 : base * (1 - percent / 100);
 
   async function save() {
     setBusy(true);
     setError(null);
     try {
-      await api.post(`/admin/bookings/${booking.id}/visit`, { discount: choice || null });
+      await api.post(
+        `/admin/bookings/${booking.id}/visit`,
+        choice === "course" ? { discount: null, use_course: true } : { discount: choice || null }
+      );
       onDone();
       onClose();
     } catch (err) {
@@ -319,7 +364,22 @@ function VisitModal({ booking, onClose, onDone }: { booking: Booking; onClose: (
         {error && <div className="message message-error">{error}</div>}
 
         {isCourse ? (
-          <p>Курс уже со скидкой — другие скидки к нему не применяются.</p>
+          <p>
+            Курс уже со скидкой — другие скидки к нему не применяются. После отметки курс появится у клиента,
+            этот визит — первый сеанс из {booking.courseSessions}.
+          </p>
+        ) : course ? (
+          <div className="visit-options">
+            <label>
+              <input type="radio" name="visit-discount" checked={choice === "course"} onChange={() => setChoice("course")} />
+              Сеанс по курсу, к оплате 0 ₽ — будет списано {course.sessionsUsed + 1} из {course.sessionsTotal}, до{" "}
+              {new Date(course.validUntil).toLocaleDateString("ru-RU")}
+            </label>
+            <label>
+              <input type="radio" name="visit-discount" checked={choice === ""} onChange={() => setChoice("")} />
+              Оплата отдельно, курс не трогать
+            </label>
+          </div>
         ) : options.length === 0 ? (
           <p className="muted">
             Скидок нет: клиент уже приходил раньше (первый визит засчитан), бонусов за приглашённых друзей у него нет.
@@ -341,7 +401,7 @@ function VisitModal({ booking, onClose, onDone }: { booking: Booking; onClose: (
 
         <p>
           <strong>К оплате: {rub(toPay)}</strong>
-          {percent > 0 && <span className="muted"> (вместо {rub(base)})</span>}
+          {(percent > 0 || choice === "course") && <span className="muted"> (вместо {rub(base)})</span>}
         </p>
 
         <div style={{ display: "flex", gap: 8 }}>

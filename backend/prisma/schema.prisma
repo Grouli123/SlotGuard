@@ -33,6 +33,11 @@ enum ServiceKind {
   complex
 }
 
+enum CourseStatus {
+  active
+  completed
+}
+
 enum ReferralStatus {
   pending
   granted
@@ -52,6 +57,7 @@ model Service {
   updatedAt       DateTime        @updatedAt @map("updated_at")
 
   bookings Booking[]
+  courses  CourseSubscription[]
 
   @@map("services")
 }
@@ -74,6 +80,33 @@ model Referral {
 
   @@index([referrerPhone])
   @@map("referrals")
+}
+
+// Купленный курс (5 или 10 сеансов одной услуги). Создаётся, когда мастер отмечает визит
+// записи-покупки (Booking.courseSessions > 1) — первый сеанс сразу списан. Следующие визиты
+// клиента на ту же услугу списывают по сеансу (Booking.courseSubscriptionId), снятие отметки
+// визита сеанс возвращает. Клиент — по телефону +7XXXXXXXXXX, как в «Приведи друга».
+// Истёкший курс (validUntil в прошлом) не меняет статус — срок проверяется на лету.
+model CourseSubscription {
+  id              Int          @id @default(autoincrement())
+  clientPhone     String       @map("client_phone")
+  serviceId       Int          @map("service_id")
+  service         Service      @relation(fields: [serviceId], references: [id])
+  sessionsTotal   Int          @map("sessions_total")
+  // Списано сеансов: визиты по курсу (Booking.courseSubscriptionId) плюс ручные списания мастера
+  sessionsUsed    Int          @default(0) @map("sessions_used")
+  // Цена всего курса (уже со скидкой), оплачена на первом визите
+  price           Decimal      @db.Decimal(10, 2)
+  validUntil      DateTime     @map("valid_until")
+  status          CourseStatus @default(active)
+  // Запись, на визите которой курс куплен (первый сеанс)
+  sourceBookingId Int          @unique @map("source_booking_id")
+  createdAt       DateTime     @default(now()) @map("created_at")
+
+  bookings Booking[]
+
+  @@index([clientPhone, serviceId])
+  @@map("course_subscriptions")
 }
 
 model Master {
@@ -140,6 +173,9 @@ model Booking {
   visitedAt       DateTime?   @map("visited_at")
   // Какая скидка применена на этом визите: first_visit | referee | referrer_bonus | null
   visitDiscount   String?     @map("visit_discount")
+  // С какого курса списан сеанс на этом визите (и курс, купленный на этом визите — его первый сеанс)
+  courseSubscriptionId Int?   @map("course_subscription_id")
+  courseSubscription   CourseSubscription? @relation(fields: [courseSubscriptionId], references: [id], onDelete: SetNull)
 
   notifications NotificationLog[]
 

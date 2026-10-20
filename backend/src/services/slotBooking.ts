@@ -15,6 +15,7 @@ import {
   revertVisitInReferrals,
 } from "../lib/discounts";
 import { normalizePhone } from "../lib/phone";
+import { createCourseOnVisit, revertVisitInCourses, toCourseInfo, useCourseSessionOnVisit } from "../lib/courses";
 
 const bookingInclude = { client: true, service: true } as const;
 
@@ -457,6 +458,8 @@ export async function deleteBooking(params: { bookingId: number; actor: string }
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId } });
     if (!existing) throw new HttpError(404, "Booking not found");
 
+    // Удаление отмеченного визита по курсу возвращает сеанс (запись-покупку не удалить, пока курс в ходу)
+    await revertVisitInCourses(tx, existing.id);
     await tx.booking.delete({ where: { id: existing.id } });
 
     await writeAudit(tx, {
@@ -547,24 +550,28 @@ export async function cancelBookingByExternalId(params: {
 }
 
 /** Записи клиента по идентификатору в канале — для «Истории записей» / «Активных записей» в боте. */
+/** Клиенты, привязанные к id пользователя в мессенджере (Telegram/VK/MAX). */
+async function clientsByExternalId(channel: Channel, externalId: string) {
+  // Явно по каждому мессенджеру: раньше любой другой канал (в т.ч. публичный «site») попадал
+  // в ветку MAX и мог читать записи MAX-пользователей по подобранному id.
+  const where =
+    channel === "telegram"
+      ? { telegramId: externalId }
+      : channel === "vk"
+        ? { vkId: externalId }
+        : channel === "max"
+          ? { maxId: externalId }
+          : null;
+  if (!where) return [];
+  return prisma.client.findMany({ where, select: { id: true, phone: true } });
+}
+
 export async function listClientBookings(params: {
   channel: Channel;
   externalId: string;
   activeOnly?: boolean;
 }) {
-  // Явно по каждому мессенджеру: раньше любой другой канал (в т.ч. публичный «site») попадал
-  // в ветку MAX и мог читать записи MAX-пользователей по подобранному id.
-  const where =
-    params.channel === "telegram"
-      ? { telegramId: params.externalId }
-      : params.channel === "vk"
-        ? { vkId: params.externalId }
-        : params.channel === "max"
-          ? { maxId: params.externalId }
-          : null;
-  if (!where) return [];
-
-  const clients = await prisma.client.findMany({ where, select: { id: true } });
+  const clients = await clientsByExternalId(params.channel, params.externalId);
   if (!clients.length) return [];
 
   return prisma.booking.findMany({
@@ -576,6 +583,22 @@ export async function listClientBookings(params: {
     orderBy: { createdAt: "desc" },
     take: 20,
   });
+}
+
+/** Действующие курсы клиента (остались сеансы, срок не истёк) — «Активные записи» в боте. */
+export async function listClientCourses(params: { channel: Channel; externalId: string }) {
+  const clients = await clientsByExternalId(params.channel, params.externalId);
+  if (!clients.length) return [];
+  const courses = await prisma.courseSubscription.findMany({
+    where: {
+      clientPhone: { in: Array.from(new Set(clients.map((c) => normalizePhone(c.phone)))) },
+      status: "active",
+      validUntil: { gte: new Date() },
+    },
+    include: { service: { select: { name: true } } },
+    orderBy: { validUntil: "asc" },
+  });
+  return courses.map((c) => ({ ...toCourseInfo(c), service: c.service }));
 }
 
 /**
@@ -1021,8 +1044,15 @@ export async function getAvailabilityDayFlags(params: {
 /**
  * «Клиент пришёл» — мастер отмечает состоявшийся визит и какую скидку применил. От визитов
  * (а не от заявок) считается первый визит и начисляется бонус «Приведи друга».
+ * Визит записи-покупки курса создаёт курс (первый сеанс списан); `useCourse` — визит по уже
+ * купленному курсу: списывается сеанс, к оплате 0 ₽, скидки не применяются.
  */
-export async function markVisit(params: { bookingId: number; discount: VisitDiscountKind | null; actor: string }) {
+export async function markVisit(params: {
+  bookingId: number;
+  discount: VisitDiscountKind | null;
+  useCourse?: boolean;
+  actor: string;
+}) {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId }, include: bookingInclude });
     if (!existing) throw new HttpError(404, "Booking not found");
@@ -1036,6 +1066,9 @@ export async function markVisit(params: { bookingId: number; discount: VisitDisc
     if (params.discount && !info.options.some((o) => o.kind === params.discount)) {
       throw new HttpError(409, "Эта скидка клиенту сейчас недоступна", "DISCOUNT_NOT_AVAILABLE");
     }
+    if (params.useCourse && (params.discount || !info.courseAvailable)) {
+      throw new HttpError(409, "Сеанс по курсу для этой записи недоступен", "COURSE_NOT_AVAILABLE");
+    }
 
     const visitedAt = new Date();
     const updated = await tx.booking.update({
@@ -1044,15 +1077,21 @@ export async function markVisit(params: { bookingId: number; discount: VisitDisc
       include: bookingInclude,
     });
     await applyVisitToReferrals(tx, { id: existing.id, visitedAt, client: existing.client }, params.discount, info.firstVisit);
+    const course =
+      existing.courseSessions > 1
+        ? await createCourseOnVisit(tx, existing, visitedAt)
+        : params.useCourse
+          ? await useCourseSessionOnVisit(tx, existing, visitedAt)
+          : null;
 
     await writeAudit(tx, {
       entityType: "booking",
       entityId: existing.id,
       action: "visited",
       actor: params.actor,
-      details: { discount: params.discount, firstVisit: info.firstVisit },
+      details: { discount: params.discount, firstVisit: info.firstVisit, courseId: course?.id ?? null },
     });
-    return updated;
+    return { ...updated, courseSubscriptionId: course?.id ?? null };
   });
 }
 
@@ -1063,6 +1102,7 @@ export async function unmarkVisit(params: { bookingId: number; actor: string }) 
     if (!existing) throw new HttpError(404, "Booking not found");
     if (!existing.visitedAt) throw new HttpError(409, "Визит не отмечен", "NOT_VISITED");
 
+    await revertVisitInCourses(tx, existing.id);
     await revertVisitInReferrals(tx, existing.id);
     const updated = await tx.booking.update({
       where: { id: existing.id },

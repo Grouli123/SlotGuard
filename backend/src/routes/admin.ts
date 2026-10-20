@@ -27,6 +27,7 @@ import {
   updateBookingService,
 } from "../services/slotBooking";
 import { discountInfoForBookings } from "../lib/discounts";
+import { adjustCourseSessions } from "../lib/courses";
 import { getBookingAnalytics, getRevenue, getServiceAnalytics } from "../services/analytics";
 
 export const adminRouter = Router();
@@ -318,6 +319,8 @@ adminRouter.get(
 
 const visitSchema = z.object({
   discount: z.enum(["first_visit", "referee", "referrer_bonus"]).nullable(),
+  // Сеанс по купленному курсу: списать сеанс, к оплате 0 ₽
+  use_course: z.boolean().optional(),
 });
 
 // «Клиент пришёл»: фиксирует визит и применённую скидку (от этого считаются бонусы «Приведи друга»)
@@ -326,8 +329,21 @@ adminRouter.post(
   asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
-    const { discount } = visitSchema.parse(req.body);
-    res.json(await markVisit({ bookingId: id, discount, actor: `admin:${req.admin!.login}` }));
+    const { discount, use_course } = visitSchema.parse(req.body);
+    res.json(await markVisit({ bookingId: id, discount, useCourse: use_course, actor: `admin:${req.admin!.login}` }));
+  })
+);
+
+const courseSessionsSchema = z.object({ delta: z.union([z.literal(1), z.literal(-1)]) });
+
+// Ручное списание (delta 1) или возврат (delta -1) сеанса курса — сеанс прошёл без записи в системе
+adminRouter.post(
+  "/courses/:id/sessions",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid course id");
+    const { delta } = courseSessionsSchema.parse(req.body);
+    res.json(await adjustCourseSessions({ courseId: id, delta, actor: `admin:${req.admin!.login}` }));
   })
 );
 

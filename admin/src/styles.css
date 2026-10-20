@@ -489,6 +489,10 @@ th {
   background: #dcfce7;
   color: #14532d;
 }
+.badge-discount-course {
+  background: #fce7f3;
+  color: #831843;
+}
 .visit-options {
   display: flex;
   flex-direction: column;

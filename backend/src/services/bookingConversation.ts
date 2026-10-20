@@ -61,6 +61,15 @@ interface BookingWithDetails {
   startAt: string;
 }
 
+/** Действующий курс клиента — из GET /courses/mine. */
+interface ClientCourse {
+  sessionsTotal: number;
+  sessionsUsed: number;
+  sessionsLeft: number;
+  validUntil: string;
+  service: { name: string };
+}
+
 /** Кнопки постоянного меню — разделы сайта + записи клиента. Общие для Telegram, VK и MAX. */
 export const MENU = {
   book: "📅 Записаться",
@@ -224,6 +233,12 @@ function formatBookingLine(b: BookingWithDetails): string {
   const d = new Date(b.startAt);
   const dateStr = formatLocalDate(d);
   return `№${b.id} — ${b.service.name}, ${dateLabel(dateStr)} ${timeLabel(b.startAt)} — ${STATUS_LABELS[b.status] ?? b.status}`;
+}
+
+/** «🎟 Массаж спины: осталось 8 из 10 сеансов, до 20.01.2027» */
+function formatCourseLine(c: ClientCourse): string {
+  const until = new Date(c.validUntil).toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" });
+  return `🎟 ${plainName(c.service.name)}: осталось ${c.sessionsLeft} из ${c.sessionsTotal} сеансов, до ${until}`;
 }
 
 /** Строка прайса: как строка списка на сайте — название, состав комплекса, длительность, цена. */
@@ -911,12 +926,20 @@ export class BookingConversation {
     return [{ text: "Ваши последние записи:\n\n" + bookings.map(formatBookingLine).join("\n") }];
   }
 
-  /** «Активные записи» — ожидающие подтверждения и подтверждённые, с кнопкой отмены. */
+  /**
+   * «Активные записи» — ожидающие подтверждения и подтверждённые, с кнопкой отмены; в конце —
+   * остаток сеансов по купленным курсам.
+   */
   async activeBookings(): Promise<ConversationReply[]> {
-    const bookings = await this.api.get<BookingWithDetails[]>(
-      `/bookings/mine?external_id=${encodeURIComponent(this.externalId)}&active_only=true`
-    );
-    if (!bookings.length) return [{ text: "У вас нет активных записей." }];
+    const query = `external_id=${encodeURIComponent(this.externalId)}`;
+    const [bookings, courses] = await Promise.all([
+      this.api.get<BookingWithDetails[]>(`/bookings/mine?${query}&active_only=true`),
+      this.api.get<ClientCourse[]>(`/courses/mine?${query}`),
+    ]);
+    const coursesReply: ConversationReply[] = courses.length
+      ? [{ text: "Ваши курсы:\n" + courses.map(formatCourseLine).join("\n") }]
+      : [];
+    if (!bookings.length) return [{ text: "У вас нет активных записей." }, ...coursesReply];
 
     const replies: ConversationReply[] = [{ text: "Ваши активные записи:" }];
     for (const b of bookings) {
@@ -927,7 +950,7 @@ export class BookingConversation {
       }
       replies.push(reply);
     }
-    return replies;
+    return [...replies, ...coursesReply];
   }
 
   /** Отмена конкретной записи по кнопке из «Активные записи». */

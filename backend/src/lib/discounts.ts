@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { HttpError } from "./httpError";
 import { normalizePhone } from "./phone";
+import { CourseInfo, pickCourse, toCourseInfo, usableCoursesByPhone } from "./courses";
 
 /**
  * Правила скидочных и бонусных программ массажного кабинета. Источник истины —
@@ -142,11 +143,28 @@ export interface BookingDiscountInfo {
   referredByName: string | null;
   /** Сколько неиспользованных бонусов «за друга» есть у клиента. */
   referrerBonuses: number;
-  /** Какие скидки можно применить на этом визите (по убыванию выгоды). Пусто для курса. */
+  /**
+   * Какие скидки можно применить на этом визите (по убыванию выгоды). Пусто для покупки курса
+   * и для сеанса по курсу — скидки не суммируются.
+   */
   options: { kind: VisitDiscountKind; percent: number; label: string }[];
+  /**
+   * Курс клиента по этой записи: для отмеченного визита — курс, с которого списан сеанс (или
+   * купленный на нём); для предстоящего — активный курс на ту же услугу, с которого спишется сеанс.
+   */
+  course: CourseInfo | null;
+  /** Визит можно провести «сеансом по курсу» (к оплате 0 ₽). */
+  courseAvailable: boolean;
 }
 
-type BookingForDiscount = { id: number; visitedAt: Date | null; courseSessions: number; client: { phone: string } };
+type BookingForDiscount = {
+  id: number;
+  serviceId: number;
+  visitedAt: Date | null;
+  courseSessions: number;
+  courseSubscriptionId: number | null;
+  client: { phone: string };
+};
 
 /** Пометки о скидках для пачки записей — несколькими запросами, а не по запросу на запись. */
 export async function discountInfoForBookings(
@@ -154,13 +172,18 @@ export async function discountInfoForBookings(
   db: Db = prisma
 ): Promise<Map<number, BookingDiscountInfo>> {
   const phones = Array.from(new Set(bookings.map((b) => normalizePhone(b.client.phone))));
-  const [visits, referralsAsReferee, bonuses] = await Promise.all([
+  const linkedCourseIds = Array.from(
+    new Set(bookings.map((b) => b.courseSubscriptionId).filter((id): id is number => !!id))
+  );
+  const [visits, referralsAsReferee, bonuses, usableCourses, linkedCourses] = await Promise.all([
     db.booking.findMany({
       where: { visitedAt: { not: null }, client: { phone: { in: phones } } },
       select: { id: true, visitedAt: true, client: { select: { phone: true } } },
     }),
     db.referral.findMany({ where: { refereePhone: { in: phones } } }),
     db.referral.findMany({ where: { referrerPhone: { in: phones }, status: "granted", bonusUsedAt: null } }),
+    usableCoursesByPhone(phones, db),
+    linkedCourseIds.length ? db.courseSubscription.findMany({ where: { id: { in: linkedCourseIds } } }) : [],
   ]);
   const referrerPhones = referralsAsReferee.map((r) => r.referrerPhone);
   const referrers = referrerPhones.length
@@ -178,8 +201,13 @@ export async function discountInfoForBookings(
     const referral = firstVisit ? referralsAsReferee.find((r) => r.refereePhone === phone) : undefined;
     const referrerBonuses = bonuses.filter((r) => r.referrerPhone === phone).length;
 
+    // Предстоящий визит на услугу, по которой у клиента есть курс, — сеанс по курсу вместо скидок
+    const linkedCourse = b.courseSubscriptionId ? linkedCourses.find((c) => c.id === b.courseSubscriptionId) : undefined;
+    const upcomingCourse = !b.visitedAt && b.courseSessions <= 1 ? pickCourse(usableCourses, phone, b.serviceId) : null;
+    const course = linkedCourse ?? upcomingCourse ?? null;
+
     const kinds: VisitDiscountKind[] = [];
-    if (b.courseSessions <= 1) {
+    if (b.courseSessions <= 1 && !upcomingCourse) {
       if (referrerBonuses > 0) kinds.push("referrer_bonus");
       if (referral) kinds.push("referee");
       if (firstVisit) kinds.push("first_visit");
@@ -192,6 +220,8 @@ export async function discountInfoForBookings(
       options: kinds
         .map((kind) => ({ kind, percent: VISIT_DISCOUNT_PERCENT[kind], label: VISIT_DISCOUNT_LABEL[kind] }))
         .sort((a, b2) => b2.percent - a.percent),
+      course: course ? toCourseInfo(course) : null,
+      courseAvailable: !!upcomingCourse,
     });
   }
   return result;

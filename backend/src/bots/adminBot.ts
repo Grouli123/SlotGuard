@@ -4,6 +4,7 @@ import { prisma } from "../db";
 import { registerNotifyHandlers, BookingWithRelations } from "../lib/notify";
 import { confirmBooking, rejectBooking } from "../services/slotBooking";
 import { discountInfoForBookings } from "../lib/discounts";
+import { formatCourseDate } from "../lib/courses";
 
 /**
  * Подсказки по скидкам для мастера — те же правила, что в админке (lib/discounts.ts).
@@ -19,6 +20,12 @@ async function discountHints(b: BookingWithRelations): Promise<string[]> {
     hints.push(`👥 Пришёл(ла) по «Приведи друга» от ${info.referredByName ? `${info.referredByName}, ` : ""}${info.referredBy}`);
   }
   if (info.referrerBonuses > 0) hints.push(`🎉 Есть бонус за приглашённого друга: ${info.referrerBonuses} шт.`);
+  if (info.course && info.courseAvailable) {
+    hints.push(
+      `🎟 Сеанс по курсу: списано ${info.course.sessionsUsed} из ${info.course.sessionsTotal}, ` +
+        `до ${formatCourseDate(info.course.validUntil)} — к оплате 0 ₽`
+    );
+  }
   if (info.options.length) {
     const best = info.options[0];
     hints.push(`💸 Можно дать скидку ${best.percent}% (${best.label}); скидки не суммируются`);

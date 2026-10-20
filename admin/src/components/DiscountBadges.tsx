@@ -1,18 +1,23 @@
-import { Booking, VISIT_DISCOUNT_LABELS } from "../types";
+import { Booking, VISIT_DISCOUNT_LABELS, courseBalanceLabel } from "../types";
 
 /**
  * Пометки для мастера по записи: первый визит, пришёл по «Приведи друга», есть бонус за
- * друга, уже отмеченный визит. Правила считает бэкенд (lib/discounts.ts), здесь только показ.
+ * друга, уже отмеченный визит, остаток курса. Правила считает бэкенд (lib/discounts.ts,
+ * lib/courses.ts), здесь только показ.
  */
 export function DiscountBadges({ booking }: { booking: Booking }) {
   const d = booking.discount;
-  const badges: { text: string; tone: "gift" | "friend" | "done" }[] = [];
+  const badges: { text: string; tone: "gift" | "friend" | "done" | "course" }[] = [];
 
   if (booking.visitedAt) {
-    badges.push({
-      text: `✅ Пришёл · ${booking.visitDiscount ? `скидка: ${VISIT_DISCOUNT_LABELS[booking.visitDiscount]}` : "без скидки"}`,
-      tone: "done",
-    });
+    const paid = booking.visitDiscount
+      ? `скидка: ${VISIT_DISCOUNT_LABELS[booking.visitDiscount]}`
+      : booking.courseSubscriptionId
+        ? booking.courseSessions > 1
+          ? "куплен курс"
+          : "сеанс по курсу"
+        : "без скидки";
+    badges.push({ text: `✅ Пришёл · ${paid}`, tone: "done" });
   } else if (d) {
     if (d.firstVisit) badges.push({ text: "🎁 Первый визит", tone: "gift" });
     if (d.referredBy) {
@@ -25,6 +30,8 @@ export function DiscountBadges({ booking }: { booking: Booking }) {
       badges.push({ text: `🎉 Бонус за друга: ${d.referrerBonuses} шт.`, tone: "friend" });
     }
   }
+
+  if (d?.course) badges.push({ text: courseBalanceLabel(d.course), tone: "course" });
 
   if (!badges.length) return null;
   return (

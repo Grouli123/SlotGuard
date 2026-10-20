@@ -273,6 +273,24 @@ th {
   text-transform: uppercase;
 }
 
+.backup-codes {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  gap: 6px 32px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 15px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin: 12px 0;
+}
+.totp-secret {
+  font-family: ui-monospace, Consolas, monospace;
+  word-break: break-all;
+  user-select: all;
+}
+
 /* Forms */
 .form-grid {
   display: grid;

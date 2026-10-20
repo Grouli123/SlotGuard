@@ -1,0 +1,229 @@
+import { FormEvent, useEffect, useState } from "react";
+import QRCode from "qrcode";
+import { api } from "../api";
+
+interface TwoFactorStatus {
+  enabled: boolean;
+  backup_codes_left: number;
+}
+
+interface SetupResponse {
+  secret: string;
+  otpauth_url: string;
+}
+
+function errorText(err: unknown, fallback: string) {
+  return err instanceof Error ? err.message : fallback;
+}
+
+export function SecurityPage() {
+  const [status, setStatus] = useState<TwoFactorStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [setup, setSetup] = useState<(SetupResponse & { qr: string }) | null>(null);
+  const [backupCodes, setBackupCodes] = useState<string[] | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    try {
+      setStatus(await api.get<TwoFactorStatus>("/admin/2fa/status"));
+    } catch (err) {
+      setError(errorText(err, "Не удалось загрузить статус 2FA"));
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function startSetup() {
+    setError(null);
+    setBusy(true);
+    try {
+      const data = await api.post<SetupResponse>("/admin/2fa/setup");
+      // QR рисуем в браузере: секрет не уходит во внешние сервисы, CSP не нужно ослаблять.
+      const qr = await QRCode.toDataURL(data.otpauth_url, { width: 220, margin: 1 });
+      setSetup({ ...data, qr });
+      setCode("");
+    } catch (err) {
+      setError(errorText(err, "Не удалось начать настройку"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function enable(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const data = await api.post<{ backup_codes: string[] }>("/admin/2fa/enable", { code });
+      setBackupCodes(data.backup_codes);
+      setSetup(null);
+      setCode("");
+      await load();
+    } catch (err) {
+      setError(errorText(err, "Не удалось включить 2FA"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disable(e: FormEvent) {
+    e.preventDefault();
+    if (!window.confirm("Отключить двухфакторную аутентификацию? Резервные коды перестанут действовать.")) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await api.post("/admin/2fa/disable", { password, code });
+      setPassword("");
+      setCode("");
+      setBackupCodes(null);
+      await load();
+    } catch (err) {
+      setError(errorText(err, "Не удалось отключить 2FA"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyCodes() {
+    if (!backupCodes) return;
+    try {
+      await navigator.clipboard.writeText(backupCodes.join("\n"));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Не удалось скопировать — выделите коды и скопируйте вручную");
+    }
+  }
+
+  return (
+    <div>
+      <h1>Безопасность</h1>
+      <p className="muted">
+        Двухфакторная аутентификация: при входе, кроме пароля, нужен код из приложения на телефоне
+        (Google Authenticator, Яндекс Ключ, 1Password и т.п.).
+      </p>
+
+      {error && <div className="message message-error" style={{ margin: "12px 0" }}>{error}</div>}
+
+      {status === null && !error && <p className="muted">Загрузка...</p>}
+
+      {backupCodes && (
+        <div className="card" style={{ maxWidth: 640, marginTop: 12 }}>
+          <div className="message message-success" style={{ marginBottom: 12 }}>
+            2FA включена. Сохраните резервные коды — они показываются только один раз.
+          </div>
+          <p className="muted">
+            Каждый код можно использовать для входа один раз, если телефона нет под рукой. Храните их отдельно от
+            телефона (распечатайте или сохраните в менеджере паролей).
+          </p>
+          <div className="backup-codes">
+            {backupCodes.map((c) => (
+              <span key={c}>{c}</span>
+            ))}
+          </div>
+          <div className="card-actions">
+            <button className="btn-secondary" onClick={copyCodes}>
+              {copied ? "Скопировано" : "Скопировать"}
+            </button>
+            <button className="btn-primary" onClick={() => setBackupCodes(null)}>
+              Я сохранил коды
+            </button>
+          </div>
+        </div>
+      )}
+
+      {status && (
+        <div className="card" style={{ maxWidth: 640, marginTop: 12 }}>
+          <div className="card-row">
+            <div>
+              <strong>Двухфакторная аутентификация</strong>
+              <div className="muted">
+                {status.enabled
+                  ? `Включена · резервных кодов осталось: ${status.backup_codes_left}`
+                  : "Выключена — вход только по паролю"}
+              </div>
+            </div>
+            <span className={status.enabled ? "badge badge-confirmed" : "badge badge-cancelled"}>
+              {status.enabled ? "Включена" : "Выключена"}
+            </span>
+          </div>
+
+          {!status.enabled && !setup && (
+            <button className="btn-primary" style={{ marginTop: 16 }} onClick={startSetup} disabled={busy}>
+              Включить 2FA
+            </button>
+          )}
+
+          {!status.enabled && setup && (
+            <form onSubmit={enable} style={{ marginTop: 16 }}>
+              <p>1. Отсканируйте QR-код приложением-аутентификатором.</p>
+              <img src={setup.qr} alt="QR-код для приложения-аутентификатора" width={220} height={220} />
+              <p className="muted">
+                Не получается отсканировать? Введите ключ вручную: <code className="totp-secret">{setup.secret}</code>
+              </p>
+              <p>2. Введите 6-значный код из приложения.</p>
+              <div className="form-grid">
+                <label>
+                  Код из приложения
+                  <input
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    required
+                    autoFocus
+                  />
+                </label>
+              </div>
+              <div className="card-actions" style={{ marginTop: 12 }}>
+                <button className="btn-primary" type="submit" disabled={busy}>
+                  Подтвердить и включить
+                </button>
+                <button className="btn-secondary" type="button" onClick={() => setSetup(null)} disabled={busy}>
+                  Отмена
+                </button>
+              </div>
+            </form>
+          )}
+
+          {status.enabled && (
+            <form onSubmit={disable} style={{ marginTop: 16 }}>
+              <p className="muted">Чтобы отключить 2FA, введите пароль и код из приложения (или резервный код).</p>
+              <div className="form-grid">
+                <label>
+                  Пароль
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                    required
+                  />
+                </label>
+                <label>
+                  Код 2FA или резервный код
+                  <input
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    autoComplete="one-time-code"
+                    maxLength={20}
+                    required
+                  />
+                </label>
+              </div>
+              <button className="btn-danger" type="submit" style={{ marginTop: 12 }} disabled={busy}>
+                Отключить 2FA
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

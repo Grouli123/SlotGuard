@@ -172,11 +172,28 @@ model Admin {
   passwordHash String   @map("password_hash")
   role         String   @default("admin")
   totpSecret   String?  @map("totp_secret")
+  // Секрет, выданный при настройке 2FA, но ещё не подтверждённый кодом из приложения.
+  totpPendingSecret String?  @map("totp_pending_secret")
   createdAt    DateTime @default(now()) @map("created_at")
 
   confirmedBookings Booking[]
+  backupCodes       AdminBackupCode[]
 
   @@map("admins")
+}
+
+// Одноразовые резервные коды 2FA: храним только argon2-хэш, использованный код помечается usedAt.
+model AdminBackupCode {
+  id        Int       @id @default(autoincrement())
+  adminId   Int       @map("admin_id")
+  codeHash  String    @map("code_hash")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  admin Admin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId])
+  @@map("admin_backup_codes")
 }
 
 model NotificationLog {

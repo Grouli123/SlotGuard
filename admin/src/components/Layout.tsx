@@ -8,6 +8,7 @@ const links = [
   { to: "/services", label: "Услуги" },
   { to: "/slots/generate", label: "Сетка слотов" },
   { to: "/analytics", label: "Аналитика" },
+  { to: "/security", label: "Безопасность" },
 ];
 
 export function Layout() {

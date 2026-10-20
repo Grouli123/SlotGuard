@@ -49,7 +49,16 @@ export function LoginPage() {
         {needsTotp && (
           <>
             <label>Код 2FA</label>
-            <input value={totpCode} onChange={(e) => setTotpCode(e.target.value)} inputMode="numeric" maxLength={6} />
+            <input
+              value={totpCode}
+              onChange={(e) => setTotpCode(e.target.value)}
+              autoComplete="one-time-code"
+              maxLength={20}
+              autoFocus
+            />
+            <p className="muted" style={{ margin: 0 }}>
+              6 цифр из приложения или резервный код (например, abcde-fghjk)
+            </p>
           </>
         )}
 

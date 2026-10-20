@@ -8,6 +8,7 @@ import { CalendarPage } from "./pages/CalendarPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { GenerateSlotsPage } from "./pages/GenerateSlotsPage";
 import { ServicesPage } from "./pages/ServicesPage";
+import { SecurityPage } from "./pages/SecurityPage";
 
 export default function App() {
   return (
@@ -27,6 +28,7 @@ export default function App() {
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/slots/generate" element={<GenerateSlotsPage />} />
           <Route path="/services" element={<ServicesPage />} />
+          <Route path="/security" element={<SecurityPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/requests" replace />} />
       </Routes>

@@ -9,6 +9,16 @@ export const adminLoginRateLimit = rateLimit({
   message: { error: "Too many login attempts, try again later" },
 });
 
+// Настройка и отключение 2FA проверяют коды и пароль — тот же лимит, что у логина,
+// но свой счётчик, чтобы попытки настройки не блокировали вход.
+export const adminTwoFactorRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many attempts, try again later" },
+});
+
 // Обновление access-токена: легальный клиент делает это раз в 15 минут.
 export const adminRefreshRateLimit = rateLimit({
   windowMs: 60_000,

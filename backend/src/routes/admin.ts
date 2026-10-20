@@ -5,8 +5,10 @@ import { z } from "zod";
 import { prisma } from "../db";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { adminAuth } from "../middleware/adminAuth";
-import { adminLoginRateLimit, adminRefreshRateLimit } from "../middleware/rateLimit";
+import { adminLoginRateLimit, adminRefreshRateLimit, adminTwoFactorRateLimit } from "../middleware/rateLimit";
 import { HttpError } from "../lib/httpError";
+import { writeAudit } from "../lib/audit";
+import { TOTP_ISSUER, regenerateBackupCodes, verifySecondFactor, verifyTotp } from "../lib/twoFactor";
 import { signAccessToken, signRefreshToken, verifyToken } from "../lib/jwt";
 import {
   adminCancelBooking,
@@ -33,7 +35,8 @@ const loginSchema = z.object({
   login: z.string().min(1).max(100),
   // argon2 хэширует пароль любой длины — без ограничения мегабайтный «пароль» нагружает CPU.
   password: z.string().min(1).max(256),
-  totp_code: z.string().max(10).optional(),
+  // 6 цифр TOTP или резервный код «abcde-fghjk».
+  totp_code: z.string().max(20).optional(),
 });
 
 adminRouter.post(
@@ -52,8 +55,22 @@ adminRouter.post(
     }
 
     if (admin.totpSecret) {
-      if (!totp_code || !authenticator.verify({ token: totp_code, secret: admin.totpSecret })) {
+      const factor = await verifySecondFactor(admin, totp_code);
+      if (!factor) {
+        if (totp_code) {
+          await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_login_failed", actor: admin.login });
+        }
         throw new HttpError(401, "Invalid or missing 2FA code", "TOTP_REQUIRED");
+      }
+      if (factor === "backup_code") {
+        const left = await prisma.adminBackupCode.count({ where: { adminId: admin.id, usedAt: null } });
+        await writeAudit(prisma, {
+          entityType: "admin",
+          entityId: admin.id,
+          action: "2fa_backup_code_used",
+          actor: admin.login,
+          details: { backup_codes_left: left },
+        });
       }
     }
 
@@ -87,6 +104,94 @@ adminRouter.post(
 );
 
 adminRouter.use(adminAuth);
+
+// --- Двухфакторная аутентификация (TOTP) ---
+
+async function currentAdmin(id: number) {
+  const admin = await prisma.admin.findUnique({ where: { id } });
+  if (!admin) throw new HttpError(401, "Invalid or expired token");
+  return admin;
+}
+
+adminRouter.get(
+  "/2fa/status",
+  asyncHandler(async (req, res) => {
+    const admin = await currentAdmin(req.admin!.id);
+    const backupCodesLeft = admin.totpSecret
+      ? await prisma.adminBackupCode.count({ where: { adminId: admin.id, usedAt: null } })
+      : 0;
+    res.json({ enabled: Boolean(admin.totpSecret), backup_codes_left: backupCodesLeft });
+  })
+);
+
+// Выдаёт новый секрет как ожидающий: вход он не меняет, пока не подтверждён кодом в /2fa/enable.
+adminRouter.post(
+  "/2fa/setup",
+  adminTwoFactorRateLimit,
+  asyncHandler(async (req, res) => {
+    const admin = await currentAdmin(req.admin!.id);
+    if (admin.totpSecret) throw new HttpError(409, "2FA is already enabled", "TOTP_ALREADY_ENABLED");
+    const secret = authenticator.generateSecret();
+    await prisma.admin.update({ where: { id: admin.id }, data: { totpPendingSecret: secret } });
+    await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_setup_started", actor: admin.login });
+    res.json({ secret, otpauth_url: authenticator.keyuri(admin.login, TOTP_ISSUER, secret) });
+  })
+);
+
+const totpCodeSchema = z.object({ code: z.string().min(1).max(20) });
+
+adminRouter.post(
+  "/2fa/enable",
+  adminTwoFactorRateLimit,
+  asyncHandler(async (req, res) => {
+    const { code } = totpCodeSchema.parse(req.body);
+    const admin = await currentAdmin(req.admin!.id);
+    if (admin.totpSecret) throw new HttpError(409, "2FA is already enabled", "TOTP_ALREADY_ENABLED");
+    if (!admin.totpPendingSecret) throw new HttpError(400, "Start 2FA setup first", "TOTP_SETUP_REQUIRED");
+    if (!verifyTotp(code.trim(), admin.totpPendingSecret)) {
+      await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_enable_failed", actor: admin.login });
+      throw new HttpError(400, "Invalid 2FA code", "TOTP_INVALID");
+    }
+    await prisma.admin.update({
+      where: { id: admin.id },
+      data: { totpSecret: admin.totpPendingSecret, totpPendingSecret: null },
+    });
+    const backupCodes = await regenerateBackupCodes(admin.id);
+    await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_enabled", actor: admin.login });
+    res.json({ enabled: true, backup_codes: backupCodes });
+  })
+);
+
+const disableSchema = z.object({ password: z.string().min(1).max(256), code: z.string().min(1).max(20) });
+
+// Отключение требует и пароль, и второй фактор: украденного access-токена недостаточно.
+adminRouter.post(
+  "/2fa/disable",
+  adminTwoFactorRateLimit,
+  asyncHandler(async (req, res) => {
+    const { password, code } = disableSchema.parse(req.body);
+    const admin = await currentAdmin(req.admin!.id);
+    if (!admin.totpSecret) throw new HttpError(409, "2FA is not enabled", "TOTP_NOT_ENABLED");
+    const passwordValid = await argon2.verify(admin.passwordHash, password).catch(() => false);
+    const factor = passwordValid ? await verifySecondFactor(admin, code) : null;
+    if (!factor) {
+      await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_disable_failed", actor: admin.login });
+      throw new HttpError(400, "Invalid password or 2FA code", "TOTP_INVALID");
+    }
+    await prisma.$transaction([
+      prisma.admin.update({ where: { id: admin.id }, data: { totpSecret: null, totpPendingSecret: null } }),
+      prisma.adminBackupCode.deleteMany({ where: { adminId: admin.id } }),
+    ]);
+    await writeAudit(prisma, {
+      entityType: "admin",
+      entityId: admin.id,
+      action: "2fa_disabled",
+      actor: admin.login,
+      details: { factor },
+    });
+    res.json({ enabled: false });
+  })
+);
 
 adminRouter.get(
   "/services",

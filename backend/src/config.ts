@@ -53,6 +53,9 @@ export const config = {
   pendingConfirmationTtlMinutes: Number(
     process.env.PENDING_CONFIRMATION_TTL_MINUTES ?? 120
   ),
+  // Минимальный запас до начала сеанса при записи клиентом (сайт/боты): раньше «сейчас + N мин»
+  // время не предлагается и заявка отклоняется — мастеру нужно успеть позвонить и подготовиться.
+  bookingMinLeadMinutes: Number(process.env.BOOKING_MIN_LEAD_MINUTES ?? 60),
   autoCancelCheckIntervalMinutes: Number(
     process.env.AUTO_CANCEL_CHECK_INTERVAL_MINUTES ?? 5
   ),

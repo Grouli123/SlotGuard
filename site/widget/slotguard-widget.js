@@ -452,6 +452,9 @@
         if (err.code === "SLOT_TAKEN" || err.code === "OUTSIDE_AVAILABILITY") {
           this.showMessage("Это время только что заняли. Выберите другое.", "error");
           this.loadSlots();
+        } else if (err.code === "START_TOO_SOON") {
+          this.showMessage("Это время уже недоступно: до начала осталось слишком мало времени. Выберите другое.", "error");
+          this.loadSlots();
         } else if (err.code === "TOO_MANY_PENDING") {
           this.showMessage("У вас уже есть неподтверждённые заявки. Дождитесь звонка мастера.", "error");
         } else if (err.code === "CAPTCHA_FAILED") {

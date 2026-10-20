@@ -363,12 +363,18 @@ const availableStartsQuery = z.object({
 });
 
 // Свободные времена начала на дату+услугу для формы переноса записи в админке (тот же
-// расчёт, что и публичный /api/slots, но под JWT вместо X-Api-Key).
+// расчёт, что и публичный /api/slots, но под JWT вместо X-Api-Key). Прошедшее время не
+// скрываем — мастер может перенести запись задним числом.
 adminRouter.get(
   "/slots/available",
   asyncHandler(async (req, res) => {
     const { date, service_id, master_id } = availableStartsQuery.parse(req.query);
-    const starts = await findAvailableStartTimes({ date, serviceId: service_id, masterId: master_id });
+    const starts = await findAvailableStartTimes({
+      date,
+      serviceId: service_id,
+      masterId: master_id,
+      includePast: true,
+    });
     res.json(starts.map((startAt) => ({ startAt: startAt.toISOString() })));
   })
 );

@@ -76,12 +76,36 @@ async function assertSlotAvailable(
   }
 }
 
-/** Кандидаты времени начала внутри уже отфильтрованных окон/броней одного дня. */
+/** Самое раннее время начала, на которое клиент может записаться сам: сейчас + запас из config. */
+function earliestClientStart(): Date {
+  return new Date(Date.now() + config.bookingMinLeadMinutes * 60_000);
+}
+
+/**
+ * Клиентская запись (сайт/боты) не может начинаться в прошлом или ближе запаса — даже если
+ * время пришло не из /api/slots (устаревшая страница, бот с выбранным утром, прямой запрос).
+ */
+function assertClientLeadTime(startAt: Date): void {
+  if (startAt < earliestClientStart()) {
+    throw new HttpError(
+      409,
+      `Записаться можно не позже чем за ${config.bookingMinLeadMinutes} мин до начала`,
+      "START_TOO_SOON"
+    );
+  }
+}
+
+/**
+ * Кандидаты времени начала внутри уже отфильтрованных окон/броней одного дня.
+ * notBefore — отбросить начала раньше этого момента (прошедшее время для клиентов).
+ */
 function computeStartsForWindows(
   windows: { startAt: Date; endAt: Date }[],
   bookings: { startAt: Date; endAt: Date }[],
-  durationMinutes: number
+  durationMinutes: number,
+  notBefore?: Date
 ): Date[] {
+  const minStart = notBefore?.getTime() ?? -Infinity;
   const pre = config.bookingPreBufferMinutes * 60_000;
   const post = config.bookingPostBufferMinutes * 60_000;
   const step = config.bookingSlotStepMinutes * 60_000;
@@ -98,7 +122,7 @@ function computeStartsForWindows(
       const occFrom = start - pre;
       const occUntil = end + post;
       const fitsWindow = occFrom >= winStart && occUntil <= winEnd;
-      if (fitsWindow) {
+      if (fitsWindow && start >= minStart) {
         const overlaps = bookings.some((b) => {
           const bStart = b.startAt.getTime();
           const bEnd = b.endAt.getTime();
@@ -158,6 +182,7 @@ export async function createClientBooking(params: {
     if (existing) return replayOf(existing);
   }
 
+  assertClientLeadTime(params.startAt);
 
   try {
     const booking = await prisma.$transaction(async (tx) => {
@@ -550,7 +575,11 @@ export async function listClientBookings(params: {
   });
 }
 
-/** Администратор бронирует по телефонному звонку клиента — сразу подтверждено. */
+/**
+ * Администратор бронирует по телефонному звонку клиента — сразу подтверждено.
+ * Проверки «не в прошлом» (assertClientLeadTime) здесь сознательно нет: мастер может внести
+ * запись задним числом (клиент пришёл без записи) — то же для rescheduleBooking.
+ */
 export async function manualBooking(params: {
   adminId: number;
   actor: string;
@@ -629,6 +658,7 @@ export async function rescheduleBooking(params: {
     const service = await tx.service.findUnique({ where: { id: booking.serviceId } });
     if (!service) throw new HttpError(404, "Service not found");
 
+    // Перенос делает только мастер из админки — прошлое время разрешено (см. manualBooking).
     const endAt = new Date(params.targetStartAt.getTime() + service.durationMinutes * 60_000);
     await assertSlotAvailable(tx, {
       masterId: booking.masterId,
@@ -821,11 +851,16 @@ export async function autoCancelExpired(): Promise<number> {
   return cancelled;
 }
 
-/** Свободные времена начала процедуры на дату под конкретную услугу (с учётом буферов). */
+/**
+ * Свободные времена начала процедуры на дату под конкретную услугу (с учётом буферов).
+ * По умолчанию — для клиентов: без прошедшего времени и ближе запаса bookingMinLeadMinutes.
+ * includePast — для админки (мастер может перенести запись задним числом).
+ */
 export async function findAvailableStartTimes(params: {
   masterId?: number;
   date: string; // YYYY-MM-DD
   serviceId: number;
+  includePast?: boolean;
 }): Promise<Date[]> {
   const service = await prisma.service.findUnique({ where: { id: params.serviceId } });
   if (!service || !service.isActive) throw new HttpError(404, "Service not found", "SERVICE_NOT_FOUND");
@@ -851,7 +886,12 @@ export async function findAvailableStartTimes(params: {
     }),
   ]);
 
-  return computeStartsForWindows(windows, bookings, service.durationMinutes);
+  return computeStartsForWindows(
+    windows,
+    bookings,
+    service.durationMinutes,
+    params.includePast ? undefined : earliestClientStart()
+  );
 }
 
 /**
@@ -886,6 +926,7 @@ export async function getAvailabilityCounts(params: {
     }),
   ]);
 
+  const notBefore = earliestClientStart();
   const result: Record<string, number> = {};
   const cursorDay = new Date(params.from);
   cursorDay.setHours(0, 0, 0, 0);
@@ -894,7 +935,7 @@ export async function getAvailabilityCounts(params: {
     const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60_000);
     const dayWindows = windows.filter((w) => w.startAt < dayEnd && w.endAt > dayStart);
     const dayBookings = bookings.filter((b) => b.startAt < dayEnd && b.endAt > dayStart);
-    const starts = computeStartsForWindows(dayWindows, dayBookings, service.durationMinutes);
+    const starts = computeStartsForWindows(dayWindows, dayBookings, service.durationMinutes, notBefore);
     if (starts.length > 0) {
       const iso = `${dayStart.getFullYear()}-${String(dayStart.getMonth() + 1).padStart(2, "0")}-${String(
         dayStart.getDate()

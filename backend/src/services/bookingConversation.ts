@@ -389,8 +389,12 @@ export class BookingConversation {
       `/slots?date=${this.session.date}&service_id=${this.session.serviceId}`
     );
     if (!slots.length) {
-      // Редкая гонка: время закончилось между выбором услуги и отрисовкой списка.
-      return { text: "На эту дату для этой услуги свободного времени не осталось. Выберите другую услугу или дату.", edit };
+      // Время закончилось между выбором услуги и отрисовкой списка (заняли или сегодняшнее прошло).
+      return {
+        text: "На эту дату для этой услуги свободного времени не осталось. Выберите другую услугу или дату.",
+        rows: [[{ label: "◀ Назад к услугам", value: "back" }]],
+        edit,
+      };
     }
 
     const timeOptions = slots.map((s) => ({ label: timeLabel(s.startAt), value: s.startAt }));
@@ -572,9 +576,17 @@ export class BookingConversation {
         this.restoreKeyboardReply(),
       ];
     } catch (err) {
-      if (err instanceof ApiClientError && err.code === "SLOT_TAKEN") {
+      if (err instanceof ApiClientError && (err.code === "SLOT_TAKEN" || err.code === "OUTSIDE_AVAILABILITY")) {
         this.session.step = "choose_slot";
         return [{ text: "Это время только что заняли. Выберите другое:", edit: true }, await this.buildSlotListReply(false)];
+      }
+      if (err instanceof ApiClientError && err.code === "START_TOO_SOON") {
+        // Пока клиент заполнял имя/телефон, время прошло или до него осталось меньше запаса.
+        this.session.step = "choose_slot";
+        return [
+          { text: "Это время уже недоступно: до начала осталось слишком мало времени. Выберите другое:", edit: true },
+          await this.buildSlotListReply(false),
+        ];
       }
       if (err instanceof ApiClientError && err.code === "TOO_MANY_PENDING") {
         this.session = { step: "idle" };

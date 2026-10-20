@@ -67,6 +67,11 @@ export const config = {
   pendingConfirmationTtlMinutes: Number(
     process.env.PENDING_CONFIRMATION_TTL_MINUTES ?? 120
   ),
+  // Неподтверждённая запись отменяется не позже чем за столько минут до визита (даже если TTL
+  // ещё не истёк): иначе запись на ближайшее время отменялась бы уже после начала сеанса.
+  pendingCancelBeforeStartMinutes: Number(
+    process.env.PENDING_CANCEL_BEFORE_START_MINUTES ?? 30
+  ),
   // Минимальный запас до начала сеанса при записи клиентом (сайт/боты): раньше «сейчас + N мин»
   // время не предлагается и заявка отклоняется — мастеру нужно успеть позвонить и подготовиться.
   bookingMinLeadMinutes: Number(process.env.BOOKING_MIN_LEAD_MINUTES ?? 60),

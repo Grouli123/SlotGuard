@@ -238,9 +238,7 @@ export async function createClientBooking(params: {
         });
       }
 
-      const expiresAt = new Date(
-        Date.now() + config.pendingConfirmationTtlMinutes * 60_000
-      );
+      const expiresAt = pendingExpiresAt(startAt);
 
       const created = await tx.booking.create({
         data: {
@@ -864,9 +862,27 @@ export async function deleteSlot(params: { slotId: number; actor: string }): Pro
 }
 
 /** Фоновая задача: находит просроченные неподтверждённые записи и освобождает их. */
+/**
+ * Срок подтверждения заявки: TTL с момента создания, но не позже чем за
+ * pendingCancelBeforeStartMinutes до визита (и не позже самого визита).
+ */
+export function pendingExpiresAt(startAt: Date, now = new Date()): Date {
+  const byTtl = now.getTime() + config.pendingConfirmationTtlMinutes * 60_000;
+  const beforeStart = startAt.getTime() - config.pendingCancelBeforeStartMinutes * 60_000;
+  return new Date(Math.min(byTtl, Math.max(beforeStart, Math.min(now.getTime() + 10 * 60_000, startAt.getTime()))));
+}
+
+function cancelBeforeStartDeadline(): Date {
+  return new Date(Date.now() + config.pendingCancelBeforeStartMinutes * 60_000);
+}
+
 export async function autoCancelExpired(): Promise<number> {
+  // Второе условие — заявки со старым сроком (созданные до этого правила) и созданные мастером
   const expired = await prisma.booking.findMany({
-    where: { status: "pending_confirmation", expiresAt: { lt: new Date() } },
+    where: {
+      status: "pending_confirmation",
+      OR: [{ expiresAt: { lt: new Date() } }, { startAt: { lt: cancelBeforeStartDeadline() } }],
+    },
     select: { id: true },
   });
 
@@ -876,7 +892,9 @@ export async function autoCancelExpired(): Promise<number> {
       const booking = await prisma.$transaction(async (tx) => {
         const existing = await tx.booking.findUnique({ where: { id } });
         if (!existing || existing.status !== "pending_confirmation") return null;
-        if (!existing.expiresAt || existing.expiresAt > new Date()) return null;
+        const due =
+          (existing.expiresAt && existing.expiresAt <= new Date()) || existing.startAt < cancelBeforeStartDeadline();
+        if (!due) return null;
 
         const updated = await tx.booking.update({
           where: { id: existing.id },

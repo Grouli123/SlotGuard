@@ -1,5 +1,6 @@
 import { prisma } from "../db";
 import { config } from "../config";
+import { CONTACTS } from "../content/siteContent";
 import { BookingWithRelations, registerNotifyHandlers } from "./notify";
 import { telegramSendMessage } from "./telegramApi";
 import { vkSendMessage } from "./vkApi";
@@ -62,7 +63,8 @@ export function registerClientNotifications(): void {
     onBookingAutoCancelled: (b) =>
       notifyClient(
         b,
-        `⏱ Ваша запись №${b.id} автоматически отменена — вы не успели её подтвердить вовремя.\n\n${bookingSummary(b)}`
+        `⏱ Мастер не успел подтвердить вашу запись №${b.id} (${bookingSummary(b)}), поэтому она отменена.\n\n` +
+          `Позвоните нам: ${CONTACTS.phone} — возможно, это время ещё свободно.`
       ),
   });
 }

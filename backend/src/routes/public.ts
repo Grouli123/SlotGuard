@@ -10,6 +10,7 @@ import { issueCsrfToken } from "../lib/csrf";
 import { verifyCaptcha } from "../lib/captcha";
 import { REFERRAL_RESULT_MESSAGES, ReferralResult, courseOptions } from "../lib/discounts";
 import { isRussianPhone } from "../lib/phone";
+import { FEATURED, NOT_BOOKABLE, catalogLayout } from "../content/siteContent";
 import {
   cancelBookingByClient,
   cancelBookingByExternalId,
@@ -76,9 +77,27 @@ publicRouter.get(
     });
     // Курсы 5/10 сеансов — не позиции каталога, а скидка от цены услуги: отдаём готовые цены,
     // чтобы сайт и боты не дублировали правило скидки у себя.
-    res.json(services.map((s) => ({ ...s, courses: courseOptions(Number(s.price), s.category) })));
+    // bookable/featuredOrder — из единой раскладки каталога (content/siteContent.ts): виджет записи
+    // скрывает то, что отдельно не бронируется, и показывает популярные первыми.
+    res.json(
+      services.map((s) => {
+        const featuredIndex = FEATURED.findIndex((f) => f.name === s.name);
+        return {
+          ...s,
+          courses: courseOptions(Number(s.price), s.category),
+          bookable: !NOT_BOOKABLE.includes(s.name),
+          featuredOrder: featuredIndex === -1 ? null : featuredIndex,
+        };
+      })
+    );
   })
 );
+
+// Раскладка каталога для сайта (популярные, группы по задаче, состав комплексов, абонементы) —
+// та же, по которой строит меню бот: см. content/siteContent.ts.
+publicRouter.get("/catalog-layout", (req, res) => {
+  res.json(catalogLayout());
+});
 
 // Форма записи на сайте запрашивает токен перед отправкой (защита от CSRF, см. раздел 10.5 ТЗ).
 publicRouter.get("/csrf-token", (req, res) => {

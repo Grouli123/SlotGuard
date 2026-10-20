@@ -15,3 +15,10 @@ export function normalizePhone(raw: string): string {
 export function isRussianPhone(raw: string): boolean {
   return /^\+7\d{10}$/.test(normalizePhone(raw));
 }
+
+/** «+7 (953) 550-47-30» — как в форме на сайте. Нероссийский номер возвращается как есть. */
+export function formatPhone(raw: string): string {
+  const n = normalizePhone(raw);
+  const m = /^\+7(\d{3})(\d{3})(\d{2})(\d{2})$/.exec(n);
+  return m ? `+7 (${m[1]}) ${m[2]}-${m[3]}-${m[4]}` : n;
+}

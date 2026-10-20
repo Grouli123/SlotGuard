@@ -1,6 +1,13 @@
 import { Router } from "express";
 import { config } from "../config";
-import { BookingConversation, ConversationReply } from "../services/bookingConversation";
+import {
+  BookingConversation,
+  ConversationReply,
+  MENU,
+  MENU_ROWS,
+  MenuKey,
+  menuKeyFromText,
+} from "../services/bookingConversation";
 import { vkAnswerMessageEvent, vkDeleteMessage, vkEditMessage, vkSendMessage } from "../lib/vkApi";
 import { maxSendMessage } from "../lib/maxApi";
 import { safeEqual } from "../lib/secureCompare";
@@ -30,18 +37,16 @@ function getVkConversation(userId: number): BookingConversation {
   return c;
 }
 
-const PERSISTENT_ROWS = [
-  [{ label: "📅 Записаться", value: "book" }],
-  [
-    { label: "🗓 Активные записи", value: "active" },
-    { label: "🕘 История записей", value: "history" },
-  ],
-];
+// Постоянное меню — те же разделы, что в Telegram и на сайте
+const PERSISTENT_ROWS = MENU_ROWS.map((row) => row.map((key) => ({ label: MENU[key], value: `menu:${key}` })));
+
+// Кнопки меню из прежних версий бота (payload без префикса) — чтобы старые клавиатуры работали
+const LEGACY_MENU: Record<string, MenuKey> = { book: "book", active: "active", history: "history" };
 
 async function renderVk(userId: number, replies: ConversationReply[]) {
   for (const reply of replies) {
     if (reply.persistentKeyboard) {
-      // Явно пересылаем полную постоянную клавиатуру (3 кнопки) — например, после завершения
+      // Явно пересылаем полную постоянную клавиатуру меню — например, после завершения
       // записи, когда до этого была занята одноразовая клавиатура ввода телефона.
       await vkSendMessage(userId, reply.text, { rows: PERSISTENT_ROWS, persistent: true });
       continue;
@@ -71,10 +76,7 @@ async function renderVk(userId: number, replies: ConversationReply[]) {
 // Постоянная клавиатура чата (не привязана к сообщению, не участвует в редактировании шагов
 // сценария) — аналог reply-клавиатуры в Telegram с теми же тремя кнопками.
 async function sendVkIntro(userId: number) {
-  await vkSendMessage(userId, "💆 Здравствуйте! Это бот записи в массажный кабинет.", {
-    rows: PERSISTENT_ROWS,
-    persistent: true,
-  });
+  await renderVk(userId, await getVkConversation(userId).intro());
 }
 
 const CANCEL_WORDS = ["отмена", "отменить", "/cancel"];
@@ -92,47 +94,18 @@ async function handleVkMessage(userId: number, text: string, payloadRaw?: string
   }
 
   if (payload?.v !== undefined) {
-    if (payload.v === "book") return renderVk(userId, await conversation.start());
-    if (payload.v === "active") return renderVk(userId, await conversation.activeBookings());
-    if (payload.v === "history") return renderVk(userId, await conversation.history());
-    if (payload.v.startsWith("cancelb:")) {
-      const bookingId = Number(payload.v.slice(8));
-      return renderVk(userId, await conversation.cancelBooking(bookingId));
-    }
-
-    // Маршрутизация по префиксу значения, а не по conversation.step — см. комментарий у
-    // categoryChooserReply() в bookingConversation.ts.
-    if (payload.v.startsWith("cat:")) return renderVk(userId, await conversation.selectCategory(payload.v));
-    if (payload.v.startsWith("kind:")) return renderVk(userId, await conversation.selectKind(payload.v));
-    if (payload.v.startsWith("item:")) return renderVk(userId, await conversation.selectItem(payload.v));
-    if (payload.v.startsWith("view:")) return renderVk(userId, await conversation.viewItem(payload.v));
-    if (payload.v.startsWith("consent:")) return renderVk(userId, await conversation.giveConsent(payload.v));
-
-    switch (conversation.step) {
-      case "choose_date":
-        return renderVk(userId, await conversation.selectDate(String(payload.v)));
-      case "choose_slot":
-        return renderVk(userId, await conversation.selectSlot(String(payload.v)));
-      case "confirm":
-        return renderVk(userId, await conversation.confirm(payload.v === "yes"));
-      default:
-        return sendVkIntro(userId);
-    }
+    const v = String(payload.v);
+    if (LEGACY_MENU[v]) return renderVk(userId, await conversation.menuSection(LEGACY_MENU[v]));
+    const replies = await conversation.handleButton(v);
+    return replies.length ? renderVk(userId, replies) : sendVkIntro(userId);
   }
 
   const normalized = text.trim().toLowerCase();
   if (CANCEL_WORDS.includes(normalized)) {
     return renderVk(userId, await conversation.cancelLast());
   }
-  if (["записаться", "начать", "start"].includes(normalized)) {
-    return renderVk(userId, await conversation.start());
-  }
-  if (["активные записи", "активные"].includes(normalized)) {
-    return renderVk(userId, await conversation.activeBookings());
-  }
-  if (["история записей", "история"].includes(normalized)) {
-    return renderVk(userId, await conversation.history());
-  }
+  const menuKey = menuKeyFromText(text);
+  if (menuKey) return renderVk(userId, await conversation.menuSection(menuKey));
 
   const replies = await conversation.handleText(text);
   if (replies) return renderVk(userId, replies);
@@ -212,11 +185,12 @@ async function renderMax(chatId: string, replies: ConversationReply[]) {
   }
 }
 
+// Меню MAX — inline-кнопки с теми же разделами (постоянной клавиатуры в адаптере MAX нет)
+const MAX_MENU_ROWS = MENU_ROWS.map((row) => row.map((key) => ({ label: MENU[key], value: `menu:${key}` })));
+
 async function sendMaxIntro(chatId: string) {
-  await maxSendMessage(chatId, "💆 Здравствуйте! Это бот записи в массажный кабинет.", {
-    options: [{ label: "📅 Записаться", value: "book" }],
-    columns: 1,
-  });
+  const [intro] = await getMaxConversation(chatId).intro();
+  await maxSendMessage(chatId, intro.text, { rows: MAX_MENU_ROWS });
 }
 
 async function handleMaxMessage(chatId: string, text: string, callbackPayload?: string) {
@@ -224,34 +198,16 @@ async function handleMaxMessage(chatId: string, text: string, callbackPayload?: 
 
   if (callbackPayload !== undefined) {
     if (callbackPayload === "book") return renderMax(chatId, await conversation.start());
-
-    // Маршрутизация по префиксу значения, а не по conversation.step — см. комментарий у
-    // categoryChooserReply() в bookingConversation.ts.
-    if (callbackPayload.startsWith("cat:")) return renderMax(chatId, await conversation.selectCategory(callbackPayload));
-    if (callbackPayload.startsWith("kind:")) return renderMax(chatId, await conversation.selectKind(callbackPayload));
-    if (callbackPayload.startsWith("item:")) return renderMax(chatId, await conversation.selectItem(callbackPayload));
-    if (callbackPayload.startsWith("view:")) return renderMax(chatId, await conversation.viewItem(callbackPayload));
-    if (callbackPayload.startsWith("consent:")) return renderMax(chatId, await conversation.giveConsent(callbackPayload));
-
-    switch (conversation.step) {
-      case "choose_date":
-        return renderMax(chatId, await conversation.selectDate(callbackPayload));
-      case "choose_slot":
-        return renderMax(chatId, await conversation.selectSlot(callbackPayload));
-      case "confirm":
-        return renderMax(chatId, await conversation.confirm(callbackPayload === "yes"));
-      default:
-        return sendMaxIntro(chatId);
-    }
+    const replies = await conversation.handleButton(callbackPayload);
+    return replies.length ? renderMax(chatId, replies) : sendMaxIntro(chatId);
   }
 
   const normalized = text.trim().toLowerCase();
   if (["отмена", "отменить", "/cancel"].includes(normalized)) {
     return renderMax(chatId, await conversation.cancelLast());
   }
-  if (["записаться", "начать", "start", "/start"].includes(normalized)) {
-    return renderMax(chatId, await conversation.start());
-  }
+  const menuKey = menuKeyFromText(text);
+  if (menuKey) return renderMax(chatId, await conversation.menuSection(menuKey));
 
   const replies = await conversation.handleText(text);
   if (replies) return renderMax(chatId, replies);

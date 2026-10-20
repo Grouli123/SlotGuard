@@ -1,13 +1,16 @@
 import TelegramBot from "node-telegram-bot-api";
 import { config } from "../config";
-import { BookingConversation, ConversationReply } from "../services/bookingConversation";
+import {
+  BookingConversation,
+  ConversationReply,
+  MENU,
+  MENU_ROWS,
+  menuKeyFromText,
+} from "../services/bookingConversation";
 
-const BTN_BOOK = "📅 Записаться";
-const BTN_ACTIVE = "🗓 Активные записи";
-const BTN_HISTORY = "🕘 История записей";
-
+// Постоянное меню — разделы сайта (услуги, скидки, о мастере, вопросы, контакты) и записи клиента
 const PERSISTENT_KEYBOARD: TelegramBot.ReplyKeyboardMarkup = {
-  keyboard: [[{ text: BTN_BOOK }], [{ text: BTN_ACTIVE }, { text: BTN_HISTORY }]],
+  keyboard: MENU_ROWS.map((row) => row.map((key) => ({ text: MENU[key] }))),
   resize_keyboard: true,
 };
 
@@ -112,17 +115,9 @@ export function startClientBot(): TelegramBot | null {
     console.error("Client Telegram bot polling error:", err.message);
   });
 
-  async function sendIntro(chatId: number) {
-    await bot.sendMessage(
-      chatId,
-      "💆 Здравствуйте! Это бот записи в массажный кабинет.\nНажмите «📅 Записаться», чтобы выбрать услугу и время.",
-      { reply_markup: PERSISTENT_KEYBOARD }
-    );
-  }
-
   bot.onText(/^\/start$/, async (msg) => {
     conversations.delete(msg.chat.id);
-    await sendIntro(msg.chat.id);
+    await render(msg.chat.id, await getConversation(msg.chat.id).intro());
   });
 
   bot.onText(/^\/cancel$/, async (msg) => {
@@ -133,7 +128,11 @@ export function startClientBot(): TelegramBot | null {
   bot.onText(/^\/help$/, async (msg) => {
     await bot.sendMessage(
       msg.chat.id,
-      "/start — начать заново\n«Записаться» — новая запись\n«Активные записи» — список записей с возможностью отмены\n«История записей» — все ваши записи"
+      "/start — начать заново\n" +
+        `«${MENU.book}» — новая запись\n` +
+        `«${MENU.prices}», «${MENU.promos}», «${MENU.about}», «${MENU.faq}», «${MENU.contacts}» — информация о кабинете, как на сайте\n` +
+        `«${MENU.active}» — записи с возможностью отмены\n` +
+        `«${MENU.history}» — все ваши записи"`
     );
   });
 
@@ -146,31 +145,8 @@ export function startClientBot(): TelegramBot | null {
     try {
       await bot.answerCallbackQuery(query.id);
 
-      if (query.data.startsWith("cancelb:")) {
-        const bookingId = Number(query.data.slice(8));
-        return render(chatId, await conversation.cancelBooking(bookingId), editTarget);
-      }
-
-      // Маршрутизация кнопок каталога по префиксу значения, а не по conversation.step —
-      // см. комментарий у categoryChooserReply() в bookingConversation.ts: старая клавиатура
-      // остаётся нажимаемой и после того, как диалог ушёл дальше, и step-based роутинг в этом
-      // случае ловил бы тап не тем обработчиком.
-      if (query.data.startsWith("cat:")) return render(chatId, await conversation.selectCategory(query.data), editTarget);
-      if (query.data.startsWith("kind:")) return render(chatId, await conversation.selectKind(query.data), editTarget);
-      if (query.data.startsWith("item:")) return render(chatId, await conversation.selectItem(query.data), editTarget);
-      if (query.data.startsWith("view:")) return render(chatId, await conversation.viewItem(query.data), editTarget);
-      if (query.data.startsWith("consent:")) return render(chatId, await conversation.giveConsent(query.data), editTarget);
-
-      switch (conversation.step) {
-        case "choose_date":
-          return render(chatId, await conversation.selectDate(query.data), editTarget);
-        case "choose_slot":
-          return render(chatId, await conversation.selectSlot(query.data), editTarget);
-        case "confirm":
-          return render(chatId, await conversation.confirm(query.data === "yes"), editTarget);
-        default:
-          return;
-      }
+      // Все кнопки — общий диспетчер сценария (по префиксу значения, см. handleButton)
+      return render(chatId, await conversation.handleButton(query.data), editTarget);
     } catch (err) {
       // Текст внутренней ошибки клиенту не показываем: в сетевых ошибках библиотеки бывает
       // адрес запроса к Telegram API вместе с токеном бота. Подробности — только в лог сервера.
@@ -185,15 +161,8 @@ export function startClientBot(): TelegramBot | null {
     const conversation = getConversation(chatId);
 
     try {
-      if (msg.text === BTN_BOOK) {
-        return render(chatId, await conversation.start());
-      }
-      if (msg.text === BTN_ACTIVE) {
-        return render(chatId, await conversation.activeBookings());
-      }
-      if (msg.text === BTN_HISTORY) {
-        return render(chatId, await conversation.history());
-      }
+      const menuKey = msg.text ? menuKeyFromText(msg.text) : null;
+      if (menuKey) return render(chatId, await conversation.menuSection(menuKey));
       if (msg.contact?.phone_number) {
         // Кнопка «Отправить номер» присылает контакт самого пользователя. Чужой пересланный
         // контакт не принимаем: так нельзя записать кого-то на его номер «от его имени».
@@ -204,7 +173,8 @@ export function startClientBot(): TelegramBot | null {
       }
       if (msg.text) {
         const replies = await conversation.handleText(msg.text);
-        if (replies) await render(chatId, replies);
+        // Непонятный текст вне сценария — показываем приветствие с меню
+        await render(chatId, replies ?? (await conversation.intro()));
       }
     } catch (err) {
       // Текст внутренней ошибки клиенту не показываем: в сетевых ошибках библиотеки бывает

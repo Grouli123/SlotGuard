@@ -274,9 +274,15 @@
         // data-exclude — услуги, которые отдельно не бронируются (напр. часть комплексов)
         let excludeNames = [];
         try { excludeNames = JSON.parse(this.root.dataset.exclude || "[]"); } catch (e) { excludeNames = []; }
-        this.services = this.services.filter((s) => !excludeNames.includes(s.name));
+        // Сервер помечает услуги, которые отдельно не бронируются (bookable: false)
+        this.services = this.services.filter((s) => s.bookable !== false && !excludeNames.includes(s.name));
         const option = (s) => el("option", { value: s.id, text: `${s.name} (${s.durationMinutes} мин, ${s.price} ₽)` });
-        const featured = featuredNames.map((n) => this.services.find((s) => s.name === n)).filter(Boolean);
+        // Популярные: из data-featured, а если не задан — по featuredOrder от сервера
+        const featured = featuredNames.length
+          ? featuredNames.map((n) => this.services.find((s) => s.name === n)).filter(Boolean)
+          : this.services
+              .filter((s) => s.featuredOrder !== null && s.featuredOrder !== undefined)
+              .sort((a, b) => a.featuredOrder - b.featuredOrder);
         if (featured.length) {
           const rest = this.services.filter((s) => !featured.includes(s));
           const g1 = el("optgroup", { label: "Популярные" });

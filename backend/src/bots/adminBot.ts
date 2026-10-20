@@ -3,30 +3,26 @@ import { config } from "../config";
 import { prisma } from "../db";
 import { registerNotifyHandlers, BookingWithRelations } from "../lib/notify";
 import { confirmBooking, rejectBooking } from "../services/slotBooking";
-import { FIRST_VISIT_DISCOUNT_PERCENT, REFERRAL_REFEREE_DISCOUNT_PERCENT } from "../lib/discounts";
+import { discountInfoForBookings } from "../lib/discounts";
 
 /**
- * Подсказки по скидкам для админа — здесь нет отдельной CRM/фронтенда, решение о применении
- * скидки администратор принимает сам по звонку, эти строки лишь напоминают, что клиент на неё
- * может претендовать (см. lib/discounts.ts — единственный источник правил).
+ * Подсказки по скидкам для мастера — те же правила, что в админке (lib/discounts.ts).
+ * Решение о скидке мастер принимает сам; применённую скидку отмечает в админке кнопкой
+ * «Клиент пришёл».
  */
 async function discountHints(b: BookingWithRelations): Promise<string[]> {
+  const info = (await discountInfoForBookings([b])).get(b.id);
+  if (!info) return [];
   const hints: string[] = [];
-
-  const priorBookings = await prisma.booking.count({
-    where: { clientId: b.clientId, id: { not: b.id } },
-  });
-  if (priorBookings === 0) {
-    hints.push(`🎁 Первый визит клиента — доступна скидка ${FIRST_VISIT_DISCOUNT_PERCENT}% (или «Приведи друга», не вместе)`);
+  if (info.firstVisit) hints.push("🎁 Первый визит клиента");
+  if (info.referredBy) {
+    hints.push(`👥 Пришёл(ла) по «Приведи друга» от ${info.referredByName ? `${info.referredByName}, ` : ""}${info.referredBy}`);
   }
-
-  const referral = await prisma.referral.findUnique({ where: { refereePhone: b.client.phone } });
-  if (referral) {
-    hints.push(
-      `👥 Приглашён(а) по «Приведи друга» от +${referral.referrerPhone} — скидка ${REFERRAL_REFEREE_DISCOUNT_PERCENT}% приглашённому`
-    );
+  if (info.referrerBonuses > 0) hints.push(`🎉 Есть бонус за приглашённого друга: ${info.referrerBonuses} шт.`);
+  if (info.options.length) {
+    const best = info.options[0];
+    hints.push(`💸 Можно дать скидку ${best.percent}% (${best.label}); скидки не суммируются`);
   }
-
   return hints;
 }
 

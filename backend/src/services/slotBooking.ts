@@ -4,7 +4,16 @@ import { config } from "../config";
 import { HttpError } from "../lib/httpError";
 import { writeAudit } from "../lib/audit";
 import { notify } from "../lib/notify";
-import { CourseSessions, coursePrice, registerReferral } from "../lib/discounts";
+import {
+  CourseSessions,
+  VisitDiscountKind,
+  applyVisitToReferrals,
+  coursePrice,
+  discountInfoForBookings,
+  registerReferral,
+  revertVisitInReferrals,
+} from "../lib/discounts";
+import { normalizePhone } from "../lib/phone";
 
 const bookingInclude = { client: true, service: true } as const;
 
@@ -125,6 +134,12 @@ export async function createClientBooking(params: {
   /** 1 — разовый сеанс (по умолчанию), 5 или 10 — заявка на курс; запись — его первый сеанс. */
   courseSessions?: CourseSessions;
 }) {
+  // По телефону узнаём клиента (первый визит, «Приведи друга») — «8 953…» и «+7 953…» один человек
+  params = {
+    ...params,
+    clientPhone: normalizePhone(params.clientPhone),
+    referrerPhone: params.referrerPhone ? normalizePhone(params.referrerPhone) : undefined,
+  };
   // Повтор того же запроса (двойной клик, ретрай сети) возвращает уже созданную запись — но
   // только автору: ключ мог быть угадан (раньше виджет строил его из услуги и времени), и без
   // этой сверки чужой запрос с тем же ключом получил бы запись другого клиента.
@@ -433,7 +448,7 @@ export async function cancelBookingByClient(params: { bookingId: number; phone: 
       include: { client: true },
     });
     if (!existing) throw new HttpError(404, "Booking not found");
-    if (existing.client.phone !== params.phone) {
+    if (normalizePhone(existing.client.phone) !== normalizePhone(params.phone)) {
       throw new HttpError(403, "Phone number does not match booking owner");
     }
     if (existing.status !== "pending_confirmation") {
@@ -545,6 +560,7 @@ export async function manualBooking(params: {
   clientName: string;
   clientPhone: string;
 }) {
+  params = { ...params, clientPhone: normalizePhone(params.clientPhone) };
   return prisma.$transaction(async (tx) => {
     const service = await tx.service.findUnique({ where: { id: params.serviceId } });
     if (!service || !service.isActive) throw new HttpError(404, "Service not found");
@@ -956,4 +972,60 @@ export async function getAvailabilityDayFlags(params: {
     cursorDay.setDate(cursorDay.getDate() + 1);
   }
   return result;
+}
+
+/**
+ * «Клиент пришёл» — мастер отмечает состоявшийся визит и какую скидку применил. От визитов
+ * (а не от заявок) считается первый визит и начисляется бонус «Приведи друга».
+ */
+export async function markVisit(params: { bookingId: number; discount: VisitDiscountKind | null; actor: string }) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.booking.findUnique({ where: { id: params.bookingId }, include: bookingInclude });
+    if (!existing) throw new HttpError(404, "Booking not found");
+    if (existing.status !== "confirmed") {
+      throw new HttpError(409, "Отметить визит можно только у подтверждённой записи", "NOT_CONFIRMED");
+    }
+    if (existing.visitedAt) throw new HttpError(409, "Визит уже отмечен", "ALREADY_VISITED");
+
+    // Скидку проверяем по тем же правилам, что подсказываем мастеру: не дать «первый визит» дважды
+    const info = (await discountInfoForBookings([existing], tx)).get(existing.id)!;
+    if (params.discount && !info.options.some((o) => o.kind === params.discount)) {
+      throw new HttpError(409, "Эта скидка клиенту сейчас недоступна", "DISCOUNT_NOT_AVAILABLE");
+    }
+
+    const visitedAt = new Date();
+    const updated = await tx.booking.update({
+      where: { id: existing.id },
+      data: { visitedAt, visitDiscount: params.discount },
+      include: bookingInclude,
+    });
+    await applyVisitToReferrals(tx, { id: existing.id, visitedAt, client: existing.client }, params.discount, info.firstVisit);
+
+    await writeAudit(tx, {
+      entityType: "booking",
+      entityId: existing.id,
+      action: "visited",
+      actor: params.actor,
+      details: { discount: params.discount, firstVisit: info.firstVisit },
+    });
+    return updated;
+  });
+}
+
+/** Снять отметку визита (ошиблись) — бонусы «Приведи друга» возвращаются как были. */
+export async function unmarkVisit(params: { bookingId: number; actor: string }) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.booking.findUnique({ where: { id: params.bookingId } });
+    if (!existing) throw new HttpError(404, "Booking not found");
+    if (!existing.visitedAt) throw new HttpError(409, "Визит не отмечен", "NOT_VISITED");
+
+    await revertVisitInReferrals(tx, existing.id);
+    const updated = await tx.booking.update({
+      where: { id: existing.id },
+      data: { visitedAt: null, visitDiscount: null },
+      include: bookingInclude,
+    });
+    await writeAudit(tx, { entityType: "booking", entityId: existing.id, action: "visit_unmarked", actor: params.actor });
+    return updated;
+  });
 }

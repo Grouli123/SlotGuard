@@ -151,6 +151,11 @@
   display: none !important;
 }
 
+.sg-field-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--sg-muted);
+}
 .sg-warning {
   margin: 8px 0 0;
   padding: 8px 10px;

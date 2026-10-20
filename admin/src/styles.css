@@ -451,3 +451,38 @@ th {
   font-size: 14px;
   color: var(--text);
 }
+
+/* Пометки о скидках у записи */
+.discount-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.badge-discount-gift {
+  background: #fef3c7;
+  color: #92400e;
+}
+.badge-discount-friend {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+.badge-discount-done {
+  background: #dcfce7;
+  color: #14532d;
+}
+.visit-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+}
+.visit-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+}
+.visit-options input {
+  width: auto;
+}

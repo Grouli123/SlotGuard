@@ -56,16 +56,20 @@ model Service {
   @@map("services")
 }
 
-// Учёт программы «Приведи друга»: телефон — уникальный идентификатор клиента.
-// Бонус приглашённому начисляется при регистрации записи, бонус пригласившему —
-// только после того, как приглашённый оплатил и пришёл на первую процедуру
-// (см. registerReferral/grantReferralBonus в lib/discounts.ts).
+// Учёт программы «Приведи друга»: телефон (в виде +7XXXXXXXXXX) — идентификатор клиента.
+// Скидка приглашённому — на его первый визит; бонус пригласившему начисляется, когда мастер
+// отметил визит друга (status granted), и тратится на одном из следующих визитов пригласившего
+// (bonusUsedAt). См. lib/discounts.ts.
 model Referral {
   id            Int            @id @default(autoincrement())
   referrerPhone String         @map("referrer_phone")
   refereePhone  String         @unique @map("referee_phone")
   status        ReferralStatus @default(pending)
   firstVisitAt  DateTime?      @map("first_visit_at")
+  // Визит друга, за который начислен бонус (чтобы снять бонус, если отметку визита отменили)
+  grantedByBookingId Int?      @map("granted_by_booking_id")
+  bonusUsedAt        DateTime? @map("bonus_used_at")
+  bonusUsedBookingId Int?      @map("bonus_used_booking_id")
   createdAt     DateTime       @default(now()) @map("created_at")
 
   @@index([referrerPhone])
@@ -131,6 +135,11 @@ model Booking {
   courseSessions  Int         @default(1) @map("course_sessions")
   // Цена всего курса на момент заявки (со скидкой); null — разовый сеанс по Service.price.
   coursePrice     Decimal?    @db.Decimal(10, 2) @map("course_price")
+  // Мастер отметил «Клиент пришёл». Первый визит и бонусы «Приведи друга» считаются по
+  // состоявшимся визитам, а не по заявкам (отменённая или неподтверждённая не в счёт).
+  visitedAt       DateTime?   @map("visited_at")
+  // Какая скидка применена на этом визите: first_visit | referee | referrer_bonus | null
+  visitDiscount   String?     @map("visit_discount")
 
   notifications NotificationLog[]
 

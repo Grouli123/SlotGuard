@@ -1,5 +1,7 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
-import { BookingWithRelations, registerNotifyHandlers } from "./notify";
+import { HttpError } from "./httpError";
+import { normalizePhone } from "./phone";
 
 /**
  * Правила скидочных и бонусных программ массажного кабинета. Источник истины —
@@ -45,27 +47,52 @@ export function courseOptions(unitPrice: number, category: ServiceCategory) {
 /** Скидка на первый визит клиента — альтернатива программе «Приведи друга», не суммируется с ней. */
 export const FIRST_VISIT_DISCOUNT_PERCENT = 10;
 
-/** «Приведи друга»: проценты для пригласившего и для приглашённого. */
+/**
+ * «Приведи друга»: пригласившему — на следующий визит, приглашённому — на первый визит.
+ * Приглашённому больше, чем обычная скидка первого визита: иначе ему незачем называть,
+ * кто его пригласил, и пригласившему нечего начислить.
+ */
 export const REFERRAL_REFERRER_DISCOUNT_PERCENT = 15;
-export const REFERRAL_REFEREE_DISCOUNT_PERCENT = 10;
-/** Лимит оплаченных приглашений в месяц на одного клиента. */
+export const REFERRAL_REFEREE_DISCOUNT_PERCENT = 15;
+/** Лимит начисленных бонусов за приглашения в месяц на одного клиента. */
 export const REFERRAL_MONTHLY_LIMIT = 3;
 
 /** «День красоты»: скидки на комплексы и одиночные процедуры в акционный день. */
 export const BEAUTY_DAY_COMPLEX_DISCOUNT_PERCENT = 20;
 export const BEAUTY_DAY_SINGLE_DISCOUNT_PERCENT = 15;
 
+/** Какая скидка применена на визите (Booking.visitDiscount). Скидки не суммируются. */
+export type VisitDiscountKind = "first_visit" | "referee" | "referrer_bonus";
+
+export const VISIT_DISCOUNT_PERCENT: Record<VisitDiscountKind, number> = {
+  first_visit: FIRST_VISIT_DISCOUNT_PERCENT,
+  referee: REFERRAL_REFEREE_DISCOUNT_PERCENT,
+  referrer_bonus: REFERRAL_REFERRER_DISCOUNT_PERCENT,
+};
+
+export const VISIT_DISCOUNT_LABEL: Record<VisitDiscountKind, string> = {
+  first_visit: "первый визит",
+  referee: "по приглашению друга",
+  referrer_bonus: "бонус за приглашённого друга",
+};
+
+type Db = Prisma.TransactionClient | typeof prisma;
+
 /**
- * Регистрирует приглашённого клиента по программе «Приведи друга». Бонус пригласившему
- * НЕ начисляется здесь — только после первого оплаченного визита приглашённого, см.
- * grantReferralBonusOnFirstVisit(). Если телефон уже есть в базе клиентов, приглашение не
- * регистрируется (защита от схемы "приводим друг друга по кругу").
+ * Регистрирует приглашение по программе «Приведи друга» при записи нового клиента.
+ * «Новый» — ещё ни разу не приходил (отметки визита нет), а не «нет в базе»: клиент создаётся
+ * в той же заявке, так что проверка «есть в базе» отказывала бы всем. Бонус пригласившему
+ * здесь НЕ начисляется — только когда мастер отметит визит друга (markVisit).
  */
-export async function registerReferral(referrerPhone: string, refereePhone: string): Promise<
-  { ok: true } | { ok: false; reason: "ALREADY_CLIENT" | "LIMIT_REACHED" | "ALREADY_REGISTERED" }
+export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw: string): Promise<
+  { ok: true } | { ok: false; reason: "SELF" | "ALREADY_VISITED" | "LIMIT_REACHED" | "ALREADY_REGISTERED" }
 > {
-  const existingClient = await prisma.client.findFirst({ where: { phone: refereePhone } });
-  if (existingClient) return { ok: false, reason: "ALREADY_CLIENT" };
+  const referrerPhone = normalizePhone(referrerPhoneRaw);
+  const refereePhone = normalizePhone(refereePhoneRaw);
+  if (referrerPhone === refereePhone) return { ok: false, reason: "SELF" };
+
+  const visited = await prisma.booking.count({ where: { visitedAt: { not: null }, client: { phone: refereePhone } } });
+  if (visited > 0) return { ok: false, reason: "ALREADY_VISITED" };
 
   const existingReferral = await prisma.referral.findUnique({ where: { refereePhone } });
   if (existingReferral) return { ok: false, reason: "ALREADY_REGISTERED" };
@@ -81,27 +108,110 @@ export async function registerReferral(referrerPhone: string, refereePhone: stri
   return { ok: true };
 }
 
-/**
- * Начисляет бонус пригласившему — вызывается, когда приглашённый клиент оплатил и пришёл
- * на свою первую процедуру (а не в момент записи).
- */
-export async function grantReferralBonusOnFirstVisit(refereePhone: string): Promise<void> {
-  const referral = await prisma.referral.findUnique({ where: { refereePhone } });
-  if (!referral || referral.status !== "pending") return;
+/** Что мастер должен знать о скидках по записи — для админки и бота администратора. */
+export interface BookingDiscountInfo {
+  /** Клиент ещё ни разу не приходил (не считая этой записи). */
+  firstVisit: boolean;
+  /** Телефон пригласившего, если клиент пришёл по «Приведи друга» и это его первый визит. */
+  referredBy: string | null;
+  /** Имя пригласившего, если он есть в базе клиентов. */
+  referredByName: string | null;
+  /** Сколько неиспользованных бонусов «за друга» есть у клиента. */
+  referrerBonuses: number;
+  /** Какие скидки можно применить на этом визите (по убыванию выгоды). Пусто для курса. */
+  options: { kind: VisitDiscountKind; percent: number; label: string }[];
+}
 
-  await prisma.referral.update({
-    where: { refereePhone },
-    data: { status: "granted", firstVisitAt: new Date() },
-  });
+type BookingForDiscount = { id: number; visitedAt: Date | null; courseSessions: number; client: { phone: string } };
+
+/** Пометки о скидках для пачки записей — несколькими запросами, а не по запросу на запись. */
+export async function discountInfoForBookings(
+  bookings: BookingForDiscount[],
+  db: Db = prisma
+): Promise<Map<number, BookingDiscountInfo>> {
+  const phones = Array.from(new Set(bookings.map((b) => normalizePhone(b.client.phone))));
+  const [visits, referralsAsReferee, bonuses] = await Promise.all([
+    db.booking.findMany({
+      where: { visitedAt: { not: null }, client: { phone: { in: phones } } },
+      select: { id: true, visitedAt: true, client: { select: { phone: true } } },
+    }),
+    db.referral.findMany({ where: { refereePhone: { in: phones } } }),
+    db.referral.findMany({ where: { referrerPhone: { in: phones }, status: "granted", bonusUsedAt: null } }),
+  ]);
+  const referrerPhones = referralsAsReferee.map((r) => r.referrerPhone);
+  const referrers = referrerPhones.length
+    ? await db.client.findMany({ where: { phone: { in: referrerPhones } }, select: { phone: true, name: true } })
+    : [];
+
+  const result = new Map<number, BookingDiscountInfo>();
+  for (const b of bookings) {
+    const phone = normalizePhone(b.client.phone);
+    // Первый визит: до этой записи визитов не было (для отмеченной — не было более ранних)
+    const otherVisits = visits.filter(
+      (v) => normalizePhone(v.client.phone) === phone && v.id !== b.id && (!b.visitedAt || v.visitedAt! < b.visitedAt)
+    );
+    const firstVisit = otherVisits.length === 0;
+    const referral = firstVisit ? referralsAsReferee.find((r) => r.refereePhone === phone) : undefined;
+    const referrerBonuses = bonuses.filter((r) => r.referrerPhone === phone).length;
+
+    const kinds: VisitDiscountKind[] = [];
+    if (b.courseSessions <= 1) {
+      if (referrerBonuses > 0) kinds.push("referrer_bonus");
+      if (referral) kinds.push("referee");
+      if (firstVisit) kinds.push("first_visit");
+    }
+    result.set(b.id, {
+      firstVisit,
+      referredBy: referral?.referrerPhone ?? null,
+      referredByName: referral ? referrers.find((c) => c.phone === referral.referrerPhone)?.name ?? null : null,
+      referrerBonuses,
+      options: kinds
+        .map((kind) => ({ kind, percent: VISIT_DISCOUNT_PERCENT[kind], label: VISIT_DISCOUNT_LABEL[kind] }))
+        .sort((a, b2) => b2.percent - a.percent),
+    });
+  }
+  return result;
 }
 
 /**
- * Подписка на подтверждение записи — единственный сигнал «визит состоялся», который есть в
- * системе (админ подтверждает запись по звонку клиенту, отдельного статуса «посетил» нет).
- * Вызывается один раз при старте процесса, аналогично registerClientNotifications().
+ * Последствия отметки «Клиент пришёл» для программы «Приведи друга» (в транзакции markVisit):
+ * первый визит приглашённого начисляет бонус пригласившему; применённый бонус «за друга»
+ * списывается (самый ранний неиспользованный).
  */
-export function registerReferralBonusHandler(): void {
-  registerNotifyHandlers({
-    onBookingConfirmed: (b: BookingWithRelations) => grantReferralBonusOnFirstVisit(b.client.phone),
+export async function applyVisitToReferrals(
+  tx: Prisma.TransactionClient,
+  booking: { id: number; visitedAt: Date; client: { phone: string } },
+  discount: VisitDiscountKind | null,
+  wasFirstVisit: boolean
+): Promise<void> {
+  const phone = normalizePhone(booking.client.phone);
+  if (wasFirstVisit) {
+    await tx.referral.updateMany({
+      where: { refereePhone: phone, status: "pending" },
+      data: { status: "granted", firstVisitAt: booking.visitedAt, grantedByBookingId: booking.id },
+    });
+  }
+  if (discount === "referrer_bonus") {
+    const bonus = await tx.referral.findFirst({
+      where: { referrerPhone: phone, status: "granted", bonusUsedAt: null },
+      orderBy: { firstVisitAt: "asc" },
+    });
+    if (!bonus) throw new HttpError(409, "У клиента нет неиспользованного бонуса за друга", "NO_REFERRER_BONUS");
+    await tx.referral.update({
+      where: { id: bonus.id },
+      data: { bonusUsedAt: booking.visitedAt, bonusUsedBookingId: booking.id },
+    });
+  }
+}
+
+/** Отмена отметки визита (ошиблись кнопкой): возвращаем бонусы как было до неё. */
+export async function revertVisitInReferrals(tx: Prisma.TransactionClient, bookingId: number): Promise<void> {
+  await tx.referral.updateMany({
+    where: { bonusUsedBookingId: bookingId },
+    data: { bonusUsedAt: null, bonusUsedBookingId: null },
+  });
+  await tx.referral.updateMany({
+    where: { grantedByBookingId: bookingId },
+    data: { status: "pending", firstVisitAt: null, grantedByBookingId: null },
   });
 }

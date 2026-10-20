@@ -1823,6 +1823,7 @@ body.modal-open {
   color: var(--sg-gold);
 }
 .booking-widget-wrap .sg-course-save,
+.booking-widget-wrap .sg-field-hint,
 .booking-widget-wrap .sg-course-note {
   color: var(--sg-ink-soft);
 }

@@ -17,11 +17,14 @@ import {
   findAvailableStartTimes,
   generateAvailabilityWindow,
   manualBooking,
+  markVisit,
   rejectBooking,
   rescheduleBooking,
   unblockRange,
+  unmarkVisit,
   updateBookingService,
 } from "../services/slotBooking";
+import { discountInfoForBookings } from "../lib/discounts";
 import { getBookingAnalytics, getRevenue, getServiceAnalytics } from "../services/analytics";
 
 export const adminRouter = Router();
@@ -202,7 +205,33 @@ adminRouter.get(
       include: { client: true, service: true },
       orderBy: { createdAt: "desc" },
     });
-    res.json(bookings);
+    // Пометки для мастера: первый визит, пришёл по приглашению, есть бонус за друга
+    const discounts = await discountInfoForBookings(bookings);
+    res.json(bookings.map((b) => ({ ...b, discount: discounts.get(b.id) })));
+  })
+);
+
+const visitSchema = z.object({
+  discount: z.enum(["first_visit", "referee", "referrer_bonus"]).nullable(),
+});
+
+// «Клиент пришёл»: фиксирует визит и применённую скидку (от этого считаются бонусы «Приведи друга»)
+adminRouter.post(
+  "/bookings/:id/visit",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
+    const { discount } = visitSchema.parse(req.body);
+    res.json(await markVisit({ bookingId: id, discount, actor: `admin:${req.admin!.login}` }));
+  })
+);
+
+adminRouter.delete(
+  "/bookings/:id/visit",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
+    res.json(await unmarkVisit({ bookingId: id, actor: `admin:${req.admin!.login}` }));
   })
 );
 

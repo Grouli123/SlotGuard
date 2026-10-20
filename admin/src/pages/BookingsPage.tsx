@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
-import { Booking, SlotStatus, courseLabel } from "../types";
+import { Booking, SlotStatus, VisitDiscountKind, courseLabel } from "../types";
 import { StatusBadge } from "../components/StatusBadge";
+import { DiscountBadges } from "../components/DiscountBadges";
 
 function formatDateTime(iso: string): string {
   return new Date(iso).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
@@ -35,6 +36,7 @@ export function BookingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [rescheduleTarget, setRescheduleTarget] = useState<Booking | null>(null);
+  const [visitTarget, setVisitTarget] = useState<Booking | null>(null);
 
   async function load() {
     setError(null);
@@ -59,6 +61,19 @@ export function BookingsPage() {
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось отменить запись");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function unmarkVisit(b: Booking) {
+    if (!window.confirm(`Снять отметку «Клиент пришёл» у записи №${b.id}? Бонусы «Приведи друга» вернутся как были.`)) return;
+    setBusyId(b.id);
+    try {
+      await api.delete(`/admin/bookings/${b.id}/visit`);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось снять отметку");
     } finally {
       setBusyId(null);
     }
@@ -122,6 +137,7 @@ export function BookingsPage() {
                     {b.client?.name}
                     <br />
                     <span className="muted">{b.client?.phone}</span>
+                    <DiscountBadges booking={b} />
                   </td>
                   <td>
                     {b.service?.name}
@@ -138,7 +154,17 @@ export function BookingsPage() {
                   </td>
                   <td>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {(b.status === "pending_confirmation" || b.status === "confirmed") && (
+                      {b.status === "confirmed" && !b.visitedAt && (
+                        <button className="btn-primary" disabled={busyId === b.id} onClick={() => setVisitTarget(b)}>
+                          Клиент пришёл
+                        </button>
+                      )}
+                      {b.visitedAt && (
+                        <button className="btn-secondary" disabled={busyId === b.id} onClick={() => unmarkVisit(b)}>
+                          Снять отметку визита
+                        </button>
+                      )}
+                      {!b.visitedAt && (b.status === "pending_confirmation" || b.status === "confirmed") && (
                         <>
                           <button
                             className="btn-secondary"
@@ -162,6 +188,10 @@ export function BookingsPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {visitTarget && (
+        <VisitModal booking={visitTarget} onClose={() => setVisitTarget(null)} onDone={load} />
       )}
 
       {rescheduleTarget && (
@@ -243,6 +273,81 @@ function RescheduleModal({
         <button className="btn-secondary" onClick={onClose}>
           Отмена
         </button>
+      </div>
+    </div>
+  );
+}
+
+function rub(n: number): string {
+  return `${Math.round(n).toLocaleString("ru-RU")} ₽`;
+}
+
+/** «Клиент пришёл»: какую скидку дали (одну — скидки не суммируются) и сколько к оплате. */
+function VisitModal({ booking, onClose, onDone }: { booking: Booking; onClose: () => void; onDone: () => void }) {
+  const options = booking.discount?.options ?? [];
+  const [choice, setChoice] = useState<VisitDiscountKind | "">(options[0]?.kind ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const isCourse = booking.courseSessions > 1;
+  const base = isCourse ? Number(booking.coursePrice) : Number(booking.service?.price ?? 0);
+  const percent = options.find((o) => o.kind === choice)?.percent ?? 0;
+  const toPay = base * (1 - percent / 100);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post(`/admin/bookings/${booking.id}/visit`, { discount: choice || null });
+      onDone();
+      onClose();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось отметить визит");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h3>Клиент пришёл — запись №{booking.id}</h3>
+        <p className="muted">
+          {booking.client?.name} · {booking.service?.name}
+          {isCourse && ` · курс ${booking.courseSessions} сеансов`}
+        </p>
+        {error && <div className="message message-error">{error}</div>}
+
+        {isCourse ? (
+          <p>Курс уже со скидкой — другие скидки к нему не применяются.</p>
+        ) : (
+          <div className="visit-options">
+            {options.map((o) => (
+              <label key={o.kind}>
+                <input type="radio" name="visit-discount" checked={choice === o.kind} onChange={() => setChoice(o.kind)} />
+                Скидка {o.percent}% — {o.label}
+              </label>
+            ))}
+            <label>
+              <input type="radio" name="visit-discount" checked={choice === ""} onChange={() => setChoice("")} />
+              Без скидки
+            </label>
+          </div>
+        )}
+
+        <p>
+          <strong>К оплате: {rub(toPay)}</strong>
+          {percent > 0 && <span className="muted"> (вместо {rub(base)})</span>}
+        </p>
+
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn-primary" disabled={busy} onClick={save}>
+            Отметить визит
+          </button>
+          <button className="btn-secondary" onClick={onClose}>
+            Отмена
+          </button>
+        </div>
       </div>
     </div>
   );

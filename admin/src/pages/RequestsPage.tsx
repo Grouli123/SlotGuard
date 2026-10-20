@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { Booking, courseLabel } from "../types";
 import { StatusBadge } from "../components/StatusBadge";
+import { DiscountBadges } from "../components/DiscountBadges";
 
 function formatDateTime(iso: string): string {
   return new Date(iso).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
@@ -88,6 +89,7 @@ export function RequestsPage() {
                   <strong>🎟 {courseLabel(b)}</strong> — это первый сеанс, остальные согласуйте с клиентом
                 </div>
               )}
+              <DiscountBadges booking={b} />
               {b.expiresAt && (
                 <div className="muted">Авто-отмена, если не подтвердить до {formatDateTime(b.expiresAt)}</div>
               )}

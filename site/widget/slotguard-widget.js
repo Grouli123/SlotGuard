@@ -146,6 +146,8 @@
 
       this.nameInput = el("input", { type: "text", placeholder: "Ваше имя", maxlength: "200" });
       this.phoneInput = el("input", { type: "tel", placeholder: "+7 900 000-00-00", maxlength: "30" });
+      // «Приведи друга» — как в ботах: необязательный телефон того, кто пригласил
+      this.referrerInput = el("input", { type: "tel", placeholder: "+7 900 000-00-00", maxlength: "30" });
 
       // Согласие на обработку персональных данных — отдельным документом и отдельной
       // галочкой, которая не стоит заранее (152-ФЗ). Политика — ссылкой для ознакомления.
@@ -171,6 +173,14 @@
         [
           el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Имя")]), this.nameInput]),
           el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Телефон")]), this.phoneInput]),
+          el("div", { class: "sg-field" }, [
+            el("label", {}, [document.createTextNode("Вас пригласил друг? Его телефон (необязательно)")]),
+            this.referrerInput,
+            el("p", {
+              class: "sg-field-hint",
+              text: "Для новых клиентов: скидка 15% на первый визит вместо 10%, а другу — бонус 15%.",
+            }),
+          ]),
           el("div", { class: "sg-consent" }, [this.consentCheckbox, consentLabel]),
           policyNote,
           this.captchaContainer,
@@ -383,6 +393,10 @@
       if (!this.selectedSlot) return this.showMessage("Выберите время записи.", "error");
       if (!this.nameInput.value.trim()) return this.showMessage("Укажите имя.", "error");
       if (!this.phoneInput.value.trim()) return this.showMessage("Укажите телефон.", "error");
+      const referrer = this.referrerInput.value.trim();
+      if (referrer && !/^[\d\s+()-]{5,30}$/.test(referrer)) {
+        return this.showMessage("Телефон друга похож на ошибку — проверьте его или оставьте поле пустым.", "error");
+      }
       if (!this.consentCheckbox.checked) {
         return this.showMessage("Необходимо согласие на обработку персональных данных.", "error");
       }
@@ -402,6 +416,7 @@
             start_at: this.selectedSlot.startAt,
             client_name: this.nameInput.value.trim(),
             client_phone: this.phoneInput.value.trim(),
+            referrer_phone: referrer || undefined,
             policy_accepted: true,
             captcha_token: this.captchaToken || undefined,
             idempotency_key: this.idempotencyKey || newIdempotencyKey(),

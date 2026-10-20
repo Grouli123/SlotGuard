@@ -50,6 +50,28 @@ export interface Booking {
   courseSessions: number;
   /** Цена всего курса со скидкой; null для разового сеанса. */
   coursePrice: string | null;
+  /** Мастер отметил «Клиент пришёл» (от визитов считаются первый визит и «Приведи друга»). */
+  visitedAt: string | null;
+  visitDiscount: VisitDiscountKind | null;
+  /** Пометки о скидках — только в списке /admin/bookings. */
+  discount?: BookingDiscountInfo;
+}
+
+export type VisitDiscountKind = "first_visit" | "referee" | "referrer_bonus";
+
+export const VISIT_DISCOUNT_LABELS: Record<VisitDiscountKind, string> = {
+  first_visit: "первый визит",
+  referee: "по приглашению друга",
+  referrer_bonus: "бонус за друга",
+};
+
+export interface BookingDiscountInfo {
+  firstVisit: boolean;
+  referredBy: string | null;
+  referredByName: string | null;
+  referrerBonuses: number;
+  /** Доступные скидки, самая выгодная первой. Пусто для курса (он уже со скидкой). */
+  options: { kind: VisitDiscountKind; percent: number; label: string }[];
 }
 
 /** «Курс 10 сеансов · 11 900 ₽» — или null для разового сеанса. */

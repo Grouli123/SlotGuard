@@ -15,8 +15,24 @@ export function isTotpFormat(code: string): boolean {
   return /^\d{6}$/.test(code);
 }
 
-export function verifyTotp(code: string, secret: string): boolean {
-  return isTotpFormat(code) && authenticator.verify({ token: code, secret });
+// Номер 30-секундного шага, к которому относится код, или null, если код неверный.
+export function totpStep(code: string, secret: string): number | null {
+  if (!isTotpFormat(code)) return null;
+  const delta = authenticator.checkDelta(code, secret);
+  if (delta === null) return null;
+  return Math.floor(Date.now() / 1000 / authenticator.allOptions().step) + delta;
+}
+
+// Принимает код, только если его шаг новее последнего принятого, и запоминает шаг.
+// Перехваченный (подсмотренный) код нельзя использовать второй раз в течение его 30–90 с.
+export async function consumeTotp(adminId: number, code: string, secret: string): Promise<boolean> {
+  const step = totpStep(code, secret);
+  if (step === null) return false;
+  const { count } = await prisma.admin.updateMany({
+    where: { id: adminId, OR: [{ totpLastStep: null }, { totpLastStep: { lt: step } }] },
+    data: { totpLastStep: step },
+  });
+  return count === 1;
 }
 
 // Резервный код вида «abcde-fghjk»: 10 символов из 31 ≈ 49 бит энтропии.
@@ -65,7 +81,7 @@ export async function verifySecondFactor(
 ): Promise<"totp" | "backup_code" | null> {
   if (!admin.totpSecret || !code) return null;
   const trimmed = code.trim();
-  if (verifyTotp(trimmed, admin.totpSecret)) return "totp";
+  if (await consumeTotp(admin.id, trimmed, admin.totpSecret)) return "totp";
   if (!isTotpFormat(trimmed) && (await consumeBackupCode(admin.id, trimmed))) return "backup_code";
   return null;
 }

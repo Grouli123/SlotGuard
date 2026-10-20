@@ -5,6 +5,8 @@ export interface AdminTokenPayload {
   sub: number;
   login: string;
   role: string;
+  // admins.token_version на момент выдачи: если версия в БД выросла, токен отозван.
+  ver: number;
 }
 
 // Все токены админки подписываются одним алгоритмом и несут тип (typ) и аудиторию (aud).
@@ -24,7 +26,7 @@ function sign(payload: AdminTokenPayload, type: TokenType, expiresIn: string): s
     audience: AUDIENCE,
     subject: String(payload.sub),
   };
-  return jwt.sign({ login: payload.login, role: payload.role, typ: type }, config.jwtSecret, options);
+  return jwt.sign({ login: payload.login, role: payload.role, ver: payload.ver, typ: type }, config.jwtSecret, options);
 }
 
 export function signAccessToken(payload: AdminTokenPayload): string {
@@ -41,10 +43,17 @@ export function verifyToken(token: string, expectedType: TokenType): AdminTokenP
   const decoded = jwt.verify(token, config.jwtSecret, options);
   if (typeof decoded !== "object" || decoded === null) throw new Error("Malformed token");
 
-  const { typ, sub, login, role } = decoded as Record<string, unknown>;
+  const { typ, sub, login, role, ver } = decoded as Record<string, unknown>;
   const id = Number(sub);
-  if (typ !== expectedType || !Number.isInteger(id) || id <= 0 || typeof login !== "string" || typeof role !== "string") {
+  if (
+    typ !== expectedType ||
+    !Number.isInteger(id) ||
+    id <= 0 ||
+    typeof login !== "string" ||
+    typeof role !== "string" ||
+    typeof ver !== "number"
+  ) {
     throw new Error("Wrong token type or payload");
   }
-  return { sub: id, login, role };
+  return { sub: id, login, role, ver };
 }

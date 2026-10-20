@@ -210,6 +210,10 @@ model Admin {
   totpSecret   String?  @map("totp_secret")
   // Секрет, выданный при настройке 2FA, но ещё не подтверждённый кодом из приложения.
   totpPendingSecret String?  @map("totp_pending_secret")
+  // Номер 30-секундного шага последнего принятого TOTP-кода: тот же код второй раз не пройдёт.
+  totpLastStep Int?     @map("totp_last_step")
+  // Версия сессий: входит в JWT; увеличение (выход, смена 2FA) отзывает все выданные токены.
+  tokenVersion Int      @default(0) @map("token_version")
   createdAt    DateTime @default(now()) @map("created_at")
 
   confirmedBookings Booking[]

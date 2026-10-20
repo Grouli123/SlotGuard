@@ -98,3 +98,13 @@ export async function login(loginName: string, password: string, totpCode?: stri
   });
   setTokens(data.access_token, data.refresh_token);
 }
+
+// Выход на сервере отзывает все сессии администратора; токены на клиенте удаляются в любом случае.
+export async function logout() {
+  const token = getAccessToken();
+  clearTokens();
+  if (!token) return;
+  await fetch(API_BASE + "/admin/logout", { method: "POST", headers: { Authorization: `Bearer ${token}` } }).catch(
+    () => undefined
+  );
+}

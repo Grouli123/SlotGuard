@@ -1,10 +1,16 @@
 import { FormEvent, useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { api } from "../api";
+import { api, setTokens } from "../api";
 
 interface TwoFactorStatus {
   enabled: boolean;
   backup_codes_left: number;
+}
+
+// Включение/отключение 2FA отзывает прежние сессии; сервер выдаёт новые токены этой вкладке.
+interface TokensResponse {
+  access_token: string;
+  refresh_token: string;
 }
 
 interface SetupResponse {
@@ -24,6 +30,7 @@ export function SecurityPage() {
   const [copied, setCopied] = useState(false);
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
+  const [regenCode, setRegenCode] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function load() {
@@ -59,7 +66,8 @@ export function SecurityPage() {
     setError(null);
     setBusy(true);
     try {
-      const data = await api.post<{ backup_codes: string[] }>("/admin/2fa/enable", { code });
+      const data = await api.post<TokensResponse & { backup_codes: string[] }>("/admin/2fa/enable", { code });
+      setTokens(data.access_token, data.refresh_token);
       setBackupCodes(data.backup_codes);
       setSetup(null);
       setCode("");
@@ -77,13 +85,31 @@ export function SecurityPage() {
     setError(null);
     setBusy(true);
     try {
-      await api.post("/admin/2fa/disable", { password, code });
+      const data = await api.post<TokensResponse>("/admin/2fa/disable", { password, code });
+      setTokens(data.access_token, data.refresh_token);
       setPassword("");
       setCode("");
       setBackupCodes(null);
       await load();
     } catch (err) {
       setError(errorText(err, "Не удалось отключить 2FA"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function regenerateCodes(e: FormEvent) {
+    e.preventDefault();
+    if (!window.confirm("Выпустить новые резервные коды? Старые перестанут действовать.")) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const data = await api.post<{ backup_codes: string[] }>("/admin/2fa/backup-codes", { code: regenCode });
+      setBackupCodes(data.backup_codes);
+      setRegenCode("");
+      await load();
+    } catch (err) {
+      setError(errorText(err, "Не удалось выпустить резервные коды"));
     } finally {
       setBusy(false);
     }
@@ -193,7 +219,31 @@ export function SecurityPage() {
           )}
 
           {status.enabled && (
-            <form onSubmit={disable} style={{ marginTop: 16 }}>
+            <form onSubmit={regenerateCodes} style={{ marginTop: 16 }}>
+              <p className="muted">
+                Резервные коды закончились или могли попасть в чужие руки — выпустите новые (нужен код из приложения).
+              </p>
+              <div className="form-grid">
+                <label>
+                  Код из приложения
+                  <input
+                    value={regenCode}
+                    onChange={(e) => setRegenCode(e.target.value)}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    required
+                  />
+                </label>
+              </div>
+              <button className="btn-secondary" type="submit" style={{ marginTop: 12 }} disabled={busy}>
+                Новые резервные коды
+              </button>
+            </form>
+          )}
+
+          {status.enabled && (
+            <form onSubmit={disable} style={{ marginTop: 24 }}>
               <p className="muted">Чтобы отключить 2FA, введите пароль и код из приложения (или резервный код).</p>
               <div className="form-grid">
                 <label>

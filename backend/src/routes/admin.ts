@@ -8,7 +8,7 @@ import { adminAuth } from "../middleware/adminAuth";
 import { adminLoginRateLimit, adminRefreshRateLimit, adminTwoFactorRateLimit } from "../middleware/rateLimit";
 import { HttpError } from "../lib/httpError";
 import { writeAudit } from "../lib/audit";
-import { TOTP_ISSUER, regenerateBackupCodes, verifySecondFactor, verifyTotp } from "../lib/twoFactor";
+import { TOTP_ISSUER, consumeTotp, regenerateBackupCodes, totpStep, verifySecondFactor } from "../lib/twoFactor";
 import { signAccessToken, signRefreshToken, verifyToken } from "../lib/jwt";
 import {
   adminCancelBooking,
@@ -31,6 +31,11 @@ import { adjustCourseSessions } from "../lib/courses";
 import { getBookingAnalytics, getRevenue, getServiceAnalytics } from "../services/analytics";
 
 export const adminRouter = Router();
+
+function issueTokens(admin: { id: number; login: string; role: string; tokenVersion: number }) {
+  const payload = { sub: admin.id, login: admin.login, role: admin.role, ver: admin.tokenVersion };
+  return { access_token: signAccessToken(payload), refresh_token: signRefreshToken(payload) };
+}
 
 const loginSchema = z.object({
   login: z.string().min(1).max(100),
@@ -75,11 +80,7 @@ adminRouter.post(
       }
     }
 
-    const payload = { sub: admin.id, login: admin.login, role: admin.role };
-    res.json({
-      access_token: signAccessToken(payload),
-      refresh_token: signRefreshToken(payload),
-    });
+    res.json(issueTokens(admin));
   })
 );
 
@@ -99,12 +100,29 @@ adminRouter.post(
     // Берём логин и роль из БД, а не из токена: удалённый админ не продлит доступ,
     // а смена роли вступает в силу при следующем обновлении токена.
     const admin = await prisma.admin.findUnique({ where: { id: payload.sub } });
-    if (!admin) throw new HttpError(401, "Invalid or expired refresh token");
-    res.json({ access_token: signAccessToken({ sub: admin.id, login: admin.login, role: admin.role }) });
+    // Версия не совпала — сессия отозвана (выход, включение/отключение 2FA).
+    if (!admin || admin.tokenVersion !== payload.ver) throw new HttpError(401, "Invalid or expired refresh token");
+    res.json({
+      access_token: signAccessToken({ sub: admin.id, login: admin.login, role: admin.role, ver: admin.tokenVersion }),
+    });
   })
 );
 
 adminRouter.use(adminAuth);
+
+// Выход отзывает все сессии администратора (на всех устройствах): токены из localStorage
+// мог унести кто-то ещё, а удалить их на клиенте недостаточно.
+adminRouter.post(
+  "/logout",
+  asyncHandler(async (req, res) => {
+    const admin = await prisma.admin.update({
+      where: { id: req.admin!.id },
+      data: { tokenVersion: { increment: 1 } },
+    });
+    await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "logout_all_sessions", actor: admin.login });
+    res.json({ ok: true });
+  })
+);
 
 // --- Двухфакторная аутентификация (TOTP) ---
 
@@ -149,17 +167,25 @@ adminRouter.post(
     const admin = await currentAdmin(req.admin!.id);
     if (admin.totpSecret) throw new HttpError(409, "2FA is already enabled", "TOTP_ALREADY_ENABLED");
     if (!admin.totpPendingSecret) throw new HttpError(400, "Start 2FA setup first", "TOTP_SETUP_REQUIRED");
-    if (!verifyTotp(code.trim(), admin.totpPendingSecret)) {
+    const step = totpStep(code.trim(), admin.totpPendingSecret);
+    if (step === null) {
       await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_enable_failed", actor: admin.login });
       throw new HttpError(400, "Invalid 2FA code", "TOTP_INVALID");
     }
-    await prisma.admin.update({
+    // Новая версия сессий: все прежние токены (выданные до 2FA) отзываются, текущая вкладка
+    // получает новые токены в ответе.
+    const updated = await prisma.admin.update({
       where: { id: admin.id },
-      data: { totpSecret: admin.totpPendingSecret, totpPendingSecret: null },
+      data: {
+        totpSecret: admin.totpPendingSecret,
+        totpPendingSecret: null,
+        totpLastStep: step,
+        tokenVersion: { increment: 1 },
+      },
     });
     const backupCodes = await regenerateBackupCodes(admin.id);
     await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_enabled", actor: admin.login });
-    res.json({ enabled: true, backup_codes: backupCodes });
+    res.json({ enabled: true, backup_codes: backupCodes, ...issueTokens(updated) });
   })
 );
 
@@ -179,8 +205,11 @@ adminRouter.post(
       await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_disable_failed", actor: admin.login });
       throw new HttpError(400, "Invalid password or 2FA code", "TOTP_INVALID");
     }
-    await prisma.$transaction([
-      prisma.admin.update({ where: { id: admin.id }, data: { totpSecret: null, totpPendingSecret: null } }),
+    const [updated] = await prisma.$transaction([
+      prisma.admin.update({
+        where: { id: admin.id },
+        data: { totpSecret: null, totpPendingSecret: null, totpLastStep: null, tokenVersion: { increment: 1 } },
+      }),
       prisma.adminBackupCode.deleteMany({ where: { adminId: admin.id } }),
     ]);
     await writeAudit(prisma, {
@@ -190,7 +219,26 @@ adminRouter.post(
       actor: admin.login,
       details: { factor },
     });
-    res.json({ enabled: false });
+    res.json({ enabled: false, ...issueTokens(updated) });
+  })
+);
+
+// Новый набор резервных кодов (старые перестают действовать). Только по коду из приложения:
+// резервным кодом нельзя выпустить себе новые.
+adminRouter.post(
+  "/2fa/backup-codes",
+  adminTwoFactorRateLimit,
+  asyncHandler(async (req, res) => {
+    const { code } = totpCodeSchema.parse(req.body);
+    const admin = await currentAdmin(req.admin!.id);
+    if (!admin.totpSecret) throw new HttpError(409, "2FA is not enabled", "TOTP_NOT_ENABLED");
+    if (!(await consumeTotp(admin.id, code.trim(), admin.totpSecret))) {
+      await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_backup_codes_failed", actor: admin.login });
+      throw new HttpError(400, "Invalid 2FA code", "TOTP_INVALID");
+    }
+    const backupCodes = await regenerateBackupCodes(admin.id);
+    await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_backup_codes_regenerated", actor: admin.login });
+    res.json({ backup_codes: backupCodes });
   })
 );
 

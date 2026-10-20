@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, ReactNode } from "react";
 import { Navigate } from "react-router-dom";
-import { clearTokens, getAccessToken, login as apiLogin } from "./api";
+import { getAccessToken, login as apiLogin, logout as apiLogout } from "./api";
 
 interface AuthContextValue {
   isAuthenticated: boolean;
@@ -19,7 +19,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   function logout() {
-    clearTokens();
+    void apiLogout();
     setIsAuthenticated(false);
   }
 

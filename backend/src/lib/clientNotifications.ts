@@ -1,4 +1,5 @@
 import { prisma } from "../db";
+import { config } from "../config";
 import { BookingWithRelations, registerNotifyHandlers } from "./notify";
 import { telegramSendMessage } from "./telegramApi";
 import { vkSendMessage } from "./vkApi";
@@ -67,26 +68,31 @@ export function registerClientNotifications(): void {
 }
 
 /**
- * Напоминание в день записи: подтверждённые записи, у которых визит сегодня и ещё не наступил,
- * а напоминание ещё не отправлялось. Вызывается по расписанию (см. scheduler.ts) — не привязано
- * к notify-событиям, поэтому идемпотентность обеспечивается полем reminderSentAt.
+ * Напоминание за config.reminderHoursBefore часов до визита: подтверждённые записи, до начала
+ * которых осталось не больше этого срока, а напоминание ещё не отправлялось. Вызывается по
+ * расписанию (см. scheduler.ts, раз в несколько минут) — не привязано к notify-событиям,
+ * поэтому идемпотентность обеспечивается полем reminderSentAt.
  */
 export async function sendTodayReminders(): Promise<number> {
   const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const todayEnd = new Date(todayStart.getTime() + 24 * 60 * 60_000);
+  const leadMs = config.reminderHoursBefore * 3600_000;
 
   const bookings = await prisma.booking.findMany({
     where: {
       status: "confirmed",
       reminderSentAt: null,
-      startAt: { gte: now, lt: todayEnd },
+      startAt: { gt: now, lte: new Date(now.getTime() + leadMs) },
     },
     include: { client: true, service: true },
   });
 
   let sent = 0;
   for (const booking of bookings) {
+    // Подтверждена уже внутри этого срока — клиент только что получил сообщение с временем визита
+    if (booking.confirmedAt && booking.startAt.getTime() - booking.confirmedAt.getTime() < leadMs) {
+      await prisma.booking.update({ where: { id: booking.id }, data: { reminderSentAt: now } });
+      continue;
+    }
     try {
       await notifyClient(
         booking,

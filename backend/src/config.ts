@@ -76,9 +76,11 @@ export const config = {
   maxPendingBookingsPerPhone: Number(
     process.env.MAX_PENDING_BOOKINGS_PER_PHONE ?? 2
   ),
-  // Как часто проверять, кому сегодня пора напомнить о записи (см. lib/clientNotifications.ts).
+  // Напоминание о визите — за столько часов до начала; проверка раз в N минут
+  // (напоминание приходит в пределах этих минут после отметки «за 3 часа»). См. lib/clientNotifications.ts.
+  reminderHoursBefore: Number(process.env.REMINDER_HOURS_BEFORE ?? 3),
   reminderCheckIntervalMinutes: Number(
-    process.env.REMINDER_CHECK_INTERVAL_MINUTES ?? 60
+    process.env.REMINDER_CHECK_INTERVAL_MINUTES ?? 5
   ),
 
   // Буферы вокруг длительности услуги — переодевание+душ до процедуры и душ+отдых после.

@@ -553,7 +553,7 @@ export class BookingConversation {
 
     const s = this.session;
     try {
-      const booking = await this.api.post<Booking>("/bookings", {
+      const booking = await this.api.post<Booking & { referral?: { message: string } | null }>("/bookings", {
         service_id: s.serviceId,
         start_at: s.slot!.startAt,
         client_name: s.name,
@@ -570,6 +570,7 @@ export class BookingConversation {
         {
           text:
             `✅ Заявка №${booking.id} принята! Мастер позвонит вам на ${s.phone}, чтобы подтвердить время.\n\n` +
+            (booking.referral ? `👯 ${booking.referral.message}\n\n` : "") +
             `Посмотреть её можно в «Активные записи».`,
           edit: true,
         },

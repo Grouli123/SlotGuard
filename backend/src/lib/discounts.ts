@@ -84,12 +84,36 @@ type Db = Prisma.TransactionClient | typeof prisma;
  * в той же заявке, так что проверка «есть в базе» отказывала бы всем. Бонус пригласившему
  * здесь НЕ начисляется — только когда мастер отметит визит друга (markVisit).
  */
-export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw: string): Promise<
-  { ok: true } | { ok: false; reason: "SELF" | "ALREADY_VISITED" | "LIMIT_REACHED" | "ALREADY_REGISTERED" }
-> {
+export type ReferralResult =
+  | { ok: true }
+  | { ok: false; reason: "SELF" | "REFERRER_NOT_CLIENT" | "ALREADY_VISITED" | "LIMIT_REACHED" | "ALREADY_REGISTERED" };
+
+/** Что сказать клиенту про указанного пригласившего (сайт и боты). */
+export const REFERRAL_RESULT_MESSAGES: Record<"ok" | Exclude<ReferralResult, { ok: true }>["reason"], string> = {
+  ok: `Приглашение засчитано: на первый визит скидка ${REFERRAL_REFEREE_DISCOUNT_PERCENT}%.`,
+  SELF: "Свой номер нельзя указать как номер пригласившего друга.",
+  REFERRER_NOT_CLIENT:
+    "Номер пригласившего не найден среди клиентов кабинета, поэтому скидка по приглашению не применится. " +
+    `Скидка ${FIRST_VISIT_DISCOUNT_PERCENT}% на первый визит остаётся.`,
+  ALREADY_VISITED: "Скидка по приглашению действует только на первый визит, а вы у нас уже были.",
+  LIMIT_REACHED: "Пригласивший уже использовал лимит приглашений в этом месяце, скидка по приглашению не применится.",
+  ALREADY_REGISTERED: "Приглашение для вашего номера уже засчитано ранее.",
+};
+
+export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw: string): Promise<ReferralResult> {
   const referrerPhone = normalizePhone(referrerPhoneRaw);
   const refereePhone = normalizePhone(refereePhoneRaw);
   if (referrerPhone === refereePhone) return { ok: false, reason: "SELF" };
+
+  // Пригласить может только настоящий клиент: есть подтверждённая запись или состоявшийся визит.
+  // Иначе новичок впишет любой номер (выдуманный, свой второй) и получит 15% вместо 10%.
+  const referrerIsClient = await prisma.booking.count({
+    where: {
+      client: { phone: referrerPhone },
+      OR: [{ visitedAt: { not: null } }, { status: "confirmed" }],
+    },
+  });
+  if (!referrerIsClient) return { ok: false, reason: "REFERRER_NOT_CLIENT" };
 
   const visited = await prisma.booking.count({ where: { visitedAt: { not: null }, client: { phone: refereePhone } } });
   if (visited > 0) return { ok: false, reason: "ALREADY_VISITED" };

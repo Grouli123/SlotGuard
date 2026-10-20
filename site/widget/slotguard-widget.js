@@ -63,6 +63,57 @@
   // Сколько дней вперёд искать ближайшее свободное время, если на выбранную дату его нет.
   const NEXT_FREE_LOOKAHEAD_DAYS = 31;
 
+  // ---------- Российский номер телефона: маска +7 (XXX) XXX-XX-XX ----------
+  // 10 цифр после кода страны; первая 7 или 8 считается кодом страны («8 953…» = «+7 953…»).
+  function phoneDigits(value) {
+    let digits = String(value || "").replace(/\D/g, "");
+    if (digits[0] === "7" || digits[0] === "8") digits = digits.slice(1);
+    return digits.slice(0, 10);
+  }
+
+  function formatPhone(national) {
+    if (!national) return "+7";
+    let out = "+7 (" + national.slice(0, 3);
+    if (national.length > 3) out += ") " + national.slice(3, 6);
+    if (national.length > 6) out += "-" + national.slice(6, 8);
+    if (national.length > 8) out += "-" + national.slice(8, 10);
+    return out;
+  }
+
+  /** Поле телефона: только цифры, +7 подставляется само, не больше 10 цифр номера. */
+  function attachPhoneMask(input) {
+    input.setAttribute("inputmode", "tel");
+    input.setAttribute("autocomplete", "tel");
+    input.setAttribute("maxlength", "18");
+    let lastDigits = "";
+    input.addEventListener("focus", () => {
+      if (!input.value) input.value = "+7";
+    });
+    input.addEventListener("blur", () => {
+      if (input.value === "+7") input.value = "";
+    });
+    input.addEventListener("input", (e) => {
+      // Цифры номера без кода страны. Поле уже начинается с «+7» — всё после него и есть номер,
+      // но привычные «8…»/«7…» в начале пустого номера (или вставка «8 953…») — это тоже код страны.
+      const raw = String(input.value || "");
+      let digits = raw.startsWith("+7") ? raw.slice(2).replace(/\D/g, "") : raw.replace(/\D/g, "");
+      if ((!raw.startsWith("+7") || !lastDigits || digits.length > 10) && (digits[0] === "7" || digits[0] === "8")) {
+        digits = digits.slice(1);
+      }
+      digits = digits.slice(0, 10);
+      // Стёрли скобку/дефис — цифры не изменились: стираем и последнюю цифру, иначе маска «залипнет»
+      if (e.inputType === "deleteContentBackward" && digits === lastDigits) digits = digits.slice(0, -1);
+      lastDigits = digits;
+      input.value = digits || e.inputType !== "deleteContentBackward" ? formatPhone(digits) : "";
+    });
+  }
+
+  /** +7XXXXXXXXXX, если введён полный номер, иначе null. */
+  function fullPhone(input) {
+    const digits = phoneDigits(input.value);
+    return digits.length === 10 ? "+7" + digits : null;
+  }
+
   function rub(n) {
     return `${Math.round(Number(n)).toLocaleString("ru-RU")} ₽`;
   }
@@ -145,9 +196,11 @@
       this.slotsContainer = el("div", { class: "sg-slots" });
 
       this.nameInput = el("input", { type: "text", placeholder: "Ваше имя", maxlength: "200" });
-      this.phoneInput = el("input", { type: "tel", placeholder: "+7 900 000-00-00", maxlength: "30" });
+      this.phoneInput = el("input", { type: "tel", placeholder: "+7 (900) 000-00-00" });
       // «Приведи друга» — как в ботах: необязательный телефон того, кто пригласил
-      this.referrerInput = el("input", { type: "tel", placeholder: "+7 900 000-00-00", maxlength: "30" });
+      this.referrerInput = el("input", { type: "tel", placeholder: "+7 (900) 000-00-00" });
+      attachPhoneMask(this.phoneInput);
+      attachPhoneMask(this.referrerInput);
 
       // Согласие на обработку персональных данных — отдельным документом и отдельной
       // галочкой, которая не стоит заранее (152-ФЗ). Политика — ссылкой для ознакомления.
@@ -394,10 +447,15 @@
 
       if (!this.selectedSlot) return this.showMessage("Выберите время записи.", "error");
       if (!this.nameInput.value.trim()) return this.showMessage("Укажите имя.", "error");
-      if (!this.phoneInput.value.trim()) return this.showMessage("Укажите телефон.", "error");
-      const referrer = this.referrerInput.value.trim();
-      if (referrer && !/^[\d\s+()-]{5,30}$/.test(referrer)) {
-        return this.showMessage("Телефон друга похож на ошибку — проверьте его или оставьте поле пустым.", "error");
+      const clientPhone = fullPhone(this.phoneInput);
+      if (!clientPhone) return this.showMessage("Укажите номер телефона полностью: +7 и 10 цифр.", "error");
+      const referrerTyped = phoneDigits(this.referrerInput.value).length > 0;
+      const referrer = fullPhone(this.referrerInput);
+      if (referrerTyped && !referrer) {
+        return this.showMessage("Номер друга введён не полностью — допишите его или очистите поле.", "error");
+      }
+      if (referrer && referrer === clientPhone) {
+        return this.showMessage("В поле «Вас пригласил друг?» нужен номер друга, а не ваш.", "error");
       }
       if (!this.consentCheckbox.checked) {
         return this.showMessage("Необходимо согласие на обработку персональных данных.", "error");
@@ -417,7 +475,7 @@
             service_id: Number(this.serviceSelect.value),
             start_at: this.selectedSlot.startAt,
             client_name: this.nameInput.value.trim(),
-            client_phone: this.phoneInput.value.trim(),
+            client_phone: clientPhone,
             referrer_phone: referrer || undefined,
             policy_accepted: true,
             captcha_token: this.captchaToken || undefined,
@@ -441,8 +499,10 @@
         const coursePart = booking.courseSessions > 1
           ? ` Курс из ${booking.courseSessions} сеансов за ${rub(booking.coursePrice)}, это первый сеанс.`
           : "";
+        const referralPart = booking.referral ? ` ${booking.referral.message}` : "";
         this.showMessage(
-          `Заявка №${booking.id} принята!${coursePart} Мастер позвонит вам на ${this.phoneInput.value.trim()}, чтобы подтвердить время.`,
+          `Заявка №${booking.id} принята!${coursePart} Мастер позвонит вам на ${formatPhone(phoneDigits(clientPhone))}, ` +
+            `чтобы подтвердить время.${referralPart}`,
           "success"
         );
         this.formSection.classList.add("sg-hidden");
@@ -457,6 +517,8 @@
           this.loadSlots();
         } else if (err.code === "TOO_MANY_PENDING") {
           this.showMessage("У вас уже есть неподтверждённые заявки. Дождитесь звонка мастера.", "error");
+        } else if (err.code === "INVALID_PHONE" || err.code === "INVALID_REFERRER_PHONE") {
+          this.showMessage(err.message, "error");
         } else if (err.code === "CAPTCHA_FAILED") {
           this.showMessage("Подтвердите, что вы не робот, и отправьте заявку ещё раз.", "error");
         } else if (err.status === 429) {

@@ -6,6 +6,7 @@ import { writeAudit } from "../lib/audit";
 import { notify } from "../lib/notify";
 import {
   CourseSessions,
+  ReferralResult,
   VisitDiscountKind,
   applyVisitToReferrals,
   coursePrice,
@@ -267,16 +268,18 @@ export async function createClientBooking(params: {
 
     // «Новый» клиент для «Приведи друга» — ещё ни разу не приходил; это проверяет registerReferral.
     // Не «нет в базе»: у клиента могла быть отменённая заявка, а первого визита ещё не было.
-    if (params.referrerPhone && params.referrerPhone !== params.clientPhone) {
+    let referral: ReferralResult | null = null;
+    if (params.referrerPhone) {
       // Лучшее-старание: сама заявка уже создана, отказ в регистрации приглашения (лимит,
-      // клиент уже приходил) не должен откатывать бронирование.
-      await registerReferral(params.referrerPhone, params.clientPhone).catch((err) =>
-        console.error(`Failed to register referral for booking ${booking.id}:`, err)
-      );
+      // клиент уже приходил) не должен откатывать бронирование — клиенту просто скажем почему.
+      referral = await registerReferral(params.referrerPhone, params.clientPhone).catch((err) => {
+        console.error(`Failed to register referral for booking ${booking.id}:`, err);
+        return null;
+      });
     }
 
     await notify.newPendingBooking(booking);
-    return booking;
+    return Object.assign(booking, { referral });
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
       // Гонка по idempotencyKey — вторая параллельная попытка того же запроса.

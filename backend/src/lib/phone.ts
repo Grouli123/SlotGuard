@@ -10,3 +10,8 @@ export function normalizePhone(raw: string): string {
   if (digits.length === 10 && digits[0] === "9") return `+7${digits}`;
   return raw.trim();
 }
+
+/** Российский номер: после приведения — ровно +7 и 10 цифр. */
+export function isRussianPhone(raw: string): boolean {
+  return /^\+7\d{10}$/.test(normalizePhone(raw));
+}

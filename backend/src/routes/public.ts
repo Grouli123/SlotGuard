@@ -8,7 +8,8 @@ import { createBookingRateLimit, publicFailureRateLimit, publicRateLimit } from 
 import { HttpError } from "../lib/httpError";
 import { issueCsrfToken } from "../lib/csrf";
 import { verifyCaptcha } from "../lib/captcha";
-import { courseOptions } from "../lib/discounts";
+import { REFERRAL_RESULT_MESSAGES, ReferralResult, courseOptions } from "../lib/discounts";
+import { isRussianPhone } from "../lib/phone";
 import {
   cancelBookingByClient,
   cancelBookingByExternalId,
@@ -170,6 +171,16 @@ publicRouter.post(
   csrfProtection,
   asyncHandler(async (req, res) => {
     const body = createBookingSchema.parse(req.body);
+    // Форма на сайте принимает только российские номера (по ним узнаём клиента и звоним).
+    // Боты не ограничены: номер из контакта мессенджера может быть зарубежным.
+    if (req.channel === "site") {
+      if (!isRussianPhone(body.client_phone)) {
+        throw new HttpError(400, "Укажите российский номер телефона: +7 и 10 цифр.", "INVALID_PHONE");
+      }
+      if (body.referrer_phone && !isRussianPhone(body.referrer_phone)) {
+        throw new HttpError(400, "Номер пригласившего друга должен быть российским: +7 и 10 цифр.", "INVALID_REFERRER_PHONE");
+      }
+    }
     const idempotencyKey = req.header("Idempotency-Key") ?? body.idempotency_key;
 
     // Согласие на обработку персональных данных обязательно в любом канале (152-ФЗ): на сайте —
@@ -207,7 +218,17 @@ publicRouter.post(
       policyAccepted: body.policy_accepted,
     });
 
-    res.status(201).json(toPublicBooking(booking));
+    // Итог приглашения «Приведи друга» — чтобы сайт и бот сразу сказали клиенту, засчитано ли оно
+    // (у повторного запроса с тем же ключом идемпотентности итога нет — приглашение уже обработано)
+    const result = (booking as { referral?: ReferralResult | null }).referral ?? null;
+    const referral = result
+      ? {
+          ok: result.ok,
+          code: result.ok ? "OK" : result.reason,
+          message: REFERRAL_RESULT_MESSAGES[result.ok ? "ok" : result.reason],
+        }
+      : null;
+    res.status(201).json({ ...toPublicBooking(booking), referral });
   })
 );
 

@@ -120,6 +120,8 @@ async function handleVkMessage(userId: number, text: string, payloadRaw?: string
  */
 webhookRouter.post("/vk", (req, res) => {
   const body = req.body ?? {};
+  // Тип события без содержимого сообщений — видно, доходят ли события VK до сервера вообще
+  console.log(`VK webhook: ${body.type ?? "?"} (group ${body.group_id ?? "?"})`);
 
   // Без секрета вебхук принимал бы поддельные события от кого угодно — бот отключён, пока
   // VK_SECRET_KEY не задан (см. assertSecureConfig в config.ts).

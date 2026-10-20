@@ -246,6 +246,7 @@ export async function createClientBooking(params: {
           status: "pending_confirmation",
           expiresAt,
           idempotencyKey: params.idempotencyKey,
+          channelUserId: params.telegramId ?? params.vkId ?? params.maxId ?? null,
           courseSessions,
           // Цену курса считаем здесь, от цены услуги в БД, — не доверяем сумме от клиента.
           coursePrice:
@@ -296,6 +297,20 @@ export async function createClientBooking(params: {
   }
 }
 
+const CHANNEL_CLIENT_FIELD = { telegram: "telegramId", vk: "vkId", max: "maxId" } as const;
+
+async function linkChannelToClient(
+  tx: Prisma.TransactionClient,
+  booking: { channel: Channel; channelUserId: string | null; clientId: number }
+) {
+  const field = CHANNEL_CLIENT_FIELD[booking.channel as keyof typeof CHANNEL_CLIENT_FIELD];
+  if (!field || !booking.channelUserId) return;
+  await tx.client.updateMany({
+    where: { id: booking.clientId, [field]: null },
+    data: { [field]: booking.channelUserId },
+  });
+}
+
 export async function confirmBooking(params: {
   bookingId: number;
   adminId: number | null;
@@ -307,6 +322,11 @@ export async function confirmBooking(params: {
     if (existing.status !== "pending_confirmation") {
       throw new HttpError(409, `Booking is in status ${existing.status}, cannot confirm`);
     }
+
+    // Мастер подтверждает запись звонком на телефон клиента — значит, чат, из которого её
+    // создали, действительно принадлежит владельцу телефона: привязываем мессенджер к клиенту
+    // (история, курсы, уведомления). Уже привязанный другой чат не перезаписываем.
+    await linkChannelToClient(tx, existing);
 
     const updated = await tx.booking.update({
       where: { id: existing.id },
@@ -526,7 +546,8 @@ export async function cancelBookingByExternalId(params: {
           : params.channel === "max"
             ? existing.client.maxId
             : null;
-    if (!ownerId || ownerId !== params.externalId) {
+    const createdFromThisChat = existing.channel === params.channel && existing.channelUserId === params.externalId;
+    if (!createdFromThisChat && (!ownerId || ownerId !== params.externalId)) {
       throw new HttpError(403, "Not the owner of this booking");
     }
     if (existing.status !== "pending_confirmation") {
@@ -571,12 +592,17 @@ export async function listClientBookings(params: {
   externalId: string;
   activeOnly?: boolean;
 }) {
+  if (!["telegram", "vk", "max"].includes(params.channel)) return [];
   const clients = await clientsByExternalId(params.channel, params.externalId);
-  if (!clients.length) return [];
 
+  // Записи привязанных к чату клиентов + записи, созданные из этого чата (клиент с таким
+  // телефоном мог уже быть в базе — привязка к чату появится, когда мастер подтвердит запись)
   return prisma.booking.findMany({
     where: {
-      clientId: { in: clients.map((c) => c.id) },
+      OR: [
+        ...(clients.length ? [{ clientId: { in: clients.map((c) => c.id) } }] : []),
+        { channel: params.channel, channelUserId: params.externalId },
+      ],
       ...(params.activeOnly ? { status: { in: ["pending_confirmation", "confirmed"] } } : {}),
     },
     include: { service: true },

@@ -18,12 +18,17 @@ function timeLabel(iso: Date): string {
 }
 
 async function notifyClient(b: BookingWithRelations, text: string): Promise<void> {
-  if (b.channel === "telegram" && b.client.telegramId) {
-    await telegramSendMessage(b.client.telegramId, text);
-  } else if (b.channel === "vk" && b.client.vkId) {
-    await vkSendMessage(Number(b.client.vkId), text);
-  } else if (b.channel === "max" && b.client.maxId) {
-    await maxSendMessage(b.client.maxId, text);
+  // Сначала чат, из которого создана запись: клиент с этим телефоном мог быть в базе раньше
+  // (записывался на сайте), и к нему ещё не привязан мессенджер
+  const telegramId = b.channel === "telegram" ? b.channelUserId ?? b.client.telegramId : null;
+  const vkId = b.channel === "vk" ? b.channelUserId ?? b.client.vkId : null;
+  const maxId = b.channel === "max" ? b.channelUserId ?? b.client.maxId : null;
+  if (telegramId) {
+    await telegramSendMessage(telegramId, text);
+  } else if (vkId) {
+    await vkSendMessage(Number(vkId), text);
+  } else if (maxId) {
+    await maxSendMessage(maxId, text);
   }
   // site/phone — нет канала для проактивного сообщения, клиент узнаёт по звонку.
 }

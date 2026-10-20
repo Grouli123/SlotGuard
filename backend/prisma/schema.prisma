@@ -154,6 +154,9 @@ model Booking {
   serviceId       Int         @map("service_id")
   service         Service     @relation(fields: [serviceId], references: [id])
   channel         Channel
+  // id пользователя в мессенджере, из чата которого создана запись (Telegram/VK/MAX) — для
+  // «Активных записей» и уведомлений, даже если клиент с этим телефоном ещё не привязан к чату
+  channelUserId   String?     @map("channel_user_id")
   status          SlotStatus
   createdAt       DateTime    @default(now()) @map("created_at")
   confirmedAt     DateTime?   @map("confirmed_at")
@@ -180,6 +183,7 @@ model Booking {
   notifications NotificationLog[]
 
   @@index([masterId, status, startAt])
+  @@index([channel, channelUserId])
   @@index([status])
   @@index([expiresAt])
   @@map("bookings")

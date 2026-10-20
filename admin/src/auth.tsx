@@ -4,7 +4,8 @@ import { getAccessToken, login as apiLogin, logout as apiLogout } from "./api";
 
 interface AuthContextValue {
   isAuthenticated: boolean;
-  login: (login: string, password: string, totpCode?: string) => Promise<void>;
+  /** true — пароль слабый, нужно сменить его в «Безопасности». */
+  login: (login: string, password: string, totpCode?: string) => Promise<boolean>;
   logout: () => void;
 }
 
@@ -14,8 +15,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] = useState(() => !!getAccessToken());
 
   async function login(loginName: string, password: string, totpCode?: string) {
-    await apiLogin(loginName, password, totpCode);
+    const mustChange = await apiLogin(loginName, password, totpCode);
     setIsAuthenticated(true);
+    return mustChange;
   }
 
   function logout() {

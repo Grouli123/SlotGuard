@@ -4,7 +4,7 @@
     {
       "name": "site-static",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["-y", "http-server", "site", "-p", "8080", "-c-1"],
+      "runtimeArgs": ["-y", "http-server", "site", "-a", "127.0.0.1", "-p", "8080", "-c-1"],
       "port": 8080
     },
     {

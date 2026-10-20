@@ -6,7 +6,7 @@ export const adminLoginRateLimit = rateLimit({
   limit: 5,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: "Too many login attempts, try again later" },
+  message: { error: "Слишком много попыток входа с этого адреса. Подождите минуту и попробуйте снова.", code: "TOO_MANY_REQUESTS" },
 });
 
 // Настройка и отключение 2FA проверяют коды и пароль — тот же лимит, что у логина,

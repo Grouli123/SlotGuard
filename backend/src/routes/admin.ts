@@ -6,6 +6,8 @@ import { prisma } from "../db";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { adminAuth } from "../middleware/adminAuth";
 import { adminLoginRateLimit, adminRefreshRateLimit, adminTwoFactorRateLimit } from "../middleware/rateLimit";
+import { isWeakAdminPassword, newPasswordProblem } from "../lib/passwordPolicy";
+import { loginLockedMinutes, registerLoginFailure, registerLoginSuccess } from "../lib/loginGuard";
 import { HttpError } from "../lib/httpError";
 import { writeAudit } from "../lib/audit";
 import { TOTP_ISSUER, consumeTotp, regenerateBackupCodes, totpStep, verifySecondFactor } from "../lib/twoFactor";
@@ -51,12 +53,22 @@ adminRouter.post(
   asyncHandler(async (req, res) => {
     const { login, password, totp_code } = loginSchema.parse(req.body);
 
+    // Перебор пароля к одному логину блокируется независимо от IP (см. lib/loginGuard.ts)
+    const lockedFor = loginLockedMinutes(login);
+    if (lockedFor) {
+      throw new HttpError(429, `Слишком много неудачных попыток входа. Попробуйте через ${lockedFor} мин.`, "LOGIN_LOCKED");
+    }
+
     const admin = await prisma.admin.findUnique({ where: { login } });
     // Постоянная работа независимо от того, найден ли логин — против тайминг-атак на перебор логинов.
     const passwordHash = admin?.passwordHash ?? "$argon2id$v=19$m=65536,t=3,p=4$00000000000000000000000000000000$0";
     const passwordValid = await argon2.verify(passwordHash, password).catch(() => false);
 
     if (!admin || !passwordValid) {
+      registerLoginFailure(login);
+      if (admin) {
+        await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "login_failed", actor: `ip:${req.ip}` });
+      }
       throw new HttpError(401, "Invalid credentials");
     }
 
@@ -64,6 +76,7 @@ adminRouter.post(
       const factor = await verifySecondFactor(admin, totp_code);
       if (!factor) {
         if (totp_code) {
+          registerLoginFailure(login);
           await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_login_failed", actor: admin.login });
         }
         throw new HttpError(401, "Invalid or missing 2FA code", "TOTP_REQUIRED");
@@ -80,7 +93,14 @@ adminRouter.post(
       }
     }
 
-    res.json(issueTokens(admin));
+    registerLoginSuccess(login);
+    // Слабый или общеизвестный пароль (в т.ч. учебный из seed): до смены доступна только смена пароля
+    const mustChange = isWeakAdminPassword(password, admin.login);
+    if (mustChange !== admin.mustChangePassword) {
+      await prisma.admin.update({ where: { id: admin.id }, data: { mustChangePassword: mustChange } });
+    }
+    await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "login", actor: `ip:${req.ip}` });
+    res.json({ ...issueTokens(admin), must_change_password: mustChange });
   })
 );
 
@@ -121,6 +141,45 @@ adminRouter.post(
     });
     await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "logout_all_sessions", actor: admin.login });
     res.json({ ok: true });
+  })
+);
+
+// --- Смена пароля ---
+// Текущий пароль + код 2FA (если включена); новый пароль — по политике (lib/passwordPolicy.ts).
+// Смена отзывает все прежние сессии, этой вкладке выдаются новые токены.
+const passwordSchema = z.object({
+  current_password: z.string().min(1).max(256),
+  new_password: z.string().min(1).max(256),
+  totp_code: z.string().max(20).optional(),
+});
+
+adminRouter.post(
+  "/password",
+  adminLoginRateLimit,
+  asyncHandler(async (req, res) => {
+    const { current_password, new_password, totp_code } = passwordSchema.parse(req.body);
+    const admin = await currentAdmin(req.admin!.id);
+    if (!(await argon2.verify(admin.passwordHash, current_password).catch(() => false))) {
+      registerLoginFailure(admin.login);
+      throw new HttpError(400, "Текущий пароль указан неверно", "WRONG_PASSWORD");
+    }
+    if (admin.totpSecret && !(await verifySecondFactor(admin, totp_code))) {
+      throw new HttpError(400, "Нужен действующий код 2FA", "TOTP_REQUIRED");
+    }
+    const problem = newPasswordProblem(new_password, admin.login);
+    if (problem) throw new HttpError(400, problem, "WEAK_PASSWORD");
+    if (new_password === current_password) throw new HttpError(400, "Новый пароль совпадает с текущим", "WEAK_PASSWORD");
+
+    const updated = await prisma.admin.update({
+      where: { id: admin.id },
+      data: {
+        passwordHash: await argon2.hash(new_password, { type: argon2.argon2id }),
+        mustChangePassword: false,
+        tokenVersion: { increment: 1 },
+      },
+    });
+    await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "password_changed", actor: admin.login });
+    res.json(issueTokens(updated));
   })
 );
 

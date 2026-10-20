@@ -6,6 +6,7 @@ import { publicRouter } from "./routes/public";
 import { adminRouter } from "./routes/admin";
 import { webhookRouter } from "./routes/webhook";
 import { errorHandler } from "./middleware/errorHandler";
+import { tunnelGuard } from "./middleware/tunnelGuard";
 
 export function createApp() {
   const app = express();
@@ -13,6 +14,9 @@ export function createApp() {
   // За обратным прокси лимиты запросов должны считаться по реальному IP клиента (X-Forwarded-For),
   // но доверять этому заголовку можно только от своих прокси — их число задаёт TRUST_PROXY.
   app.set("trust proxy", config.trustProxy);
+
+  // Через публичный туннель (ngrok) доступны только вебхуки ботов — не админка и не API
+  app.use(tunnelGuard);
 
   // API отдаёт только JSON: запрещаем встраивание и любые активные ресурсы в ответах.
   app.use(

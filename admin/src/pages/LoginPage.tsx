@@ -18,8 +18,8 @@ export function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      await login(loginName, password, totpCode || undefined);
-      navigate("/requests", { replace: true });
+      const mustChangePassword = await login(loginName, password, totpCode || undefined);
+      navigate(mustChangePassword ? "/security" : "/requests", { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.code === "TOTP_REQUIRED") {
         setNeedsTotp(true);

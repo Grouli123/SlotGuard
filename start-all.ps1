@@ -23,7 +23,7 @@ function Start-Window($title, $command) {
 Start-Window "SlotGuard backend :3000" "npm --prefix backend run dev"
 Start-Sleep -Seconds 5  # бот и туннель обращаются к бэкенду — даём ему подняться
 Start-Window "SlotGuard admin :5173" "npm --prefix admin run dev"
-Start-Window "SlotGuard site :8080" "npx -y http-server site -p 8080 -c-1"
+Start-Window "SlotGuard site :8080" "npx -y http-server site -a 127.0.0.1 -p 8080 -c-1"
 Start-Window "SlotGuard Telegram bot" "npm --prefix backend run bot:client"
 
 if ($ngrok) {

@@ -218,6 +218,8 @@ model Admin {
   totpLastStep Int?     @map("totp_last_step")
   // Версия сессий: входит в JWT; увеличение (выход, смена 2FA) отзывает все выданные токены.
   tokenVersion Int      @default(0) @map("token_version")
+  // Вошёл со слабым/учебным паролем — пока не сменит, доступна только смена пароля (adminAuth)
+  mustChangePassword Boolean @default(false) @map("must_change_password")
   createdAt    DateTime @default(now()) @map("created_at")
 
   confirmedBookings Booking[]

@@ -11,8 +11,8 @@ assertSecureConfig();
 
 const app = createApp();
 
-app.listen(config.port, () => {
-  console.log(`SlotGuard backend listening on port ${config.port}`);
+app.listen(config.port, config.host, () => {
+  console.log(`SlotGuard backend listening on ${config.host}:${config.port}`);
 });
 
 // Служебный Telegram-бот (админ-панель) остаётся в процессе ядра: он вызывает сервисный

@@ -11,6 +11,9 @@ function required(name: string, fallback?: string): string {
 
 export const config = {
   port: Number(process.env.PORT ?? 3000),
+  // Только этот компьютер: иначе админ-API доступен всей локальной сети (Wi-Fi). В Docker —
+  // 0.0.0.0 (наружу порт всё равно публикуется на 127.0.0.1, см. docker-compose.yml).
+  host: process.env.HOST ?? "127.0.0.1",
   nodeEnv: process.env.NODE_ENV ?? "development",
 
   databaseUrl: required("DATABASE_URL"),
@@ -42,6 +45,12 @@ export const config = {
   // Сколько обратных прокси (nginx и т.п.) стоит перед backend: нужно, чтобы лимиты запросов
   // считались по реальному IP клиента, а не по IP прокси. 0 — backend смотрит прямо в интернет.
   trustProxy: Number(process.env.TRUST_PROXY ?? 0),
+  // Адреса, через которые доступны только вебхуки ботов (свой туннель/прокси), через запятую.
+  // Известные домены ngrok/cloudflared распознаются и без этого — см. middleware/tunnelGuard.ts.
+  webhookOnlyHosts: (process.env.WEBHOOK_ONLY_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean),
 
   // Каждому каналу — свой ключ. Формат: "site:key1,telegram:key2,vk:key3"
   channelApiKeys: parseChannelKeys(process.env.CHANNEL_API_KEYS ?? ""),

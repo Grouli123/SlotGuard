@@ -77,6 +77,10 @@ async function request<T>(
   }
 
   const data = await res.json().catch(() => ({}));
+  // Слабый/учебный пароль: сервер пускает только к смене пароля — ведём в «Безопасность»
+  if (res.status === 403 && data.code === "PASSWORD_CHANGE_REQUIRED" && window.location.pathname !== "/security") {
+    window.location.href = "/security";
+  }
   if (!res.ok) {
     throw new ApiError(data.error ?? "Request failed", res.status, data.code);
   }
@@ -90,13 +94,15 @@ export const api = {
   delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
 };
 
-export async function login(loginName: string, password: string, totpCode?: string) {
-  const data = await rawRequest<{ access_token: string; refresh_token: string }>("/admin/login", {
+/** Возвращает true, если пароль слабый и его нужно сменить до работы в админке. */
+export async function login(loginName: string, password: string, totpCode?: string): Promise<boolean> {
+  const data = await rawRequest<{ access_token: string; refresh_token: string; must_change_password?: boolean }>("/admin/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ login: loginName, password, totp_code: totpCode || undefined }),
   });
   setTokens(data.access_token, data.refresh_token);
+  return data.must_change_password === true;
 }
 
 // Выход на сервере отзывает все сессии администратора; токены на клиенте удаляются в любом случае.

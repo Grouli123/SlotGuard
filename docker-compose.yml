@@ -30,6 +30,8 @@ services:
       - ./backend/.env
     environment:
       NODE_ENV: production
+      # Внутри контейнера слушаем все интерфейсы; снаружи порт опубликован только на 127.0.0.1
+      HOST: 0.0.0.0
       DATABASE_URL: "postgresql://slotguard:${POSTGRES_PASSWORD}@postgres:5432/slotguard?schema=public"
     # Наружу backend публикуется через обратный прокси с HTTPS (nginx/Caddy), а не напрямую.
     ports:

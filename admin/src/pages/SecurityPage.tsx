@@ -22,6 +22,77 @@ function errorText(err: unknown, fallback: string) {
   return err instanceof Error ? err.message : fallback;
 }
 
+/** Смена пароля: текущий пароль + код 2FA (если включена). Отзывает прежние сессии. */
+function ChangePasswordCard({ twoFactorEnabled }: { twoFactorEnabled: boolean }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const [totp, setTotp] = useState("");
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (next !== repeat) return setMessage({ ok: false, text: "Новый пароль и повтор не совпадают" });
+    setBusy(true);
+    setMessage(null);
+    try {
+      const tokens = await api.post<TokensResponse>("/admin/password", {
+        current_password: current,
+        new_password: next,
+        totp_code: totp || undefined,
+      });
+      setTokens(tokens.access_token, tokens.refresh_token);
+      setCurrent("");
+      setNext("");
+      setRepeat("");
+      setTotp("");
+      setMessage({ ok: true, text: "Пароль изменён. На других устройствах нужно войти заново." });
+    } catch (err) {
+      setMessage({ ok: false, text: errorText(err, "Не удалось сменить пароль") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="card" style={{ maxWidth: 640, marginTop: 12 }} onSubmit={submit}>
+      <strong>Пароль администратора</strong>
+      <p className="muted">Не короче 12 символов, без логина и общеизвестных паролей. Лучше — фраза из нескольких слов.</p>
+      {message && (
+        <div className={`message ${message.ok ? "message-success" : "message-error"}`} style={{ marginBottom: 12 }}>
+          {message.text}
+        </div>
+      )}
+      <div className="form-grid">
+        <label>
+          Текущий пароль
+          <input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />
+        </label>
+        <label>
+          Новый пароль
+          <input type="password" autoComplete="new-password" minLength={12} value={next} onChange={(e) => setNext(e.target.value)} required />
+        </label>
+        <label>
+          Повторите новый пароль
+          <input type="password" autoComplete="new-password" minLength={12} value={repeat} onChange={(e) => setRepeat(e.target.value)} required />
+        </label>
+        {twoFactorEnabled && (
+          <label>
+            Код 2FA
+            <input inputMode="numeric" maxLength={20} value={totp} onChange={(e) => setTotp(e.target.value)} required />
+          </label>
+        )}
+      </div>
+      <div className="card-actions" style={{ marginTop: 12 }}>
+        <button className="btn-primary" type="submit" disabled={busy}>
+          Сменить пароль
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function SecurityPage() {
   const [status, setStatus] = useState<TwoFactorStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -137,6 +208,8 @@ export function SecurityPage() {
       {error && <div className="message message-error" style={{ margin: "12px 0" }}>{error}</div>}
 
       {status === null && !error && <p className="muted">Загрузка...</p>}
+
+      {status && <ChangePasswordCard twoFactorEnabled={status.enabled} />}
 
       {backupCodes && (
         <div className="card" style={{ maxWidth: 640, marginTop: 12 }}>

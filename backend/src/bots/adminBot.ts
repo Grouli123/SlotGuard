@@ -1,4 +1,4 @@
-import TelegramBot from "node-telegram-bot-api";
+import TelegramBot from "../lib/telegramBot";
 import { config } from "../config";
 import { prisma } from "../db";
 import { registerNotifyHandlers, BookingWithRelations } from "../lib/notify";

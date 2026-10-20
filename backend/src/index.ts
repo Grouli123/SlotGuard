@@ -1,3 +1,4 @@
+import http from "http";
 import { createApp } from "./app";
 import { assertSecureConfig, config } from "./config";
 import { installProcessSafetyNet } from "./lib/processSafety";
@@ -11,7 +12,15 @@ assertSecureConfig();
 
 const app = createApp();
 
-app.listen(config.port, config.host, () => {
+// Медленные соединения (slowloris): заголовки — до 10 с, весь запрос — до 20 с (тела у нас ≤ 32 КБ).
+// Таймауты проверяются раз в connectionsCheckingInterval — по умолчанию 30 с, задаётся только здесь.
+const server = http.createServer(
+  { headersTimeout: 10_000, requestTimeout: 20_000, connectionsCheckingInterval: 2_000, maxHeaderSize: 16 * 1024 },
+  app
+);
+server.keepAliveTimeout = 5_000;
+server.maxHeadersCount = 50;
+server.listen(config.port, config.host, () => {
   console.log(`SlotGuard backend listening on ${config.host}:${config.port}`);
 });
 

@@ -47,6 +47,11 @@ export const config = {
   trustProxy: Number(process.env.TRUST_PROXY ?? 0),
   // Адреса, через которые доступны только вебхуки ботов (свой туннель/прокси), через запятую.
   // Известные домены ngrok/cloudflared распознаются и без этого — см. middleware/tunnelGuard.ts.
+  // Домены, по которым принимается весь API (кроме localhost). Остальные — 421 (DNS rebinding).
+  allowedHosts: (process.env.ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean),
   webhookOnlyHosts: (process.env.WEBHOOK_ONLY_HOSTS ?? "")
     .split(",")
     .map((h) => h.trim().toLowerCase())
@@ -127,8 +132,15 @@ export function assertSecureConfig(): void {
     }
   }
   if (!config.smartCaptchaServerKey) {
-    // Не блокирует запуск: без капчи возможен спам заявками, но не утечка данных.
-    console.warn("[security] SMARTCAPTCHA_SERVER_KEY не задан — форма записи на сайте не защищена капчей от спама");
+    // На боевом сайте без капчи — массовые ложные заявки скриптом; локально только предупреждение
+    if (isProd) problems.push("SMARTCAPTCHA_SERVER_KEY не задан — форма записи не защищена от ложных заявок");
+    else console.warn("[security] SMARTCAPTCHA_SERVER_KEY не задан — форма записи на сайте не защищена капчей от спама");
+  }
+  if (isProd && config.trustProxy === 0) {
+    problems.push("TRUST_PROXY=0 за прокси: все клиенты будут одним IP — один спамер закроет запись всем (задайте 1)");
+  }
+  if (isProd && !config.allowedHosts.length) {
+    problems.push("ALLOWED_HOSTS не задан — укажите домен API (защита от DNS rebinding и чужих доменов)");
   }
   if (!config.sitePublicUrl) {
     problems.push("SITE_PUBLIC_URL не задан — боты не смогут дать клиенту ссылку на Политику и Согласие");

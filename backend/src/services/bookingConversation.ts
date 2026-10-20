@@ -891,6 +891,10 @@ export class BookingConversation {
           this.restoreKeyboardReply(),
         ];
       }
+      if (err instanceof ApiClientError && (err.code === "BLOCKED" || err.code === "TOO_MANY_BOOKINGS")) {
+        this.session = { step: "idle" };
+        return [{ text: err.message, edit: true }, this.restoreKeyboardReply()];
+      }
       if (err instanceof ApiClientError && (err.code === "INVALID_PHONE" || err.code === "INVALID_REFERRER_PHONE")) {
         this.session.step = err.code === "INVALID_PHONE" ? "enter_phone" : "enter_referrer";
         return [{ text: err.message, edit: true }];

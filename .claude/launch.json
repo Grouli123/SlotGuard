@@ -4,21 +4,57 @@
     {
       "name": "site-static",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["-y", "http-server", "site", "-a", "127.0.0.1", "-p", "8080", "-c-1"],
+      "runtimeArgs": [
+        "-y",
+        "http-server",
+        "site",
+        "-a",
+        "127.0.0.1",
+        "-p",
+        "8080",
+        "-c-1"
+      ],
       "port": 8080
     },
     {
       "name": "backend",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "backend", "run", "dev"],
+      "runtimeArgs": [
+        "--prefix",
+        "backend",
+        "run",
+        "dev"
+      ],
       "port": 3000,
       "autoPort": false
     },
     {
       "name": "admin",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "admin", "run", "dev"],
+      "runtimeArgs": [
+        "--prefix",
+        "admin",
+        "run",
+        "dev"
+      ],
       "port": 5173
+    },
+    {
+      "name": "admin-build",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "--prefix",
+        "admin",
+        "vite",
+        "preview",
+        "admin",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "4173",
+        "--strictPort"
+      ],
+      "port": 4173
     }
   ]
 }

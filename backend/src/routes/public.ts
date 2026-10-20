@@ -4,7 +4,7 @@ import { prisma } from "../db";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { apiKeyAuth } from "../middleware/apiKeyAuth";
 import { csrfProtection } from "../middleware/csrfProtection";
-import { createBookingRateLimit, publicFailureRateLimit, publicRateLimit } from "../middleware/rateLimit";
+import { createBookingDailyRateLimit, createBookingRateLimit, publicFailureRateLimit, publicRateLimit } from "../middleware/rateLimit";
 import { HttpError } from "../lib/httpError";
 import { issueCsrfToken } from "../lib/csrf";
 import { verifyCaptcha } from "../lib/captcha";
@@ -183,14 +183,20 @@ const createBookingSchema = z.object({
   idempotency_key: z.string().max(100).optional(),
   captcha_token: z.string().max(4096).optional(),
   policy_accepted: z.boolean().optional(),
+  // Ловушка для ботов: поле скрыто от людей в форме сайта, автозаполнители его заполняют
+  website: z.string().max(200).optional(),
 });
 
 publicRouter.post(
   "/bookings",
   createBookingRateLimit,
+  createBookingDailyRateLimit,
   csrfProtection,
   asyncHandler(async (req, res) => {
     const body = createBookingSchema.parse(req.body);
+    if (req.channel === "site" && body.website) {
+      throw new HttpError(400, "Заявка не прошла проверку. Позвоните нам, пожалуйста.", "BOT_DETECTED");
+    }
     // Форма на сайте принимает только российские номера (по ним узнаём клиента и звоним).
     // Боты не ограничены: номер из контакта мессенджера может быть зарубежным.
     if (req.channel === "site") {

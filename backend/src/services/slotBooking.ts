@@ -15,6 +15,7 @@ import {
   revertVisitInReferrals,
 } from "../lib/discounts";
 import { normalizePhone } from "../lib/phone";
+import { assertAccountLimits, assertNotBlocked } from "../lib/antiSpam";
 import { createCourseOnVisit, revertVisitInCourses, toCourseInfo, useCourseSessionOnVisit } from "../lib/courses";
 
 const bookingInclude = { client: true, service: true } as const;
@@ -195,6 +196,12 @@ export async function createClientBooking(params: {
 
       const masterId = await resolveMasterId(tx, params.masterId);
       await lockMaster(tx, masterId);
+
+      // Ложные заявки: чёрный список и лимиты на аккаунт мессенджера (lib/antiSpam.ts) — до проверки
+      // времени, чтобы заблокированный не узнавал по ответам, какое время занято
+      const channelUserId = params.telegramId ?? params.vkId ?? params.maxId ?? null;
+      await assertNotBlocked(tx, params.clientPhone, params.channel, channelUserId);
+      await assertAccountLimits(tx, params.channel, channelUserId);
 
       const startAt = params.startAt;
       const endAt = new Date(startAt.getTime() + service.durationMinutes * 60_000);

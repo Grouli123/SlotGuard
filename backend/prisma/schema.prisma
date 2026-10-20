@@ -206,6 +206,19 @@ model Client {
   @@map("clients")
 }
 
+// Чёрный список заявок (ложные записи, спам): kind = phone | telegram | vk | max, value — телефон
+// (+7XXXXXXXXXX) или id пользователя в мессенджере. См. lib/antiSpam.ts.
+model BlockedContact {
+  id        Int      @id @default(autoincrement())
+  kind      String
+  value     String
+  reason    String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([kind, value])
+  @@map("blocked_contacts")
+}
+
 model Admin {
   id           Int      @id @default(autoincrement())
   login        String   @unique

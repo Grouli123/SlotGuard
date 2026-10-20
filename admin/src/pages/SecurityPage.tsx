@@ -93,6 +93,68 @@ function ChangePasswordCard({ twoFactorEnabled }: { twoFactorEnabled: boolean })
   );
 }
 
+interface BlockedContact {
+  id: number;
+  kind: "phone" | "telegram" | "vk" | "max";
+  value: string;
+  reason: string | null;
+  createdAt: string;
+}
+
+const BLOCK_KIND_LABELS: Record<BlockedContact["kind"], string> = {
+  phone: "Телефон",
+  telegram: "Telegram",
+  vk: "ВКонтакте",
+  max: "MAX",
+};
+
+/** Чёрный список заявок: с этих телефонов и аккаунтов онлайн-запись не принимается. */
+function BlockedContactsCard() {
+  const [items, setItems] = useState<BlockedContact[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function load() {
+    try {
+      setItems(await api.get<BlockedContact[]>("/admin/blocked"));
+    } catch (err) {
+      setError(errorText(err, "Не удалось загрузить список"));
+    }
+  }
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function unblock(id: number) {
+    if (!window.confirm("Снять блокировку?")) return;
+    try {
+      await api.delete(`/admin/blocked/${id}`);
+      await load();
+    } catch (err) {
+      setError(errorText(err, "Не удалось снять блокировку"));
+    }
+  }
+
+  return (
+    <div className="card" style={{ maxWidth: 640, marginTop: 12 }}>
+      <strong>Заблокированные контакты</strong>
+      <p className="muted">Добавляются кнопкой «Отклонить и заблокировать» в заявках — против ложных записей и спама.</p>
+      {error && <div className="message message-error">{error}</div>}
+      {items && items.length === 0 && <p className="muted">Список пуст.</p>}
+      {items?.map((b) => (
+        <div className="card-row" key={b.id} style={{ padding: "6px 0" }}>
+          <div>
+            {BLOCK_KIND_LABELS[b.kind]}: <strong>{b.value}</strong>
+            <div className="muted">{b.reason ?? ""} · {new Date(b.createdAt).toLocaleDateString("ru-RU")}</div>
+          </div>
+          <button className="btn-secondary" onClick={() => unblock(b.id)}>
+            Разблокировать
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function SecurityPage() {
   const [status, setStatus] = useState<TwoFactorStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -210,6 +272,7 @@ export function SecurityPage() {
       {status === null && !error && <p className="muted">Загрузка...</p>}
 
       {status && <ChangePasswordCard twoFactorEnabled={status.enabled} />}
+      {status && <BlockedContactsCard />}
 
       {backupCodes && (
         <div className="card" style={{ maxWidth: 640, marginTop: 12 }}>

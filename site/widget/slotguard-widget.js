@@ -199,6 +199,8 @@
       this.phoneInput = el("input", { type: "tel", placeholder: "+7 (900) 000-00-00" });
       // «Приведи друга» — как в ботах: необязательный телефон того, кто пригласил
       this.referrerInput = el("input", { type: "tel", placeholder: "+7 (900) 000-00-00" });
+      // Ловушка для ботов: поле невидимо и недоступно с клавиатуры, люди его не заполняют
+      this.honeypotInput = el("input", { type: "text", name: "website", tabindex: "-1", autocomplete: "off", "aria-hidden": "true" });
       attachPhoneMask(this.phoneInput);
       attachPhoneMask(this.referrerInput);
 
@@ -234,6 +236,7 @@
               text: "Для новых клиентов: скидка 15% на первый визит вместо 10%, а другу — бонус 15%.",
             }),
           ]),
+          el("div", { class: "sg-hp", "aria-hidden": "true" }, [this.honeypotInput]),
           el("div", { class: "sg-consent" }, [this.consentCheckbox, consentLabel]),
           policyNote,
           this.captchaContainer,
@@ -487,6 +490,7 @@
             captcha_token: this.captchaToken || undefined,
             idempotency_key: this.idempotencyKey || newIdempotencyKey(),
             course_sessions: this.courseSessions,
+            website: this.honeypotInput.value || undefined,
           },
         });
 
@@ -523,7 +527,7 @@
           this.loadSlots();
         } else if (err.code === "TOO_MANY_PENDING") {
           this.showMessage("У вас уже есть неподтверждённые заявки. Дождитесь звонка мастера.", "error");
-        } else if (err.code === "INVALID_PHONE" || err.code === "INVALID_REFERRER_PHONE") {
+        } else if (["INVALID_PHONE", "INVALID_REFERRER_PHONE", "BLOCKED", "TOO_MANY_BOOKINGS", "BOT_DETECTED"].includes(err.code)) {
           this.showMessage(err.message, "error");
         } else if (err.code === "CAPTCHA_FAILED") {
           this.showMessage("Подтвердите, что вы не робот, и отправьте заявку ещё раз.", "error");

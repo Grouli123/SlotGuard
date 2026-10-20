@@ -47,6 +47,19 @@ export function RequestsPage() {
     }
   }
 
+  async function block(id: number) {
+    if (!window.confirm(`Отклонить заявку №${id} и заблокировать телефон и аккаунт мессенджера? С них больше нельзя будет записаться онлайн.`)) return;
+    setBusyId(id);
+    try {
+      await api.post(`/admin/bookings/${id}/block`, {});
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось заблокировать");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function reject(id: number) {
     const reason = window.prompt("Причина отклонения (необязательно):") ?? undefined;
     setBusyId(id);
@@ -100,6 +113,9 @@ export function RequestsPage() {
               </button>
               <button className="btn-danger" disabled={busyId === b.id} onClick={() => reject(b.id)}>
                 Отклонить
+              </button>
+              <button className="btn-secondary" disabled={busyId === b.id} onClick={() => block(b.id)} title="Ложная заявка или спам">
+                Отклонить и заблокировать
               </button>
             </div>
           </div>

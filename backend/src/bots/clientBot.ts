@@ -1,4 +1,5 @@
 import TelegramBot from "../lib/telegramBot";
+import { THROTTLE_MESSAGE, isChatThrottled, throttleChat } from "../lib/chatThrottle";
 import { config } from "../config";
 import {
   BookingConversation,
@@ -116,16 +117,19 @@ export function startClientBot(): TelegramBot | null {
   });
 
   bot.onText(/^\/start$/, async (msg) => {
+    if (isChatThrottled("telegram", msg.chat.id)) return;
     conversations.delete(msg.chat.id);
     await render(msg.chat.id, await getConversation(msg.chat.id).intro());
   });
 
   bot.onText(/^\/cancel$/, async (msg) => {
+    if (isChatThrottled("telegram", msg.chat.id)) return;
     const chatId = msg.chat.id;
     await render(chatId, await getConversation(chatId).cancelLast());
   });
 
   bot.onText(/^\/help$/, async (msg) => {
+    if (isChatThrottled("telegram", msg.chat.id)) return;
     await bot.sendMessage(
       msg.chat.id,
       "/start — начать заново\n" +
@@ -139,6 +143,11 @@ export function startClientBot(): TelegramBot | null {
   bot.on("callback_query", async (query) => {
     if (!query.message || query.data === undefined) return;
     const chatId = query.message.chat.id;
+    const throttled = throttleChat("telegram", chatId);
+    if (throttled !== "ok") {
+      await bot.answerCallbackQuery(query.id, throttled === "warn" ? { text: THROTTLE_MESSAGE } : undefined).catch(() => undefined);
+      return;
+    }
     const conversation = getConversation(chatId);
     const editTarget = query.message.message_id;
 
@@ -156,8 +165,13 @@ export function startClientBot(): TelegramBot | null {
   });
 
   bot.on("message", async (msg) => {
-    if (msg.text?.startsWith("/")) return; // команды обрабатываются через onText
     const chatId = msg.chat.id;
+    const throttled = throttleChat("telegram", chatId);
+    if (throttled !== "ok") {
+      if (throttled === "warn") await bot.sendMessage(chatId, THROTTLE_MESSAGE).catch(() => undefined);
+      return;
+    }
+    if (msg.text?.startsWith("/")) return; // команды обрабатываются через onText
     const conversation = getConversation(chatId);
 
     try {

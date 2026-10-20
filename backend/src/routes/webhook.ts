@@ -11,6 +11,7 @@ import {
 import { vkAnswerMessageEvent, vkDeleteMessage, vkEditMessage, vkSendMessage } from "../lib/vkApi";
 import { maxAnswerCallback, maxEditMessage, maxSendMessage, phoneFromContactAttachment } from "../lib/maxApi";
 import { safeEqual } from "../lib/secureCompare";
+import { THROTTLE_MESSAGE, throttleChat } from "../lib/chatThrottle";
 
 export const webhookRouter = Router();
 
@@ -82,6 +83,11 @@ async function sendVkIntro(userId: number) {
 const CANCEL_WORDS = ["отмена", "отменить", "/cancel"];
 
 async function handleVkMessage(userId: number, text: string, payloadRaw?: string) {
+  const throttled = throttleChat("vk", userId);
+  if (throttled !== "ok") {
+    if (throttled === "warn") await vkSendMessage(userId, THROTTLE_MESSAGE);
+    return;
+  }
   const conversation = getVkConversation(userId);
 
   let payload: { v?: string } | null = null;
@@ -219,6 +225,12 @@ async function sendMaxIntro(userId: string, callbackId?: string) {
 }
 
 async function handleMaxCallback(userId: string, payload: string, callbackId: string, messageId?: string) {
+  const throttled = throttleChat("max", userId);
+  if (throttled !== "ok") {
+    await maxAnswerCallback(callbackId);
+    if (throttled === "warn") await maxSendMessage(userId, THROTTLE_MESSAGE);
+    return;
+  }
   const conversation = getMaxConversation(userId);
   // Сообщение с нажатой кнопкой — текущее: следующий шаг правит именно его
   if (messageId) remember(maxLastMessageId, userId, messageId);
@@ -227,6 +239,11 @@ async function handleMaxCallback(userId: string, payload: string, callbackId: st
 }
 
 async function handleMaxMessage(userId: string, text: string, contactPhone: string | null) {
+  const throttled = throttleChat("max", userId);
+  if (throttled !== "ok") {
+    if (throttled === "warn") await maxSendMessage(userId, THROTTLE_MESSAGE);
+    return;
+  }
   const conversation = getMaxConversation(userId);
   // Новое сообщение клиента ниже прежнего экрана бота — следующий ответ шлём новым сообщением
   maxLastMessageId.delete(userId);

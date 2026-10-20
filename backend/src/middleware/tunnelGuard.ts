@@ -29,11 +29,24 @@ export function isWebhookOnlyHost(hostHeader: string | undefined): boolean {
   return TUNNEL_SUFFIXES.some((suffix) => host.endsWith(suffix));
 }
 
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]", "::1"];
+
+function hostname(hostHeader: string | undefined): string {
+  const h = (hostHeader ?? "").toLowerCase().trim();
+  return h.startsWith("[") ? h.slice(0, h.indexOf("]") + 1) : h.split(":")[0];
+}
+
 export function tunnelGuard(req: Request, res: Response, next: NextFunction) {
   // X-Forwarded-Host — на случай, если туннель/прокси подменяет Host на localhost
   const viaTunnel = isWebhookOnlyHost(req.header("host")) || isWebhookOnlyHost(req.header("x-forwarded-host"));
-  if (viaTunnel && !ALLOWED_PATHS.some((re) => re.test(req.path))) {
-    return res.status(404).json({ error: "Not found" });
+  if (viaTunnel) {
+    if (!ALLOWED_PATHS.some((re) => re.test(req.path))) return res.status(404).json({ error: "Not found" });
+    return next();
+  }
+  // DNS rebinding: чужой сайт, чей домен указывает на 127.0.0.1, не должен обращаться к API
+  const host = hostname(req.header("host"));
+  if (!LOCAL_HOSTS.includes(host) && !config.allowedHosts.includes(host)) {
+    return res.status(421).json({ error: "Misdirected request" });
   }
   next();
 }

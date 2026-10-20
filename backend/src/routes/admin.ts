@@ -7,6 +7,7 @@ import { asyncHandler } from "../middleware/asyncHandler";
 import { adminAuth } from "../middleware/adminAuth";
 import { adminLoginRateLimit, adminRefreshRateLimit, adminTwoFactorRateLimit } from "../middleware/rateLimit";
 import { isWeakAdminPassword, newPasswordProblem } from "../lib/passwordPolicy";
+import { normalizePhone } from "../lib/phone";
 import { loginLockedMinutes, registerLoginFailure, registerLoginSuccess } from "../lib/loginGuard";
 import { HttpError } from "../lib/httpError";
 import { writeAudit } from "../lib/audit";
@@ -491,6 +492,56 @@ adminRouter.post(
       reason,
     });
     res.json(booking);
+  })
+);
+
+// «Отклонить и заблокировать»: телефон и аккаунт мессенджера заявки — в чёрный список
+// (ложные записи от конкурентов, спам). Неподтверждённая заявка отклоняется.
+adminRouter.post(
+  "/bookings/:id/block",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
+    const { reason } = rejectSchema.parse(req.body ?? {});
+    const booking = await prisma.booking.findUnique({ where: { id }, include: { client: true } });
+    if (!booking) throw new HttpError(404, "Booking not found");
+
+    const entries = [{ kind: "phone", value: normalizePhone(booking.client.phone) }];
+    if (booking.channelUserId && ["telegram", "vk", "max"].includes(booking.channel)) {
+      entries.push({ kind: booking.channel, value: booking.channelUserId });
+    }
+    for (const e of entries) {
+      await prisma.blockedContact.upsert({
+        where: { kind_value: e },
+        create: { ...e, reason: reason ?? `заявка №${id}` },
+        update: {},
+      });
+    }
+    if (booking.status === "pending_confirmation") {
+      await rejectBooking({ bookingId: id, actor: `admin:${req.admin!.login}`, reason: reason ?? "Заблокировано" });
+    }
+    await writeAudit(prisma, { entityType: "booking", entityId: id, action: "contact_blocked", actor: `admin:${req.admin!.login}`, details: { kinds: entries.map((e) => e.kind) } });
+    res.json({ ok: true, blocked: entries.length });
+  })
+);
+
+adminRouter.get(
+  "/blocked",
+  asyncHandler(async (_req, res) => {
+    res.json(await prisma.blockedContact.findMany({ orderBy: { createdAt: "desc" }, take: 500 }));
+  })
+);
+
+adminRouter.delete(
+  "/blocked/:id",
+  asyncHandler(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, "Invalid id");
+    await prisma.blockedContact.delete({ where: { id } }).catch(() => {
+      throw new HttpError(404, "Not found");
+    });
+    await writeAudit(prisma, { entityType: "blocked_contact", entityId: id, action: "unblocked", actor: `admin:${req.admin!.login}` });
+    res.json({ ok: true });
   })
 );
 

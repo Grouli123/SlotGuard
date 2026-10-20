@@ -213,3 +213,12 @@
   color: var(--sg-muted);
   line-height: 1.4;
 }
+
+/* Поле-ловушка для ботов: убрано с экрана, но остаётся в форме */
+.sg-hp {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}

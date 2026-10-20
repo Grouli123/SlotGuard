@@ -2,23 +2,32 @@ import { config } from "../config";
 import { Option } from "../services/bookingConversation";
 
 /**
- * ВНИМАНИЕ: платформа MAX появилась недавно, и на момент разработки не было возможности
- * свериться с окончательной, стабильной версией её Bot API. Реализация ниже сделана по
- * аналогии с Telegram Bot API (MAX публично позиционируется как близкий по духу к нему) —
- * имена полей, путь эндпоинта отправки сообщения и формат клавиатуры/кнопок ДОЛЖНЫ быть
- * сверены с актуальной документацией на dev.max.ru (или откуда платформа её публикует)
- * перед реальным подключением бота. Если схема отличается — правки локализованы в этом
- * файле и в парсинге входящих событий в routes/webhook.ts (обработчик "/max").
+ * Клиент MAX Bot API по официальной документации (dev.max.ru/docs-api) и типам официального
+ * SDK @maxhub/max-bot-api (github.com/max-messenger/max-bot-api-client-ts):
+ * - хост platform-api2.max.ru, токен — только в заголовке Authorization (query не поддерживается);
+ * - POST /messages?user_id=… — отправка, PUT /messages?message_id=… — правка,
+ *   POST /answers?callback_id=… — ответ на нажатие callback-кнопки (можно сразу заменить сообщение);
+ * - inline-клавиатура: attachments [{ type: "inline_keyboard", payload: { buttons: [[…]] } }],
+ *   до 210 кнопок, 30 рядов, 7 в ряд (3 для request_contact); постоянной клавиатуры у MAX нет;
+ * - вебхук: POST /subscriptions { url (только HTTPS, порт 443), update_types, secret },
+ *   секрет приходит в заголовке X-Max-Bot-Api-Secret.
  */
 
-interface MaxKeyboardButton {
-  text: string;
-  type: "callback";
-  payload: string;
+type MaxButton =
+  | { type: "callback"; text: string; payload: string }
+  | { type: "request_contact"; text: string };
+
+export interface MaxKeyboardOpts {
+  options?: Option[];
+  columns?: number;
+  rows?: Option[][];
+  /** Добавить кнопку «Отправить номер телефона» (request_contact). */
+  requestContact?: boolean;
 }
 
-function toMaxButton(o: Option): MaxKeyboardButton {
-  return { text: o.label.slice(0, 64), type: "callback", payload: o.value };
+interface MaxMessageBody {
+  text: string;
+  attachments: unknown[];
 }
 
 function chunk<T>(items: T[], size: number): T[][] {
@@ -27,33 +36,72 @@ function chunk<T>(items: T[], size: number): T[][] {
   return rows;
 }
 
-function buildKeyboard(opts: { options?: Option[]; columns?: number; rows?: Option[][] }): MaxKeyboardButton[][] {
-  return opts.rows
-    ? opts.rows.map((row) => row.map(toMaxButton))
-    : chunk(opts.options ?? [], opts.columns ?? 1).map((row) => row.map(toMaxButton));
+function buildBody(text: string, opts?: MaxKeyboardOpts): MaxMessageBody {
+  const rows: MaxButton[][] = (opts?.rows ?? chunk(opts?.options ?? [], opts?.columns ?? 1)).map((row) =>
+    row.map((o) => ({ type: "callback" as const, text: o.label, payload: o.value }))
+  );
+  if (opts?.requestContact) rows.push([{ type: "request_contact", text: "📱 Отправить номер телефона" }]);
+  return {
+    // Лимит MAX — 4000 символов
+    text: text.slice(0, 4000),
+    // Пустой массив при правке убирает старую клавиатуру с сообщения
+    attachments: rows.length ? [{ type: "inline_keyboard", payload: { buttons: rows } }] : [],
+  };
 }
 
-export async function maxSendMessage(
-  chatId: string,
-  text: string,
-  opts?: { options?: Option[]; columns?: number; rows?: Option[][] }
-): Promise<void> {
-  if (!config.max.botToken) return;
-
-  const body: Record<string, unknown> = { chat_id: chatId, text };
-  if (opts?.rows?.length || opts?.options?.length) {
-    body.attachments = [{ type: "inline_keyboard", payload: { buttons: buildKeyboard(opts) } }];
-  }
-
-  const url = `${config.max.apiBaseUrl}/messages?access_token=${encodeURIComponent(config.max.botToken)}`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+async function maxRequest(method: string, path: string, body?: unknown): Promise<any | null> {
+  if (!config.max.botToken) return null;
+  const res = await fetch(`${config.max.apiBaseUrl}${path}`, {
+    method,
+    headers: { Authorization: config.max.botToken, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    console.error(`MAX sendMessage failed (${res.status}): ${text}`);
+  const data: any = await res.json().catch(() => ({}));
+  // Текст ответа без токена: он передаётся только в заголовке и в лог не попадает
+  if (!res.ok || data?.success === false) {
+    console.error(`MAX ${method} ${path.split("?")[0]} failed (${res.status}): ${JSON.stringify(data).slice(0, 300)}`);
+    return null;
   }
+  return data;
+}
+
+/** Отправляет сообщение пользователю (диалог с ботом) и возвращает его mid — нужен для правки. */
+export async function maxSendMessage(userId: string, text: string, opts?: MaxKeyboardOpts): Promise<string | null> {
+  const data = await maxRequest("POST", `/messages?user_id=${encodeURIComponent(userId)}`, buildBody(text, opts));
+  return data?.message?.body?.mid ?? null;
+}
+
+/** Правит ранее отправленное ботом сообщение (текст и клавиатуру). */
+export async function maxEditMessage(messageId: string, text: string, opts?: MaxKeyboardOpts): Promise<boolean> {
+  const data = await maxRequest("PUT", `/messages?message_id=${encodeURIComponent(messageId)}`, buildBody(text, opts));
+  return data !== null;
+}
+
+/**
+ * Ответ на нажатие callback-кнопки. С text — заменяет сообщение, на котором нажали кнопку
+ * (как «редактировать предыдущий шаг» в Telegram/VK); без — просто подтверждает нажатие.
+ */
+export async function maxAnswerCallback(callbackId: string, text?: string, opts?: MaxKeyboardOpts): Promise<boolean> {
+  const body = text === undefined ? {} : { message: buildBody(text, opts) };
+  const data = await maxRequest("POST", `/answers?callback_id=${encodeURIComponent(callbackId)}`, body);
+  return data !== null;
+}
+
+/** Подписка бота на вебхук (повторный вызов с тем же url обновляет подписку). */
+export async function maxSubscribe(url: string, secret: string, updateTypes: string[]): Promise<boolean> {
+  const data = await maxRequest("POST", "/subscriptions", { url, secret, update_types: updateTypes });
+  return data?.success === true;
+}
+
+export async function maxGetSubscriptions(): Promise<{ url: string; update_types?: string[] }[]> {
+  const data = await maxRequest("GET", "/subscriptions");
+  return data?.subscriptions ?? [];
+}
+
+/** Номер телефона из вложения-контакта (кнопка request_contact): строка TEL в vCard. */
+export function phoneFromContactAttachment(attachment: any): string | null {
+  if (attachment?.type !== "contact") return null;
+  const vcf: string = attachment.payload?.vcf_info ?? "";
+  const m = /^TEL[^:\r\n]*:([^\r\n]+)/im.exec(vcf);
+  return m ? m[1].trim() : null;
 }

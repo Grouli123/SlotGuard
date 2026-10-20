@@ -93,7 +93,7 @@ export const config = {
   max: {
     botToken: process.env.MAX_BOT_TOKEN,
     webhookSecret: process.env.MAX_WEBHOOK_SECRET,
-    apiBaseUrl: process.env.MAX_API_BASE_URL ?? "https://botapi.max.ru",
+    apiBaseUrl: process.env.MAX_API_BASE_URL ?? "https://platform-api.max.ru",
   },
 };
 

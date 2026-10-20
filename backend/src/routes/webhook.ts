@@ -9,7 +9,7 @@ import {
   menuKeyFromText,
 } from "../services/bookingConversation";
 import { vkAnswerMessageEvent, vkDeleteMessage, vkEditMessage, vkSendMessage } from "../lib/vkApi";
-import { maxSendMessage } from "../lib/maxApi";
+import { maxAnswerCallback, maxEditMessage, maxSendMessage, phoneFromContactAttachment } from "../lib/maxApi";
 import { safeEqual } from "../lib/secureCompare";
 
 export const webhookRouter = Router();
@@ -174,80 +174,117 @@ webhookRouter.post("/vk", (req, res) => {
 });
 
 const maxConversations = new Map<string, BookingConversation>();
+// Последнее сообщение бота пользователю (mid) — чтобы следующий шаг правил его, а не слал новое
+const maxLastMessageId = new Map<string, string>();
 
-function getMaxConversation(chatId: string): BookingConversation {
-  const c = maxConversations.get(chatId) ?? new BookingConversation("max", chatId);
-  remember(maxConversations, chatId, c);
+function getMaxConversation(userId: string): BookingConversation {
+  const c = maxConversations.get(userId) ?? new BookingConversation("max", userId);
+  remember(maxConversations, userId, c);
   return c;
 }
 
-async function renderMax(chatId: string, replies: ConversationReply[]) {
-  for (const reply of replies) {
-    await maxSendMessage(chatId, reply.text, { options: reply.options, columns: reply.columns, rows: reply.rows });
-  }
-}
-
-// Меню MAX — inline-кнопки с теми же разделами (постоянной клавиатуры в адаптере MAX нет)
+// Постоянной клавиатуры у MAX нет — меню (те же разделы, что в Telegram/VK) прикрепляется
+// inline-кнопками к приветствию и к сообщению «Чем ещё могу помочь?» в конце сценария
 const MAX_MENU_ROWS = MENU_ROWS.map((row) => row.map((key) => ({ label: MENU[key], value: `menu:${key}` })));
 
-async function sendMaxIntro(chatId: string) {
-  const [intro] = await getMaxConversation(chatId).intro();
-  await maxSendMessage(chatId, intro.text, { rows: MAX_MENU_ROWS });
+/**
+ * Рендер ответов сценария в MAX. callbackId — если ответ на нажатие кнопки: первый шаг с edit
+ * заменяет сообщение, на котором нажали (POST /answers c message), иначе нажатие просто
+ * подтверждается пустым ответом — без этого у клиента «висит» нажатая кнопка.
+ */
+async function renderMax(userId: string, replies: ConversationReply[], callbackId?: string) {
+  let callbackAnswered = !callbackId;
+  for (const reply of replies) {
+    const opts = reply.persistentKeyboard
+      ? { rows: MAX_MENU_ROWS }
+      : { options: reply.options, columns: reply.columns, rows: reply.rows, requestContact: reply.requestContact };
+
+    if (!callbackAnswered && reply.edit && !reply.replace) {
+      callbackAnswered = await maxAnswerCallback(callbackId!, reply.text, opts);
+      if (callbackAnswered) continue;
+    }
+    if (!callbackAnswered) callbackAnswered = await maxAnswerCallback(callbackId!);
+
+    const lastMid = maxLastMessageId.get(userId);
+    if (reply.edit && !reply.replace && lastMid && (await maxEditMessage(lastMid, reply.text, opts))) continue;
+
+    const mid = await maxSendMessage(userId, reply.text, opts);
+    if (mid) remember(maxLastMessageId, userId, mid);
+  }
+  if (!callbackAnswered) await maxAnswerCallback(callbackId!);
 }
 
-async function handleMaxMessage(chatId: string, text: string, callbackPayload?: string) {
-  const conversation = getMaxConversation(chatId);
+async function sendMaxIntro(userId: string, callbackId?: string) {
+  return renderMax(userId, await getMaxConversation(userId).intro(), callbackId);
+}
 
-  if (callbackPayload !== undefined) {
-    if (callbackPayload === "book") return renderMax(chatId, await conversation.start());
-    const replies = await conversation.handleButton(callbackPayload);
-    return replies.length ? renderMax(chatId, replies) : sendMaxIntro(chatId);
+async function handleMaxCallback(userId: string, payload: string, callbackId: string, messageId?: string) {
+  const conversation = getMaxConversation(userId);
+  // Сообщение с нажатой кнопкой — текущее: следующий шаг правит именно его
+  if (messageId) remember(maxLastMessageId, userId, messageId);
+  const replies = await conversation.handleButton(payload);
+  return replies.length ? renderMax(userId, replies, callbackId) : sendMaxIntro(userId, callbackId);
+}
+
+async function handleMaxMessage(userId: string, text: string, contactPhone: string | null) {
+  const conversation = getMaxConversation(userId);
+  // Новое сообщение клиента ниже прежнего экрана бота — следующий ответ шлём новым сообщением
+  maxLastMessageId.delete(userId);
+
+  if (contactPhone) {
+    if (conversation.step === "enter_phone") return renderMax(userId, await conversation.providePhone(contactPhone));
+    return sendMaxIntro(userId);
   }
 
   const normalized = text.trim().toLowerCase();
-  if (["отмена", "отменить", "/cancel"].includes(normalized)) {
-    return renderMax(chatId, await conversation.cancelLast());
-  }
+  if (CANCEL_WORDS.includes(normalized)) return renderMax(userId, await conversation.cancelLast());
   const menuKey = menuKeyFromText(text);
-  if (menuKey) return renderMax(chatId, await conversation.menuSection(menuKey));
+  if (menuKey) return renderMax(userId, await conversation.menuSection(menuKey));
 
   const replies = await conversation.handleText(text);
-  if (replies) return renderMax(chatId, replies);
-
-  return sendMaxIntro(chatId);
+  if (replies) return renderMax(userId, replies);
+  return sendMaxIntro(userId);
 }
 
 /**
- * MAX Bot API вебхук (Этап 5). Схема события — ЛУЧШАЯ ОЦЕНКА по аналогии с Telegram/VK,
- * НЕ подтверждена официальной документацией (см. предупреждение в lib/maxApi.ts и в README).
- * Перед реальным подключением бота нужно свериться с актуальными полями события у MAX и
- * поправить парсинг ниже — сама структура обработчика (проверка секрета → быстрый ответ →
- * асинхронная обработка через общий BookingConversation) останется прежней.
+ * MAX Bot API вебхук: подписка — POST /subscriptions (npm run max:subscribe), секрет приходит
+ * в заголовке X-Max-Bot-Api-Secret. Схема событий — по официальному SDK @maxhub/max-bot-api:
+ * bot_started { user }, message_created { message: { sender, body: { text, attachments } } },
+ * message_callback { callback: { callback_id, payload, user }, message }.
  */
 webhookRouter.post("/max", (req, res) => {
-  const body = req.body ?? {};
+  const update = req.body ?? {};
+  console.log(`MAX webhook: ${update.update_type ?? "?"}`);
 
   // Секрет обязателен: без него любой мог бы слать боту поддельные события от имени клиентов.
   if (!config.max.botToken || !config.max.webhookSecret) {
     return res.status(503).send("MAX bot is not configured");
   }
-
-  const providedSecret = req.header("X-Max-Bot-Api-Secret") ?? body.secret;
-  if (!safeEqual(providedSecret, config.max.webhookSecret)) {
+  if (!safeEqual(req.header("X-Max-Bot-Api-Secret"), config.max.webhookSecret)) {
     console.warn("MAX webhook: invalid secret, rejecting event");
     return res.status(403).send("forbidden");
   }
 
+  // MAX ждёт 200 в течение 30 секунд, иначе повторяет событие — отвечаем сразу, обрабатываем после
   res.status(200).json({ ok: true });
 
-  const update = body.update ?? body;
-  const chatId: string | undefined = update?.message?.sender?.user_id?.toString() ?? update?.chat_id?.toString();
-  const text: string = update?.message?.body?.text ?? update?.text ?? "";
-  const callbackPayload: string | undefined = update?.callback?.payload;
-
-  if (chatId) {
-    handleMaxMessage(chatId, text, callbackPayload).catch((err) =>
-      console.error("MAX message handling failed:", err)
-    );
+  const fail = (err: unknown) => console.error("MAX update handling failed:", err);
+  if (update.update_type === "bot_started" && update.user?.user_id) {
+    const userId = String(update.user.user_id);
+    getMaxConversation(userId); // новый диалог
+    sendMaxIntro(userId).catch(fail);
+  } else if (update.update_type === "message_callback" && update.callback?.user?.user_id) {
+    handleMaxCallback(
+      String(update.callback.user.user_id),
+      String(update.callback.payload ?? ""),
+      String(update.callback.callback_id),
+      update.message?.body?.mid
+    ).catch(fail);
+  } else if (update.update_type === "message_created" && update.message?.sender && !update.message.sender.is_bot) {
+    // Только личный диалог с ботом (в групповых чатах бот не записывает)
+    if (update.message.recipient?.chat_type && update.message.recipient.chat_type !== "dialog") return;
+    const attachments: unknown[] = update.message.body?.attachments ?? [];
+    const contactPhone = attachments.map(phoneFromContactAttachment).find(Boolean) ?? null;
+    handleMaxMessage(String(update.message.sender.user_id), update.message.body?.text ?? "", contactPhone).catch(fail);
   }
 });

@@ -14,7 +14,8 @@
     "prisma:deploy": "prisma migrate deploy",
     "seed": "tsx prisma/seed.ts",
     "typecheck": "tsc --noEmit",
-    "check:content": "tsx scripts/check-site-content.ts"
+    "check:content": "tsx scripts/check-site-content.ts",
+    "max:subscribe": "tsx scripts/max-subscribe.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.20.0",

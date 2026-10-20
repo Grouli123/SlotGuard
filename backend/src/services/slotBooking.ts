@@ -158,7 +158,6 @@ export async function createClientBooking(params: {
     if (existing) return replayOf(existing);
   }
 
-  let isNewClient = false;
 
   try {
     const booking = await prisma.$transaction(async (tx) => {
@@ -187,7 +186,6 @@ export async function createClientBooking(params: {
       }
 
       let client = await tx.client.findFirst({ where: { phone: params.clientPhone } });
-      isNewClient = !client;
       if (!client) {
         client = await tx.client.create({
           data: {
@@ -242,9 +240,11 @@ export async function createClientBooking(params: {
       return created;
     });
 
-    if (isNewClient && params.referrerPhone && params.referrerPhone !== params.clientPhone) {
+    // «Новый» клиент для «Приведи друга» — ещё ни разу не приходил; это проверяет registerReferral.
+    // Не «нет в базе»: у клиента могла быть отменённая заявка, а первого визита ещё не было.
+    if (params.referrerPhone && params.referrerPhone !== params.clientPhone) {
       // Лучшее-старание: сама заявка уже создана, отказ в регистрации приглашения (лимит,
-      // приглашённый уже есть в базе) не должен откатывать бронирование.
+      // клиент уже приходил) не должен откатывать бронирование.
       await registerReferral(params.referrerPhone, params.clientPhone).catch((err) =>
         console.error(`Failed to register referral for booking ${booking.id}:`, err)
       );

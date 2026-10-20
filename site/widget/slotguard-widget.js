@@ -284,7 +284,9 @@
       if (this.courseSessions > 1) {
         this.courseNote.textContent =
           `Сейчас выберите время первого сеанса — остальные ${this.courseSessions - 1} мастер согласует с вами. ` +
-          `Курс действует ${course.validityMonths} мес., оплата на месте при первом визите.`;
+          `Курс действует ${course.validityMonths} мес., оплата на месте при первом визите. ` +
+          "Курс уже со скидкой, поэтому скидки первого визита и «Приведи друга» к нему не добавляются " +
+          "(если вас пригласил друг — укажите его телефон, свой бонус он получит).";
         this.courseNote.classList.remove("sg-hidden");
       } else {
         this.courseNote.classList.add("sg-hidden");

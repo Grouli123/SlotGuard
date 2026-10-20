@@ -320,6 +320,10 @@ function VisitModal({ booking, onClose, onDone }: { booking: Booking; onClose: (
 
         {isCourse ? (
           <p>Курс уже со скидкой — другие скидки к нему не применяются.</p>
+        ) : options.length === 0 ? (
+          <p className="muted">
+            Скидок нет: клиент уже приходил раньше (первый визит засчитан), бонусов за приглашённых друзей у него нет.
+          </p>
         ) : (
           <div className="visit-options">
             {options.map((o) => (

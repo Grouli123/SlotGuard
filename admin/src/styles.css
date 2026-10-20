@@ -477,12 +477,18 @@ th {
   gap: 8px;
   margin: 12px 0;
 }
-.visit-options label {
-  display: flex;
+/* .modal label раскладывает поле в столбец — для радиокнопок нужна строка */
+.modal .visit-options label {
+  flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  font-size: 14px;
   font-weight: 400;
+  color: var(--text);
+  cursor: pointer;
 }
-.visit-options input {
+.modal .visit-options input {
   width: auto;
+  margin: 0;
+  padding: 0;
 }

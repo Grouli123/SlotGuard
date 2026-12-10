@@ -2394,3 +2394,5 @@ body{background:var(--sg-bg)}
 .cabinet-gallery figcaption{font-size:13px;color:var(--sg-ink-soft);margin-top:8px}
 .cabinet-gallery video{background:#0d0b09}
 @media(max-width:760px){.hero-media-overlay{background:linear-gradient(90deg,rgba(13,11,9,.83),rgba(13,11,9,.48))}.cabinet-gallery{grid-template-columns:1fr 1fr}.cabinet-gallery figure:first-child{grid-column:1/-1}.cabinet-gallery img,.cabinet-gallery video{height:180px}}
+
+.cabinet-gallery[hidden]{display:none}

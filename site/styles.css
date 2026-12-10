@@ -2374,3 +2374,23 @@ body.modal-open {
   flex-wrap: wrap;
   gap: 8px 20px;
 }
+
+/* Dark Premium — isolated visual refresh; existing responsive grids remain intact. */
+:root{--sg-bg:#0d0b09;--sg-bg-soft:#14110e;--sg-surface:#191512;--sg-surface-2:#211b16;--sg-panel-light:#211b16;--sg-cream:#191512;--sg-border:#382e24;--sg-border-light:#544332;--sg-gold:#d6b07a;--sg-ink-soft:#c5b9ab;--sg-ink-muted:#a69a8c}
+body{background:var(--sg-bg)}
+.site-header,.site-header.is-scrolled{background:rgba(13,11,9,.96)}
+.hero-copy h1,.section-head h2,.about-copy h2,.booking-info h2{color:#eed0a2}
+.btn-primary{background:linear-gradient(135deg,#efd2a3,#c49a60);color:#17110c}
+.btn-primary:hover{background:#e8c38b}
+.hero-media-img{object-position:center 55%}
+.hero-media-overlay{background:linear-gradient(90deg,#0d0b09 0%,rgba(13,11,9,.91) 30%,rgba(13,11,9,.35) 65%,rgba(13,11,9,.08) 100%)}
+.hero-media-overlay::after{background:linear-gradient(180deg,rgba(13,11,9,.25),transparent 30%,transparent 75%,#0d0b09)}
+.featured-card,.promo-card,.abonement-card,.benefit-card,.price-group,.faq-item{border-color:var(--sg-border-light)}
+.featured-card,.promo-card,.abonement-card,.benefit-card{background:linear-gradient(145deg,#211b16,#14110e)}
+.benefits{background:#14110e;color:var(--sg-ink)}
+.cabinet-gallery{margin-top:40px;display:grid;grid-template-columns:2fr 1fr 1fr;gap:14px}
+.cabinet-gallery figure{margin:0;min-width:0}
+.cabinet-gallery img,.cabinet-gallery video{width:100%;height:260px;object-fit:cover;border:1px solid var(--sg-border-light);border-radius:14px;display:block}
+.cabinet-gallery figcaption{font-size:13px;color:var(--sg-ink-soft);margin-top:8px}
+.cabinet-gallery video{background:#0d0b09}
+@media(max-width:760px){.hero-media-overlay{background:linear-gradient(90deg,rgba(13,11,9,.83),rgba(13,11,9,.48))}.cabinet-gallery{grid-template-columns:1fr 1fr}.cabinet-gallery figure:first-child{grid-column:1/-1}.cabinet-gallery img,.cabinet-gallery video{height:180px}}

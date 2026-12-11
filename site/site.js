@@ -653,18 +653,3 @@
   });
 })();
 
-/* Optional real cabinet media: keep original hero if local media pack is absent. */
-(function(){
-  function initCabinet(){
-    var image=new Image();
-    image.onload=function(){
-      var hero=document.querySelector('.hero-media-img');
-      if(hero){hero.src=image.src;hero.alt='Реальный массажный кабинет Ла Ви';}
-      var gallery=document.getElementById('cabinetGallery');
-      if(gallery)gallery.hidden=false;
-    };
-    image.src='images/cabinet/room.jpg';
-  }
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initCabinet);
-  else initCabinet();
-})();

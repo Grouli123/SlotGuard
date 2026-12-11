@@ -2461,3 +2461,10 @@ section{padding:76px 0;scroll-margin-top:84px}
 .sticky-cta{bottom:max(14px,env(safe-area-inset-bottom))}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* V3: gentle camera push using the actual cabinet photograph, no generated pixels. */
+.hero-media .hero-media-img{width:100%;height:100%;object-fit:cover;object-position:50% 70%;transform-origin:52% 72%;filter:brightness(.98) saturate(.94) sepia(.06);animation:sg-cabinet-enter 9s cubic-bezier(.2,.65,.3,1) both}
+.hero-media .hero-media-overlay{background:linear-gradient(180deg,transparent 65%,rgba(20,17,14,.18));pointer-events:none}
+@keyframes sg-cabinet-enter{from{transform:scale(1)}to{transform:scale(1.13) translate(-1%, -1%)}}
+@media(max-width:760px){.hero-media{aspect-ratio:4/5}.hero-media .hero-media-img{object-position:50% 70%}}
+@media(prefers-reduced-motion:reduce){.hero-media .hero-media-img{animation:none;transform:none}}

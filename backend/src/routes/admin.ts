@@ -1,4 +1,6 @@
-import { snapshot } from "../lib/botGuard";
+import {config} from "../config";
+import { checkAll } from "../lib/botGuard";
+import { channels } from "../lib/incidents";
 import * as schedule from "../services/schedule";
 import { Router } from "express";
 import argon2 from "argon2";
@@ -132,7 +134,35 @@ adminRouter.post(
 );
 
 adminRouter.use(adminAuth);
-adminRouter.get("/shield", (_req, res) => res.set("Cache-Control", "no-store").json(snapshot()));
+adminRouter.get("/shield",asyncHandler(async (req,res)=>{
+  const severity=z.enum(["warning","critical"]).optional().parse(req.query.severity);
+  const [readings,incidents]=await Promise.all([
+    prisma.shieldReading.findMany(),
+    prisma.shieldIncident.findMany({where:{severity},take:100,orderBy:{lastAt:"desc"},
+      include:{deliveries:{select:{channel:true,phase:true,state:true,attempts:true,lastAt:true}}}})
+  ]);
+  const enabled:Record<string,boolean>={admin:!!config.adminBotToken,client:!!config.clientBotToken,
+    max:!!config.max.botToken,vk:!!config.vk.groupToken,inbox:true};
+  const rows=["admin","admin-poll","client","client-poll","max","vk","inbox"].map(source=>{
+    const row=readings.find(r=>r.source===source);
+    const stale = !row || Date.now()-row.checkedAt.getTime() > 100000;
+    const state=!enabled[source.split("-")[0]] || !row ? "unknown" : stale ? "stale" : row.state;
+    return {source,state,checkedAt:row?.checkedAt,successAt:row?.successAt};
+  });
+  res.set("Cache-Control","no-store").json({rows,incidents:incidents.map(({ackBy,openKey,...rest})=>rest),channels:channels()});
+}));
+adminRouter.post("/shield/:id/ack",asyncHandler(async(req,res)=>{
+  const id=z.string().uuid().parse(req.params.id);
+  const result=await prisma.shieldIncident.updateMany({where:{id,status:"open"},
+    data:{status:"acknowledged",ackAt:new Date(),ackBy:req.admin!.id}});
+  res.json({updated:result.count});
+}));
+let manualAt=0;
+adminRouter.post("/shield/check",asyncHandler(async(_req,res)=>{
+  if (Date.now()-manualAt<30000) return res.sendStatus(429);
+  manualAt=Date.now();
+  res.json({checked:await checkAll()});
+}));
 
 // Выход отзывает все сессии администратора (на всех устройствах): токены из localStorage
 // мог унести кто-то ещё, а удалить их на клиенте недостаточно.

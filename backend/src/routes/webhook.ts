@@ -1,5 +1,5 @@
-import { replayCache } from "../lib/replay";
-const repeated = replayCache();
+import { enqueue, startInbox } from "../lib/inbox";
+import { asyncHandler } from "../middleware/asyncHandler";
 import { Router } from "express";
 import { config } from "../config";
 import {
@@ -51,7 +51,7 @@ async function renderVk(userId: number, replies: ConversationReply[]) {
     if (reply.persistentKeyboard) {
       // Явно пересылаем полную постоянную клавиатуру меню — например, после завершения
       // записи, когда до этого была занята одноразовая клавиатура ввода телефона.
-      await vkSendMessage(userId, reply.text, { rows: PERSISTENT_ROWS, persistent: true });
+      if (!await vkSendMessage(userId, reply.text, { rows: PERSISTENT_ROWS, persistent: true })) throw new Error("VK delivery failed");
       continue;
     }
 
@@ -72,7 +72,8 @@ async function renderVk(userId: number, replies: ConversationReply[]) {
       ...sendOpts,
       clearKeyboard: reply.removeKeyboard || reply.requestContact,
     });
-    if (messageId) remember(vkLastMessageId, userId, messageId);
+    if (!messageId) throw new Error("VK delivery failed");
+    remember(vkLastMessageId, userId, messageId);
   }
 }
 
@@ -126,7 +127,7 @@ async function handleVkMessage(userId: number, text: string, payloadRaw?: string
  * согласно разделу 10.3 ТЗ; на "confirmation" отвечаем открытым текстом с кодом,
  * заданным в настройках сообщества.
  */
-webhookRouter.post("/vk", (req, res) => {
+webhookRouter.post("/vk", asyncHandler(async (req, res) => {
   const body = req.body ?? {};
   // Тип события без содержимого сообщений — видно, доходят ли события VK до сервера вообще
 
@@ -150,39 +151,26 @@ webhookRouter.post("/vk", (req, res) => {
     return res.status(403).send("forbidden");
   }
 
-  if (repeated("vk", body.event_id ?? body.object?.event_id)) return res.status(200).send("ok");
-  // VK ожидает быстрый ответ "ok", иначе повторяет отправку события.
-  res.status(200).send("ok");
+  if (!["message_new","message_event"].includes(body.type)) return res.send("ok");
+  if (!(await enqueue("vk",body))) return res.sendStatus(400);
+  return res.send("ok");
+}));
 
+async function processVk(body: any) {
   if (body.type === "message_new") {
     const message = body.object?.message;
-    // from_id > 0 — реальный пользователь; отрицательный/нулевой — эхо исходящего сообщения
-    // самого сообщества (бота). Без этой проверки бот периодически обрабатывал свои же
-    // сообщения как пользовательский ввод, ломая состояние диалога.
-    if (message?.from_id && message.from_id > 0) {
-      handleVkMessage(message.from_id, message.text ?? "", message.payload).catch((err) =>
-        console.error("VK message handling failed:", err)
-      );
-    }
-  }
-
-  // Нажатие callback-кнопки — приходит отдельным типом события, без видимого сообщения в чате.
-  if (body.type === "message_event") {
+    if (message?.from_id > 0) await handleVkMessage(message.from_id,message.text ?? "",message.payload);
+  } else {
     const event = body.object;
-    if (event?.user_id && event?.event_id && event?.peer_id) {
-      vkAnswerMessageEvent(event.event_id, event.user_id, event.peer_id).catch((err) =>
-        console.error("VK sendMessageEventAnswer failed:", err)
-      );
-      const payloadRaw = typeof event.payload === "string" ? event.payload : JSON.stringify(event.payload ?? {});
-      handleVkMessage(event.user_id, "", payloadRaw).catch((err) =>
-        console.error("VK message_event handling failed:", err)
-      );
-    }
+    if (!event?.user_id || !event.event_id || !event.peer_id) throw new Error("Missing callback fields");
+    await vkAnswerMessageEvent(event.event_id,event.user_id,event.peer_id).catch(() => undefined);
+    const payload = typeof event.payload === "string" ? event.payload : JSON.stringify(event.payload ?? {});
+    await handleVkMessage(event.user_id,"",payload);
   }
-});
+}
 
-const maxConversations = new Map<string, BookingConversation>();
 // Последнее сообщение бота пользователю (mid) — чтобы следующий шаг правил его, а не слал новое
+const maxConversations = new Map<string, BookingConversation>();
 const maxLastMessageId = new Map<string, string>();
 
 function getMaxConversation(userId: string): BookingConversation {
@@ -217,7 +205,8 @@ async function renderMax(userId: string, replies: ConversationReply[], callbackI
     if (reply.edit && !reply.replace && lastMid && (await maxEditMessage(lastMid, reply.text, opts))) continue;
 
     const mid = await maxSendMessage(userId, reply.text, opts);
-    if (mid) remember(maxLastMessageId, userId, mid);
+    if (!mid) throw new Error("MAX delivery failed");
+    remember(maxLastMessageId, userId, mid);
   }
   if (!callbackAnswered) await maxAnswerCallback(callbackId!);
 }
@@ -271,7 +260,7 @@ async function handleMaxMessage(userId: string, text: string, contactPhone: stri
  * bot_started { user }, message_created { message: { sender, body: { text, attachments } } },
  * message_callback { callback: { callback_id, payload, user }, message }.
  */
-webhookRouter.post("/max", (req, res) => {
+webhookRouter.post("/max", asyncHandler(async (req, res) => {
   const update = req.body ?? {};
 
   // Секрет обязателен: без него любой мог бы слать боту поддельные события от имени клиентов.
@@ -283,29 +272,32 @@ webhookRouter.post("/max", (req, res) => {
     return res.status(403).send("forbidden");
   }
 
-  const eventKey = update.update_type === "message_callback" ? update.callback?.callback_id
-    : update.update_type === "message_created" ? update.message?.body?.mid : undefined;
-  if (repeated("max:" + update.update_type, eventKey)) return res.status(200).json({ ok: true });
-  // MAX ждёт 200 в течение 30 секунд, иначе повторяет событие — отвечаем сразу, обрабатываем после
-  res.status(200).json({ ok: true });
+  if (!["message_created","message_callback","bot_started"].includes(update.update_type))
+    return res.json({ok:true});
+  if (!(await enqueue("max",update))) return res.sendStatus(400);
+  return res.json({ok:true});
+}));
 
-  const fail = (err: unknown) => console.error("MAX update handling failed:", err);
+async function processMax(update: any) {
   if (update.update_type === "bot_started" && update.user?.user_id) {
     const userId = String(update.user.user_id);
     getMaxConversation(userId); // новый диалог
-    sendMaxIntro(userId).catch(fail);
+    await sendMaxIntro(userId);
   } else if (update.update_type === "message_callback" && update.callback?.user?.user_id) {
-    handleMaxCallback(
+    await handleMaxCallback(
       String(update.callback.user.user_id),
       String(update.callback.payload ?? ""),
       String(update.callback.callback_id),
       update.message?.body?.mid
-    ).catch(fail);
+    );
   } else if (update.update_type === "message_created" && update.message?.sender && !update.message.sender.is_bot) {
     // Только личный диалог с ботом (в групповых чатах бот не записывает)
     if (update.message.recipient?.chat_type && update.message.recipient.chat_type !== "dialog") return;
     const attachments: unknown[] = update.message.body?.attachments ?? [];
     const contactPhone = attachments.map(phoneFromContactAttachment).find(Boolean) ?? null;
-    handleMaxMessage(String(update.message.sender.user_id), update.message.body?.text ?? "", contactPhone).catch(fail);
+    await handleMaxMessage(String(update.message.sender.user_id), update.message.body?.text ?? "", contactPhone);
   }
-});
+}
+export function startWebhookWorker() {
+  startInbox((provider,event) => provider === "vk" ? processVk(event) : processMax(event));
+}

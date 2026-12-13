@@ -1,3 +1,4 @@
+import { Shield } from "../components/Shield";
 import { FormEvent, useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { api, setTokens } from "../api";
@@ -413,42 +414,4 @@ export function SecurityPage() {
       )}
     </div>
   );
-}
-
-type Reading = {state: string; at: number | null};
-type BotRow = {role: "admin" | "client"; api: Reading; polling: Reading};
-const labels: Record<string,string> = {
-  ok:"В норме", unknown:"Нет данных", stale:"Данные устарели", identity:"ID не совпадает",
-  webhook:"Неожиданный webhook", unauthorized:"Ошибка авторизации", forbidden:"Доступ запрещён",
-  conflict:"Возможен конфликт опроса", network:"Сбой связи", limited:"Лимит запросов",
-  error:"Ошибка API", unverified:"Ожидаемый ID не задан"
-};
-function reading(value: Reading) {
-  return (labels[value.state] ?? "Нет данных") + (value.at ? " · " + new Date(value.at).toLocaleTimeString() : "");
-}
-function Shield() {
-  const [rows, setRows] = useState<BotRow[] | null>();
-  useEffect(() => {
-    let active = true;
-    let timer: number;
-    async function refresh() {
-      try {
-        const data = await api.get<BotRow[]>("/admin/shield");
-        if (active) setRows(data);
-      } catch {
-        if (active) setRows(null);
-      }
-      if (active) timer = window.setTimeout(refresh, 30000);
-    }
-    void refresh();
-    return () => {active = false; window.clearTimeout(timer)};
-  }, []);
-  return <section className="card">
-    <h2>Security Shield · Telegram</h2>
-    {rows ? rows.map(row => <p key={row.role}>
-      <strong>{row.role === "admin" ? "Административный бот" : "Клиентский бот"}</strong>
-      <br/>API — {reading(row.api)}<br/>Опрос сообщений — {reading(row.polling)}
-    </p>) : <p>{rows === null ? "Мониторинг недоступен" : "Загрузка…"}</p>}
-    <p className="muted">Время последней проверки указано по часам браузера. Отсутствие ошибок не исключает компрометацию.</p>
-  </section>;
 }

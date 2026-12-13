@@ -911,7 +911,7 @@ export class BookingConversation {
       return [{ text: "Нет активной заявки для отмены, созданной в этой сессии бота." }];
     }
     try {
-      await this.api.post(`/bookings/${lastBookingId}/cancel`, { phone: lastBookingPhone });
+      await this.api.post(`/bookings/${lastBookingId}/cancel-mine`, { external_id: this.externalId });
       this.session.lastBookingId = undefined;
       this.session.lastBookingPhone = undefined;
       return [{ text: `Заявка №${lastBookingId} отменена.` }];

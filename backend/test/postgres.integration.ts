@@ -1,0 +1,405 @@
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { prisma } from "../src/db";
+import { config } from "../src/config";
+import { enqueue, processOne, identity } from "../src/lib/inbox";
+import { observe, deliver, cleanup } from "../src/lib/incidents";
+import { checkProvider } from "../src/lib/providerChecks";
+import { createApp } from "../src/app";
+import { signAccessToken, signRefreshToken } from "../src/lib/jwt";
+import { registerNotifyHandlers } from "../src/lib/notify";
+import * as booking from "../src/services/slotBooking";
+import * as schedule from "../src/services/schedule";
+import { registerReferral } from "../src/lib/discounts";
+import { verifyCaptcha } from "../src/lib/captcha";
+import { spawnSync } from "node:child_process";
+
+const url = new URL(config.databaseUrl);
+assert.ok(["localhost", "127.0.0.1"].includes(url.hostname) && /^\/shield_test(_\d+)?$/.test(url.pathname));
+assert.equal(config.nodeEnv, "development");
+assert.equal(schedule.zone, "Europe/Moscow");
+const actor = "synthetic";
+let base: string;
+const server = createApp();
+for (const channel of ["site", "vk", "max", "telegram"]) config.channelApiKeys.set("test-" + channel, channel);
+const http = server.listen(0, "127.0.0.1", () => {
+  const addr = http.address();
+  if (addr && typeof addr === "object") base = "http://127.0.0.1:" + addr.port;
+});
+after(async () => {
+  http.close();
+  await prisma.$disconnect();
+});
+const local = globalThis.fetch;
+const call = (path: string, key = "site", data?: any, csrf = "") =>
+  local(base + "/api" + path, {
+    method: data ? "POST" : "GET",
+    headers: { "X-Api-Key": "test-" + key, "Content-Type": "application/json", "X-Csrf-Token": csrf },
+    body: data ? JSON.stringify(data) : undefined,
+  });
+let masterId: number, serviceId: number, longId: number;
+let date = schedule.plus(schedule.today(), 3);
+while (new Date(date + "T12:00Z").getUTCDay() !== 1) date = schedule.plus(date, 1);
+const time = (clock: string, d = date) => new Date(d + "T" + clock + ":00");
+const available = (d = date, id = serviceId) =>
+  booking.findAvailableStartTimes({ masterId, serviceId: id, date: d });
+const phone = (n: number) => "+7000000" + String(n).padStart(4, "0");
+const params = (n: number, clock: string, d = date) => ({
+  channel: "telegram" as const,
+  telegramId: String(n),
+  clientPhone: phone(n),
+  clientName: actor,
+  masterId,
+  serviceId,
+  startAt: time(clock, d),
+  policyAccepted: true,
+});
+
+test("PG16 empty fixture, services and master", async () => {
+  assert.equal(await prisma.master.count(), 0);
+  assert.match((await prisma.$queryRawUnsafe<any[]>("SHOW server_version"))[0].server_version, /^16\./);
+  masterId = (await prisma.master.create({ data: { name: actor } })).id;
+  for (const durationMinutes of [60, 120]) {
+    const row = await prisma.service.create({
+      data: { durationMinutes, name: actor + durationMinutes, price: 1000 },
+    });
+    if (durationMinutes === 60) serviceId = row.id;
+    else longId = row.id;
+  }
+  assert.equal((await call("/services")).status, 200);
+});
+
+test("Moscow, midnight, weekends, leave, lunch and rolling extension", async () => {
+  assert.equal(schedule.plus("2027-12-31", 1), "2028-01-01");
+  assert.equal(time("00:00").getUTCHours(), 21);
+  const p = schedule.pattern.parse({
+    masterId,
+    date,
+    days: 7,
+    week: [0, 1, 2, 3, 4],
+    start: "09:00",
+    end: "21:00",
+    lunch: ["13:00", "14:00"],
+    exclude: [schedule.plus(date, 4), schedule.plus(date, 4)],
+    auto: true,
+  });
+  await schedule.openSchedule(p, actor);
+  const times = await available();
+  assert.ok(times.length > (await available(date, longId)).length);
+  assert.equal(
+    times.some((t) => t.getHours() === 13),
+    false,
+  );
+  for (const offset of [4, 5, 6, 7]) assert.equal((await available(schedule.plus(date, offset))).length, 0);
+  await schedule.extendSchedules(schedule.plus(date, 1));
+  assert.ok((await available(schedule.plus(date, 7))).length);
+  assert.ok(((await (await call("/slots?date=" + date + "&service_id=" + serviceId)).json()) as any[]).length);
+});
+
+test("closed hours, lead time and duration crossing midnight rejected", async () => {
+  await schedule.closeSchedule({ masterId, from: date, to: date, hours: ["18:00", "19:00"] }, actor);
+  for (const startAt of [
+    new Date(0),
+    time("18:00"),
+    time("13:00"),
+    time("23:45"),
+    time("10:00", schedule.plus(date, 6)),
+  ])
+    await assert.rejects(booking.createClientBooking({ ...params(1, "10:00"), startAt }), { status: 409 });
+});
+
+test("concurrent double booking, buffers, confirmation, notifications and reopening", async () => {
+  const notices: string[] = [];
+  registerNotifyHandlers({
+    onNewPendingBooking: () => {
+      notices.push("new");
+    },
+    onBookingConfirmed: () => {
+      notices.push("yes");
+    },
+    onBookingCancelled: () => {
+      notices.push("cancel");
+    },
+  });
+  const result = await Promise.allSettled([1, 2].map((n) => booking.createClientBooking(params(n, "10:00"))));
+  assert.equal(result.filter((r) => r.status === "fulfilled").length, 1);
+  const row = await prisma.booking.findFirstOrThrow();
+  assert.equal(
+    (await available()).some((t) => +t === +time("11:00")),
+    false,
+  );
+  await booking.confirmBooking({ bookingId: row.id, adminId: null, actor });
+  await booking.adminCancelBooking({ bookingId: row.id, actor });
+  assert.deepEqual(notices, ["new", "yes", "cancel"]);
+  assert.ok((await available()).some((t) => +t === +time("10:00")));
+});
+
+test("idempotent parallel retry, status scope and cancellation ownership", async () => {
+  const input = { ...params(3, "10:00"), idempotencyKey: "test-retry" };
+  const [a, b] = await Promise.all([booking.createClientBooking(input), booking.createClientBooking(input)]);
+  assert.equal(a.id, b.id);
+  await assert.rejects(booking.createClientBooking({ ...input, telegramId: "4" }), { status: 409 });
+  assert.equal((await call("/bookings/" + a.id + "/status?external_id=4", "telegram")).status, 404);
+  assert.equal((await call("/bookings/" + a.id + "/status?external_id=3", "telegram")).status, 200);
+  assert.equal((await booking.listClientBookings({ channel: "telegram", externalId: "4" })).length, 0);
+  await assert.rejects(
+    booking.cancelBookingByExternalId({ bookingId: a.id, channel: "telegram", externalId: "4" }),
+    { status: 403 },
+  );
+  await booking.cancelBookingByExternalId({ bookingId: a.id, channel: "telegram", externalId: "3" });
+});
+
+test("SmartCaptcha response, CSRF, site proof and invalid fields", async (t) => {
+  config.smartCaptchaServerKey = "synthetic";
+  let status = 503;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ status: "ok" }, { status }));
+  assert.equal(await verifyCaptcha("synthetic"), false);
+  assert.equal(await verifyCaptcha(undefined), false);
+  status = 200;
+  const token = ((await (await call("/csrf-token")).json()) as any).csrf_token;
+  const body = {
+    service_id: serviceId,
+    start_at: time("10:00").toISOString(),
+    client_name: actor,
+    client_phone: phone(5),
+    captcha_token: "synthetic",
+    policy_accepted: true,
+  };
+  assert.equal((await call("/bookings", "site", body)).status, 403);
+  assert.equal((await call("/bookings", "site", { ...body, start_at: "invalid" }, token)).status, 400);
+  const res = await call("/bookings", "site", body, token);
+  assert.equal(res.status, 201);
+  const { id, cancel_token } = (await res.json()) as any;
+  const path = "/bookings/" + id + "/cancel";
+  assert.equal((await call(path, "site", { phone: phone(5) }, token)).status, 403);
+  assert.equal((await call(path, "site", { phone: phone(5), cancel_token }, token)).status, 200);
+});
+
+test("MAX and VK channels, course prices, referral", async () => {
+  for (const [channel, n, sessions] of [
+    ["max", 6, 5],
+    ["vk", 7, 10],
+  ] as const) {
+    const data = {
+      ...params(n, "10:00", schedule.plus(date, n - 5)),
+      channel,
+      telegramId: undefined,
+      [channel + "Id"]: String(n),
+      courseSessions: sessions,
+    };
+    const row = await booking.createClientBooking(data);
+    assert.equal(row.client.telegramId, null);
+    assert.equal(row.client.vkId, null);
+    assert.equal(row.client.maxId, null);
+    assert.equal(Number(row.coursePrice), sessions === 5 ? 4500 : 8500);
+    await booking.confirmBooking({ bookingId: row.id, adminId: null, actor });
+    assert.equal((await booking.listClientBookings({ channel, externalId: String(n) })).length, 1);
+    await booking.markVisit({ bookingId: row.id, discount: null, actor });
+    const [course] = await booking.listClientCourses({ channel, externalId: String(n) });
+    assert.equal(course.sessionsLeft, sessions - 1);
+    assert.equal(course.sessionsTotal, sessions);
+  }
+  assert.equal((await registerReferral(phone(6), phone(8))).ok, true);
+  assert.equal((await registerReferral(phone(6), phone(8))).ok, false);
+});
+
+test("account submission ceiling", async () => {
+  const d = schedule.plus(date, 3);
+  for (const clock of ["10:00", "15:00"]) await booking.createClientBooking(params(9, clock, d));
+  await assert.rejects(booking.createClientBooking(params(9, "18:00", d)), { status: 429 });
+});
+
+test("encrypted inbox across process restart and concurrent workers", async () => {
+  const e = {
+    type: "message_new",
+    group_id: 2,
+    event_id: "evt",
+    secret: "synthetic",
+    object: { message: { text: "test-marker" } },
+  };
+  await Promise.all(Array.from({ length: 12 }, () => enqueue("vk", e)));
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "-e",
+      'const {enqueue}=require("./src/lib/inbox.ts");enqueue("vk",' +
+        JSON.stringify(e) +
+        ").then(()=>process.exit(0))",
+    ],
+    { timeout: 15000 },
+  );
+  assert.equal(child.status, 0);
+  assert.equal(await prisma.shieldEvent.count(), 1);
+  const row = await prisma.shieldEvent.findFirstOrThrow();
+  assert.ok(!Buffer.from(row.payload!).includes("test-marker"));
+  let calls = 0;
+  await Promise.all(
+    Array.from({ length: 8 }, () =>
+      processOne(async (_, event) => {
+        calls++;
+        assert.equal(event.secret, undefined);
+        assert.equal(event.object.message.text, "test-marker");
+      }),
+    ),
+  );
+  assert.equal(calls, 1);
+  assert.equal((await prisma.shieldEvent.findFirstOrThrow()).state, "done");
+  assert.equal(await enqueue("max", { update_type: "message_created" }), false);
+  assert.notEqual(
+    identity("max", { update_type: "message_callback", callback: { callback_id: "1" } }),
+    identity("max", { update_type: "message_callback", callback: { callback_id: "2" } }),
+  );
+});
+
+test("failed handler, retry, abandoned lease and cleanup", async () => {
+  await enqueue("max", { update_type: "message_created", message: { body: { mid: "m" } } });
+  await processOne(async () => {
+    throw Error("synthetic");
+  });
+  const failed = await prisma.shieldEvent.findFirstOrThrow({ where: { state: "queued" } });
+  assert.ok(failed.payload);
+  assert.equal(
+    await processOne(async () => {
+      throw Error("unexpected early retry");
+    }),
+    false,
+  );
+  await prisma.shieldEvent.update({ where: { id: failed.id }, data: { state: "running", nextAt: new Date(0) } });
+  await processOne(async () => {});
+  await prisma.shieldEvent.update({ where: { id: failed.id }, data: { createdAt: new Date(0) } });
+  await cleanup();
+  assert.equal(await prisma.shieldEvent.count({ where: { id: failed.id } }), 0);
+});
+
+test("incidents, acknowledgment, access/refresh boundaries, retry and recovery", async (t) => {
+  Object.assign(process.env, {
+    SHIELD_MAX_ADMIN_ID: "123",
+    SHIELD_RESEND_KEY: "synthetic",
+    SHIELD_TO: "ops@example.invalid",
+    SHIELD_FROM: "bot@example.invalid",
+  });
+  config.max.botToken = "synthetic";
+  const admin = await prisma.admin.create({ data: { login: actor, passwordHash: "unused" } });
+  const payload = { sub: admin.id, login: actor, role: "admin", ver: 0 };
+  const get = (token: string, path = "", method = "GET") =>
+    local(base + "/api/admin/shield" + path, { method, headers: { Authorization: "Bearer " + token } });
+  const access = signAccessToken(payload);
+  assert.equal((await get(signRefreshToken(payload))).status, 401);
+  await Promise.all([observe("admin", "conflict"), observe("admin", "conflict")]);
+  const event = await prisma.shieldIncident.findFirstOrThrow();
+  assert.equal(event.repeats, 2);
+  assert.equal(await prisma.shieldDelivery.count(), 2);
+  assert.equal((await get(access, "/" + event.id + "/ack", "POST")).status, 200);
+  const view = (await (await get(access)).json()) as any;
+  assert.equal(view.incidents[0].status, "acknowledged");
+  assert.ok(!JSON.stringify(view).includes("example.invalid"));
+  let fail = true;
+  const mock = t.mock.method(globalThis, "fetch", async (path: string) =>
+    path.includes("resend.com")
+      ? Response.json({ id: "test" }, { status: fail ? 503 : 200 })
+      : Response.json({ message: { body: { mid: "x" } } }),
+  );
+  const now = Date.now() + 1000;
+  assert.equal(await deliver("email", new Date(now)), false);
+  assert.equal(await deliver("max", new Date(now)), true);
+  fail = false;
+  assert.equal(await deliver("email", new Date(now + 1000)), undefined);
+  assert.equal(await deliver("email", new Date(now + 61000)), true);
+  await observe("admin", "ok");
+  assert.equal(await deliver("email", new Date(now + 125000)), true);
+  assert.equal(await deliver("max", new Date(now + 125000)), true);
+  assert.equal(mock.mock.callCount(), 5);
+  assert.equal((await prisma.shieldIncident.findFirstOrThrow()).status, "recovered");
+  await prisma.admin.update({ where: { id: admin.id }, data: { tokenVersion: 1 } });
+  assert.equal((await get(access)).status, 401);
+});
+
+test("MAX and VK metadata, webhook mismatch and provider failures", async (t) => {
+  Object.assign(process.env, {
+    SHIELD_MAX_ID: "42",
+    SHIELD_MAX_WEBHOOK: "https://example.invalid/max",
+    SHIELD_VK_WEBHOOK: "https://example.invalid/vk",
+  });
+  Object.assign(config.vk, { groupId: 42, groupToken: "synthetic", secretKey: "synthetic" });
+  config.max.botToken = "synthetic";
+  let status = 200;
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    const data = path.endsWith("/me")
+      ? { user_id: 42, is_bot: true }
+      : path.endsWith("/subscriptions")
+        ? { subscriptions: [{ url: "https://example.invalid/max" }] }
+        : path.endsWith("getById")
+          ? { response: { groups: [{ id: 42 }] } }
+          : {
+              response: { items: [{ url: "https://example.invalid/vk", secret_key: "synthetic", status: "ok" }] },
+            };
+    return Response.json(data, { status });
+  });
+  assert.equal(await checkProvider("max"), "ok");
+  assert.equal(await checkProvider("vk"), "ok");
+  process.env.SHIELD_MAX_ID = "41";
+  assert.equal(await checkProvider("max"), "identity");
+  process.env.SHIELD_VK_WEBHOOK = "https://example.invalid/changed";
+  assert.equal(await checkProvider("vk"), "webhook");
+  status = 401;
+  assert.equal(await checkProvider("max"), "unauthorized");
+  status = 429;
+  assert.equal(await checkProvider("vk"), "limited");
+});
+
+test("authenticated HTTP delivery persisted once and invalid secret ignored", async () => {
+  config.max.webhookSecret = "synthetic";
+  const post = (secret: string) =>
+    local(base + "/webhook/max", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Max-Bot-Api-Secret": secret },
+      body: JSON.stringify({
+        update_type: "message_callback",
+        callback: { callback_id: "cb", user: { user_id: 123 } },
+      }),
+    });
+  assert.equal((await post("wrong")).status, 403);
+  const responses = await Promise.all([post("synthetic"), post("synthetic")]);
+  assert.ok(responses.every((r) => r.status === 200));
+  assert.equal(await prisma.shieldEvent.count({ where: { state: "queued" } }), 1);
+});
+
+test("racing confirmation and owner cancellation cannot both win", async () => {
+  const row = await booking.createClientBooking(params(10, "15:00"));
+  const actions = await Promise.allSettled([
+    booking.confirmBooking({ bookingId: row.id, adminId: null, actor }),
+    booking.cancelBookingByExternalId({ bookingId: row.id, channel: "telegram", externalId: "10" }),
+  ]);
+  assert.equal(actions.filter((r) => r.status === "fulfilled").length, 1);
+});
+
+test("notification adapters route to the originating channel only", async (t) => {
+  const { registerClientNotifications } = await import("../src/lib/clientNotifications");
+  const { notify } = await import("../src/lib/notify");
+  registerClientNotifications();
+  config.clientBotToken = "synthetic";
+  config.vk.groupToken = "synthetic";
+  config.max.botToken = "synthetic";
+  const hosts: string[] = [];
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    const host = new URL(path).hostname;
+    hosts.push(host);
+    return Response.json({ ok: true, response: 1, message: { body: { mid: "test" } } });
+  });
+  for (const channel of ["telegram", "vk", "max"] as const) {
+    const row = await prisma.booking.findFirstOrThrow({
+      where: { channel },
+      include: { client: true, service: true },
+    });
+    await notify.bookingConfirmed(row);
+  }
+  assert.deepEqual(hosts, ["api.telegram.org", "api.vk.com", new URL(config.max.apiBaseUrl).hostname]);
+});
+
+test("site submission limit applies to invalid synthetic submissions", async () => {
+  const results = [];
+  for (let i = 0; i < 6; i++) results.push((await call("/bookings", "site", {})).status);
+  assert.equal(results.at(-1), 429);
+});

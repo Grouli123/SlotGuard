@@ -23,7 +23,6 @@ export function errorHandler(
   if (bodyError?.type === "entity.too.large") {
     return res.status(413).json({ error: "Request body too large" });
   }
-  // Подробности (стек, SQL, данные клиентов) — только в лог сервера, клиенту — общий текст.
-  console.error(`[error] ${req.method} ${req.path}:`, err);
+  console.error("[error]",req.method,err instanceof Error ? err.name : "Unknown");
   return res.status(500).json({ error: "Internal server error" });
 }

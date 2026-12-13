@@ -8,11 +8,11 @@
  */
 export function installProcessSafetyNet(label: string): void {
   process.on("unhandledRejection", (reason) => {
-    console.error(`[${label}] Unhandled rejection (процесс продолжает работу):`, reason);
+    console.error(`[${label}] Unhandled rejection (процесс продолжает работу)`);
   });
 
   process.on("uncaughtException", (err) => {
-    console.error(`[${label}] Uncaught exception, завершаю процесс для перезапуска супервизором:`, err);
+    console.error(`[${label}] Uncaught exception, завершаю процесс для перезапуска супервизором`);
     process.exit(1);
   });
 }

@@ -11,6 +11,17 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: shield_test
+          POSTGRES_PASSWORD: synthetic
+          TZ: Europe/Moscow
+        ports: ["127.0.0.1:56164:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d shield_test"
+          --health-interval 5s --health-timeout 4s --health-retries 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -30,13 +41,22 @@ jobs:
       - name: Backend
         working-directory: backend
         env:
-          DATABASE_URL: postgresql://localhost/test
+          DATABASE_URL: postgresql://postgres:synthetic@127.0.0.1:56164/shield_test
+          TZ: Europe/Moscow
           JWT_SECRET: synthetic
         run: |
           npm ci --ignore-scripts
           npx --no-install prisma generate
           npm run build
           node --import tsx --test test/*.test.ts
+          npx --no-install prisma migrate deploy
+          npx --no-install prisma migrate status
+          node --import tsx --test test/postgres.integration.ts
+      - name: Operational script checks
+        run: |
+          bash -n scripts/check-vps.sh
+          bash -n scripts/restore-check.sh
+          python3 -m unittest discover -s scripts -p "test_*.py"
       - name: Admin
         working-directory: admin
         run: npm ci --ignore-scripts && npm run build

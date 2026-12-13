@@ -143,6 +143,13 @@ export function assertSecureConfig(): void {
     if (isProd) problems.push("SMARTCAPTCHA_SERVER_KEY не задан — форма записи не защищена от ложных заявок");
     else console.warn("[security] SMARTCAPTCHA_SERVER_KEY не задан — форма записи на сайте не защищена капчей от спама");
   }
+  if (isProd && (config.max.botToken || config.vk.groupToken) &&
+      (!/^[a-f0-9]{64}$/i.test(process.env.SHIELD_INBOX_KEY ?? "") || process.env.SHIELD_INBOX_KEY === config.jwtSecret)) {
+    problems.push("Задайте независимый SHIELD_INBOX_KEY (openssl rand -hex 32)");
+  }
+  if (isProd && config.smartCaptchaServerKey?.startsWith("ysc1_")) {
+    problems.push("Для сервера нужен секретный ключ SmartCaptcha");
+  }
   if (isProd && config.trustProxy === 0) {
     problems.push("TRUST_PROXY=0 за прокси: все клиенты будут одним IP — один спамер закроет запись всем (задайте 1)");
   }

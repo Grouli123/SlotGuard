@@ -11,7 +11,7 @@ export async function telegramSendMessage(chatId: string, text: string): Promise
 
   const res = await fetch(`https://api.telegram.org/bot${config.clientBotToken}/sendMessage`, {
     method: "POST",
-      redirect: "error",
+    redirect: "error", signal: AbortSignal.timeout(15000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ chat_id: chatId, text }),
   });

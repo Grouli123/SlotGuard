@@ -298,3 +298,54 @@ model ScheduleClosure {
   @@index([masterId, endAt])
   @@map("schedule_closures")
 }
+
+model ShieldEvent {
+  id        String   @id
+  provider  String
+  payload   Bytes?
+  state     String   @default("queued")
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  nextAt    DateTime @default(now()) @db.Timestamptz(3)
+  @@index([state, nextAt])
+  @@index([createdAt])
+}
+
+model ShieldIncident {
+  id          String    @id @default(uuid())
+  openKey     String?   @unique
+  source      String
+  kind        String
+  severity    String
+  status      String    @default("open")
+  firstAt     DateTime  @default(now()) @db.Timestamptz(3)
+  lastAt      DateTime  @default(now()) @db.Timestamptz(3)
+  repeats     Int       @default(1)
+  ackAt       DateTime? @db.Timestamptz(3)
+  ackBy       Int?
+  recoveredAt DateTime? @db.Timestamptz(3)
+  deliveries  ShieldDelivery[]
+  @@index([recoveredAt])
+  @@index([lastAt])
+}
+
+model ShieldDelivery {
+  id         String   @id @default(uuid())
+  incidentId String
+  incident   ShieldIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  channel    String
+  phase      String
+  state      String   @default("queued")
+  attempts   Int      @default(0)
+  nextAt     DateTime @default(now()) @db.Timestamptz(3)
+  lastAt     DateTime? @db.Timestamptz(3)
+  @@unique([incidentId, channel, phase])
+  @@index([state, nextAt])
+}
+
+model ShieldReading {
+  source    String @id
+  state     String
+  checkedAt DateTime @db.Timestamptz(3)
+  successAt DateTime? @db.Timestamptz(3)
+}

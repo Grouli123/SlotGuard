@@ -1,3 +1,6 @@
+import { createHmac } from "node:crypto";
+import { config } from "../config";
+import { safeEqual } from "../lib/secureCompare";
 import { recordPoll } from "../lib/botGuard";
 import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
@@ -175,6 +178,10 @@ publicRouter.get(
 // Id пользователя/чата в Telegram, VK, MAX — целое число (у групповых чатов Telegram отрицательное).
 const externalId = z.string().regex(/^-?\d{1,20}$/, "Invalid messenger id");
 
+function cancellationProof(id:number) {
+  return createHmac("sha256",config.jwtSecret).update("site-cancel:v1:"+id).digest("base64url");
+}
+
 const createBookingSchema = z.object({
   service_id: z.number().int().positive(),
   start_at: z.string().min(1).max(40),
@@ -259,7 +266,7 @@ publicRouter.post(
           message: REFERRAL_RESULT_MESSAGES[result.ok ? "ok" : result.reason],
         }
       : null;
-    res.status(201).json({ ...toPublicBooking(booking), referral });
+    res.status(201).json({ ...toPublicBooking(booking), referral, cancel_token:req.channel==="site" ? cancellationProof(booking.id) : undefined });
   })
 );
 
@@ -269,8 +276,9 @@ publicRouter.get(
   asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
-    const booking = await prisma.booking.findUnique({
-      where: { id },
+    const owner = externalId.parse(req.query.external_id);
+    const booking = await prisma.booking.findFirst({
+      where: { id, channel:req.channel as "telegram"|"vk"|"max",channelUserId:owner },
       include: { service: true },
     });
     if (!booking) throw new HttpError(404, "Booking not found");
@@ -286,6 +294,9 @@ publicRouter.post(
   asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
+    if (req.channel !== "site" || !safeEqual(req.body?.cancel_token,cancellationProof(id))) {
+      throw new HttpError(403,"Booking confirmation required");
+    }
     const { phone } = cancelSchema.parse(req.body);
     const booking = await cancelBookingByClient({ bookingId: id, phone });
     res.json(toPublicBooking(booking));

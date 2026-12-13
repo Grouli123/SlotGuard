@@ -171,7 +171,10 @@ export async function createClientBooking(params: {
   // только автору: ключ мог быть угадан (раньше виджет строил его из услуги и времени), и без
   // этой сверки чужой запрос с тем же ключом получил бы запись другого клиента.
   const replayOf = (existing: Prisma.BookingGetPayload<{ include: typeof bookingInclude }>) => {
-    if (existing.channel !== params.channel || existing.client.phone !== params.clientPhone) {
+    const sender=params.telegramId ?? params.vkId ?? params.maxId ?? null;
+    if (existing.channel !== params.channel || existing.client.phone !== params.clientPhone ||
+        existing.channelUserId !== sender || existing.serviceId !== params.serviceId ||
+        existing.startAt.getTime() !== params.startAt.getTime()) {
       throw new HttpError(409, "Idempotency key already used", "IDEMPOTENCY_KEY_REUSED");
     }
     return existing;
@@ -196,6 +199,10 @@ export async function createClientBooking(params: {
 
       const masterId = await resolveMasterId(tx, params.masterId);
       await lockMaster(tx, masterId);
+      if (params.idempotencyKey) {
+        const previous=await tx.booking.findUnique({where:{idempotencyKey:params.idempotencyKey},include:bookingInclude});
+        if (previous) throw new HttpError(409,"Concurrent request","BOOKING_REPLAY");
+      }
 
       // Ложные заявки: чёрный список и лимиты на аккаунт мессенджера (lib/antiSpam.ts) — до проверки
       // времени, чтобы заблокированный не узнавал по ответам, какое время занято
@@ -225,9 +232,7 @@ export async function createClientBooking(params: {
           data: {
             name: params.clientName,
             phone: params.clientPhone,
-            telegramId: params.telegramId,
-            vkId: params.vkId,
-            maxId: params.maxId,
+            // Before confirmation, ownership is limited to this booking via channelUserId.
             policyAcceptedAt: params.policyAccepted ? new Date() : null,
           },
         });
@@ -288,7 +293,7 @@ export async function createClientBooking(params: {
     await notify.newPendingBooking(booking);
     return Object.assign(booking, { referral });
   } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+    if ((err instanceof HttpError && err.code==="BOOKING_REPLAY") || (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002")) {
       // Гонка по idempotencyKey — вторая параллельная попытка того же запроса.
       if (params.idempotencyKey) {
         const existing = await prisma.booking.findUnique({
@@ -322,6 +327,7 @@ export async function confirmBooking(params: {
   actor: string;
 }) {
   const booking = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId } });
     if (!existing) throw new HttpError(404, "Booking not found");
     if (existing.status !== "pending_confirmation") {
@@ -499,6 +505,7 @@ export async function deleteBooking(params: { bookingId: number; actor: string }
 /** Клиент отменяет собственную ещё не подтверждённую запись. */
 export async function cancelBookingByClient(params: { bookingId: number; phone: string }) {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({
       where: { id: params.bookingId },
       include: { client: true },
@@ -537,6 +544,7 @@ export async function cancelBookingByExternalId(params: {
   externalId: string;
 }) {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({
       where: { id: params.bookingId },
       include: { client: true },

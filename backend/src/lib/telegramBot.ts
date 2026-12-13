@@ -150,7 +150,7 @@ class TelegramBot {
     const run = (fn: () => unknown) => {
       Promise.resolve()
         .then(fn)
-        .catch((err) => console.error("Telegram handler failed:", err));
+        .catch((err) => console.error("Telegram handler failed"));
     };
     if (u.message) {
       const msg = u.message;

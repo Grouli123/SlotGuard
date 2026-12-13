@@ -1,3 +1,4 @@
+import { startWebhookWorker } from "./routes/webhook";
 import { startGuard } from "./lib/botGuard";
 import http from "http";
 import { createApp } from "./app";
@@ -30,6 +31,7 @@ server.listen(config.port, config.host, () => {
 // Клиентский Telegram-бот вынесен в отдельный процесс — см. clientBotRunner.ts.
 startAdminBot();
 startGuard();
+startWebhookWorker();
 // Проактивные уведомления клиенту (подтверждено/отклонено/авто-отменено) — отдельная
 // подписка на те же notify-события, не связана с процессом клиентского бота.
 registerClientNotifications();

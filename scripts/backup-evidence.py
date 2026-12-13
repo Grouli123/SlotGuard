@@ -1,0 +1,30 @@
+"""Record only the outcome reported by a trusted backup/restore job. Never open a dump."""
+import argparse
+import datetime
+import json
+import os
+import pathlib
+import tempfile
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("file", type=pathlib.Path)
+    parser.add_argument("result", choices=["backup-ok", "restore-ok", "restore-failed"])
+    args = parser.parse_args()
+    file = args.file
+    current = json.loads(file.read_text()) if file.exists() else {}
+    record = {k: current[k] for k in ("backupAt","restoreAt","restoreOK") if k in current}
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    if args.result == "backup-ok":
+        record["backupAt"] = now
+    else:
+        record.update(restoreAt=now, restoreOK=args.result == "restore-ok")
+    with tempfile.NamedTemporaryFile("w", dir=file.parent, delete=False) as out:
+        json.dump(record, out)
+        out.flush()
+        os.fsync(out.fileno())
+        os.fchmod(out.fileno(),0o640)
+    os.replace(out.name,file)
+
+if __name__ == "__main__":
+    main()

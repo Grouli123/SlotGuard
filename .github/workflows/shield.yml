@@ -52,6 +52,7 @@ jobs:
           npx --no-install prisma migrate deploy
           npx --no-install prisma migrate status
           node --import tsx --test test/postgres.integration.ts
+          node --import tsx --test test/shield-max.integration.ts
       - name: Operational script checks
         run: |
           bash -n scripts/check-vps.sh

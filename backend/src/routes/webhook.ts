@@ -1,3 +1,4 @@
+import { accept,signal } from "../shield/tasks";
 import { enqueue, startInbox } from "../lib/inbox";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { Router } from "express";
@@ -16,6 +17,7 @@ import { safeEqual } from "../lib/secureCompare";
 import { THROTTLE_MESSAGE, throttleChat } from "../lib/chatThrottle";
 
 export const webhookRouter = Router();
+webhookRouter.post("/shield-max",asyncHandler(accept));
 
 // Диалоги живут в памяти процесса. Ограничиваем их число, чтобы поток событий от множества
 // пользователей не съел всю память: при переполнении вытесняем самый давний диалог.
@@ -147,7 +149,7 @@ webhookRouter.post("/vk", asyncHandler(async (req, res) => {
   }
 
   if (!safeEqual(body.secret, config.vk.secretKey)) {
-    console.warn("VK webhook: invalid secret, rejecting event");
+    signal("invalid");
     return res.status(403).send("forbidden");
   }
 
@@ -268,7 +270,7 @@ webhookRouter.post("/max", asyncHandler(async (req, res) => {
     return res.status(503).send("MAX bot is not configured");
   }
   if (!safeEqual(req.header("X-Max-Bot-Api-Secret"), config.max.webhookSecret)) {
-    console.warn("MAX webhook: invalid secret, rejecting event");
+    signal("invalid");
     return res.status(403).send("forbidden");
   }
 

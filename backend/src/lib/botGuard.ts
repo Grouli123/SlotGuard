@@ -1,3 +1,6 @@
+import { inspectAdmin, maxSettings } from "../shield/max";
+import { databaseCheck, backup, webCheck, heartbeat } from "../shield/health";
+import { startTasks, maintainTasks } from "../shield/tasks";
 import { observe, deliver, cleanup, channels } from "./incidents";
 import { checkProvider } from "./providerChecks";
 import { prisma } from "../db";
@@ -30,7 +33,7 @@ export function classify(code: number): State {
 
 export function recordPoll(role: Role, state: State) {
   if (!states.includes(state)) return false;
-  if (monitoring && polls.get(role)?.state !== state) {
+  if (monitoring && state !== "conflict" && polls.get(role)?.state !== state) {
     void observe(role + "-poll", state).catch(() => console.warn("Polling history unavailable"));
   }
   polls.set(role, { state, at: Date.now() });
@@ -81,7 +84,7 @@ const delays = new Map<string, number>();
 const active = new Set<string>();
 const started = Date.now();
 
-export async function checkAll(manual = false) {
+export async function checkAll(manual = false, onlyAdmin = false) {
   const sources: [string, () => Promise<string>][] = [];
   if (config.adminBotToken)
     sources.push(["admin", () => inspect(config.adminBotToken!, process.env.SHIELD_ADMIN_ID)]);
@@ -89,28 +92,42 @@ export async function checkAll(manual = false) {
     sources.push(["client", () => inspect(config.clientBotToken!, process.env.SHIELD_CLIENT_ID)]);
   if (config.max.botToken) sources.push(["max", () => checkProvider("max")]);
   if (config.vk.groupToken) sources.push(["vk", () => checkProvider("vk")]);
+  sources.push(["api", () => webCheck(false)]);
+  if (process.env.SHIELD_SITE_URL) sources.push(["site", () => webCheck(true)]);
+  if (process.env.SHIELD_BACKUP_STATUS_FILE) sources.push(["backup", async () => (await backup()).state]);
+  if (maxSettings())
+    sources.push([
+      "max-admin",
+      async () => {
+        const result = await inspectAdmin();
+        if (result.api === "ok") await observe("max-hook", result.webhook);
+        return result.api;
+      },
+    ]);
   let runs = 0;
   await Promise.all(
-    sources.map(async ([name, probe]) => {
-      const delay = delays.get(name) || 0;
-      const base = ["vk", "max"].includes(name) ? 60000 : 30000;
-      const advance = manual && delay === base ? base - 15000 : 0;
-      if (active.has(name) || Date.now() < (next.get(name) || 0) - advance) return;
-      active.add(name);
-      runs++;
-      try {
-        const state = await probe();
-        const base = ["vk", "max"].includes(name) ? 60000 : 30000;
-        const delay = ["network", "error", "limited", "unauthorized", "forbidden"].includes(state)
-          ? Math.min((delays.get(name) || base) * 2, 300000)
-          : base;
-        delays.set(name, delay);
-        next.set(name, Date.now() + delay);
-        await observe(name, state);
-      } finally {
-        active.delete(name);
-      }
-    }),
+    sources
+      .filter(([name]) => !onlyAdmin || name === "max-admin")
+      .map(async ([name, probe]) => {
+        const delay = delays.get(name) || 0;
+        const base = ["vk", "max", "max-admin", "site", "backup"].includes(name) ? 60000 : 30000;
+        const advance = manual && delay === base ? base - 15000 : 0;
+        if (active.has(name) || Date.now() < (next.get(name) || 0) - advance) return;
+        active.add(name);
+        runs++;
+        try {
+          const state = await probe();
+          const base = ["vk", "max", "max-admin", "site", "backup"].includes(name) ? 60000 : 30000;
+          const delay = ["network", "error", "limited", "unauthorized", "forbidden"].includes(state)
+            ? Math.min((delays.get(name) || base) * 2, 300000)
+            : base;
+          delays.set(name, delay);
+          next.set(name, Date.now() + delay);
+          await observe(name, state);
+        } finally {
+          active.delete(name);
+        }
+      }),
   );
   return runs;
 }
@@ -131,8 +148,24 @@ export function startGuard() {
     void run();
   }
   every(5000, checkAll);
+  every(30000, databaseCheck);
+  startTasks(() => checkAll(true));
+  every(30000, maintainTasks);
+  every(60000, async () => {
+    const failed = await prisma.shieldDelivery.findFirst({
+      where: { state: { in: ["overflow", "failed"] }, nextAt: { gt: new Date(Date.now() - 3600000) } },
+      select: { id: true },
+    });
+    await observe("shield-delivery", failed ? "failed" : "ok");
+  });
+  const conflicts = new Map<string, number>();
   every(30000, async () => {
     for (const row of snapshot()) {
+      if (row.polling.state === "conflict") {
+        const since = conflicts.get(row.role) ?? Date.now();
+        conflicts.set(row.role, since);
+        if (Date.now() - since < 30000) continue;
+      } else conflicts.delete(row.role);
       if (!(row.role === "admin" ? config.adminBotToken : config.clientBotToken)) continue;
       if (row.polling.at && row.polling.state !== "stale") {
         await observe(row.role + "-poll", row.polling.state, new Date(row.polling.at));
@@ -148,6 +181,7 @@ export function startGuard() {
       select: { id: true },
     });
     await observe("inbox", failed ? "failed" : "ok");
+    await heartbeat();
   });
   for (const channel of ["email", "max"])
     every(15000, async () => {

@@ -13,7 +13,23 @@ type Incident = {
   recoveredAt?: string;
   deliveries: { channel: string; phase: string; state: string; attempts: number }[];
 };
-type Report = { rows: Reading[]; incidents: Incident[]; channels: { email: boolean; max: boolean } };
+type MaxAdmin = {
+  configuration: string;
+  lastSent?: string;
+  queued: number;
+  failed: number;
+  pending: number;
+  unresolved: number;
+  dailyTime?: string;
+  daily?: { state: string; sentAt?: string };
+};
+type Report = {
+  openCount: number;
+  maxAdmin?: MaxAdmin;
+  rows: Reading[];
+  incidents: Incident[];
+  channels: { email: boolean; max: boolean };
+};
 import { api } from "../api";
 const names: Record<string, string> = {
   admin: "Telegram · администратор",
@@ -21,11 +37,33 @@ const names: Record<string, string> = {
   "admin-poll": "Опрос · администратор",
   "client-poll": "Опрос · клиент",
   vk: "ВКонтакте",
-  max: "MAX",
+  max: "MAX · клиент",
+  "max-admin": "MAX · администратор",
+  "max-hook": "Webhook MAX · администратор",
+  site: "Сайт",
+  api: "Backend API",
+  postgres: "PostgreSQL",
+  backup: "Резервные копии",
+  shield: "Security Shield",
+  "shield-abuse": "Порог запросов",
+  "shield-commands": "Команды MAX",
+  "shield-delivery": "Доставка уведомлений",
   inbox: "Очередь webhook",
 };
 const labels: Record<string, string> = {
   ok: "В норме",
+  unconfigured: "Не настроен",
+  disabled: "Отключён",
+  configured: "Настроен",
+  invalid: "Проверить настройки или запросы",
+  restore: "Ошибка восстановления",
+  missing: "Нет отчёта о копии",
+  overload: "Перегрузка",
+  overflow: "Очередь заполнена",
+  repeats: "Частые повторы",
+  uncertain: "Результат неизвестен",
+  running: "В работе",
+  submitting: "Отправляется",
   unknown: "Нет данных",
   stale: "Устарело",
   identity: "Не совпадает ID",
@@ -82,7 +120,7 @@ export function Shield() {
     try {
       const result = await api.post<{ checked?: number }>("/admin/shield/" + path);
       setNotice(
-        path === "check"
+        path.endsWith("check")
           ? result.checked
             ? "Проверено интеграций — " + result.checked
             : "Дождитесь очередного интервала проверки"
@@ -95,7 +133,14 @@ export function Shield() {
       setBusy(false);
     }
   }
-  const healthy = report?.rows?.length === 7 && report.rows.every((r) => r.state === "ok");
+  const healthy =
+    !!report?.rows?.length &&
+    report.openCount === 0 &&
+    report.rows.every((r) => r.state === "ok") &&
+    !report.incidents.some((i) => i.status === "open" || i.status === "acknowledged");
+  const bot = report?.maxAdmin;
+  const adminApi = report?.rows?.find((r) => r.source === "max-admin");
+  const hook = report?.rows?.find((r) => r.source === "max-hook");
   return (
     <section className="shield">
       <div className="shield-line">
@@ -112,18 +157,53 @@ export function Shield() {
             : "Есть ошибки или непроверенные компоненты"}
       </p>
       {notice && <p>{notice}</p>}
+      {bot && (
+        <article>
+          <div className="shield-line">
+            <h3>MAX — административный бот</h3>
+            <button disabled={busy || bot.configuration !== "configured"} onClick={() => void action("max-check")}>
+              Проверить MAX
+            </button>
+          </div>
+          <p>
+            {labels[bot.configuration]} · API — {labels[adminApi?.state || "unknown"]} · Webhook —{" "}
+            {labels[hook?.state || "unknown"]}
+          </p>
+          <small>
+            Последний успешный контакт · {date(adminApi?.successAt)} МСК
+            <br />
+            Последнее принятое уведомление · {date(bot.lastSent)} МСК
+          </small>
+          <p>
+            В очереди · {bot.queued} уведомлений, {bot.pending} команд и сводок
+            <br />
+            Ошибки и неподтверждённые отправки · {bot.unresolved + bot.failed}
+          </p>
+          <p>
+            Ежедневная сводка · {bot.dailyTime ? bot.dailyTime + " МСК" : "выключена"}
+            {bot.daily && (
+              <>
+                {" "}
+                · {labels[bot.daily.state] ?? "Нет данных"} · {date(bot.daily.sentAt)}
+              </>
+            )}
+          </p>
+        </article>
+      )}
       <div className="shield-grid">
-        {report?.rows?.map((r) => (
-          <article key={r.source}>
-            <strong>{names[r.source]}</strong>
-            <div className={r.state === "ok" ? "good" : "attention"}>{labels[r.state] ?? "Нет данных"}</div>
-            <small>
-              Проверка · {date(r.checkedAt)}
-              <br />
-              Успех · {date(r.successAt)}
-            </small>
-          </article>
-        ))}
+        {report?.rows
+          ?.filter((r) => !["max-admin", "max-hook"].includes(r.source))
+          .map((r) => (
+            <article key={r.source}>
+              <strong>{names[r.source]}</strong>
+              <div className={r.state === "ok" ? "good" : "attention"}>{labels[r.state] ?? "Нет данных"}</div>
+              <small>
+                Проверка · {date(r.checkedAt)}
+                <br />
+                Успех · {date(r.successAt)}
+              </small>
+            </article>
+          ))}
       </div>
       <div className="shield-line">
         <h3>Журнал · МСК</h3>
@@ -187,7 +267,7 @@ export function Shield() {
         </p>
       </details>
       <details>
-        <summary>Проверка сборки · этап 2</summary>
+        <summary>Проверка сборки · этап 3</summary>
         <p>
           На тестовом стенде PostgreSQL 16 проверены миграции, повторные события, запись и восстановление архива.
           Результаты CI и состояние VPS проверяйте отдельно перед выпуском.

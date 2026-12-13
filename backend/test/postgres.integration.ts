@@ -275,7 +275,13 @@ test("failed handler, retry, abandoned lease and cleanup", async () => {
 
 test("incidents, acknowledgment, access/refresh boundaries, retry and recovery", async (t) => {
   Object.assign(process.env, {
-    SHIELD_MAX_ADMIN_ID: "123",
+    SHIELD_MAX_ADMIN_ENABLED: "true",
+    SHIELD_MAX_ADMIN_TOKEN: "mock-admin",
+    SHIELD_MAX_ADMIN_USER_ID: "123",
+    SHIELD_MAX_ADMIN_BOT_ID: "321",
+    SHIELD_MAX_ADMIN_WEBHOOK_URL: "https://example.invalid/webhook/shield-max",
+    SHIELD_MAX_ADMIN_WEBHOOK_SECRET: "a".repeat(32),
+    SHIELD_INBOX_KEY: "b".repeat(64),
     SHIELD_RESEND_KEY: "synthetic",
     SHIELD_TO: "ops@example.invalid",
     SHIELD_FROM: "bot@example.invalid",
@@ -297,9 +303,11 @@ test("incidents, acknowledgment, access/refresh boundaries, retry and recovery",
   assert.ok(!JSON.stringify(view).includes("example.invalid"));
   let fail = true;
   const mock = t.mock.method(globalThis, "fetch", async (path: string) =>
-    path.includes("resend.com")
-      ? Response.json({ id: "test" }, { status: fail ? 503 : 200 })
-      : Response.json({ message: { body: { mid: "x" } } }),
+    path.endsWith("/me")
+      ? Response.json({ is_bot: true, user_id: 321 })
+      : path.includes("resend.com")
+        ? Response.json({ id: "test" }, { status: fail ? 503 : 200 })
+        : Response.json({ message: { body: { mid: "x" } } }),
   );
   const now = Date.now() + 1000;
   assert.equal(await deliver("email", new Date(now)), false);
@@ -310,7 +318,7 @@ test("incidents, acknowledgment, access/refresh boundaries, retry and recovery",
   await observe("admin", "ok");
   assert.equal(await deliver("email", new Date(now + 125000)), true);
   assert.equal(await deliver("max", new Date(now + 125000)), true);
-  assert.equal(mock.mock.callCount(), 5);
+  assert.equal(mock.mock.callCount(), 6);
   assert.equal((await prisma.shieldIncident.findFirstOrThrow()).status, "recovered");
   await prisma.admin.update({ where: { id: admin.id }, data: { tokenVersion: 1 } });
   assert.equal((await get(access)).status, 401);

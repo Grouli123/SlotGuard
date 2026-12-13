@@ -20,7 +20,7 @@ const TUNNEL_SUFFIXES = [
   ".localtunnel.me",
 ];
 
-const ALLOWED_PATHS = [/^\/webhook\/(vk|max)\/?$/, /^\/health\/?$/];
+const ALLOWED_PATHS = [/^\/webhook\/(vk|max|shield-max)\/?$/, /^\/health\/?$/];
 
 export function isWebhookOnlyHost(hostHeader: string | undefined): boolean {
   const host = (hostHeader ?? "").toLowerCase().split(":")[0];

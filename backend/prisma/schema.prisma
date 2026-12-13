@@ -330,6 +330,8 @@ model ShieldIncident {
 }
 
 model ShieldDelivery {
+  acceptedAt DateTime? @db.Timestamptz(3)
+  @@index([channel, lastAt])
   id         String   @id @default(uuid())
   incidentId String
   incident   ShieldIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
@@ -348,4 +350,27 @@ model ShieldReading {
   state     String
   checkedAt DateTime @db.Timestamptz(3)
   successAt DateTime? @db.Timestamptz(3)
+}
+
+// No raw updates, message bodies, MAX identifiers or rendered replies.
+model ShieldMaxTask {
+  id        String    @id
+  actor     String
+  command   String
+  page      Int       @default(1)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  nextAt    DateTime  @default(now()) @db.Timestamptz(3)
+  state     String    @default("queued")
+  attempts  Int       @default(0)
+  started   Boolean   @default(false)
+  sentAt    DateTime? @db.Timestamptz(3)
+  @@index([state, nextAt])
+  @@index([actor, createdAt])
+  @@index([createdAt])
+}
+
+model ShieldWindow {
+  key     String   @id
+  until   DateTime @db.Timestamptz(3)
+  count   Int      @default(1)
 }

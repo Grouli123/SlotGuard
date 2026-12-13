@@ -1,26 +1,47 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
-import { config } from "../config";
-import { maxSendMessage } from "./maxApi";
+import { maxSettings, sendAdmin } from "../shield/max";
+import { alertText } from "../shield/format";
 
 export function channels() {
   const valid = (s?: string) => Boolean(s && /^[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+$/.test(s));
   return {
-    max: Boolean(config.max.botToken && /^[1-9]\d{0,18}$/.test(process.env.SHIELD_MAX_ADMIN_ID || "")),
+    max: Boolean(maxSettings()),
     email: Boolean(
       process.env.SHIELD_RESEND_KEY && valid(process.env.SHIELD_FROM) && valid(process.env.SHIELD_TO),
     ),
   };
 }
 
-async function queue(tx: Prisma.TransactionClient, incidentId: string, phase: string) {
+async function queue(tx: Prisma.TransactionClient, incidentId: string, phase: string, already: string[] = []) {
   const data = Object.entries(channels())
     .filter(([, enabled]) => enabled)
     .map(([channel]) => ({ channel, phase, incidentId }));
-  if (data.length) await tx.shieldDelivery.createMany({ data, skipDuplicates: true });
+  if (!data.length) return;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(7283,2)`;
+  for (const item of data) {
+    const count = await tx.shieldDelivery.count({
+      where: { channel: item.channel, state: { in: ["sending", "queued"] } },
+    });
+    await tx.shieldDelivery.createMany({
+      data: [
+        {
+          ...item,
+          state: already.includes(item.channel) ? "accepted" : count >= 500 ? "overflow" : "queued",
+          acceptedAt: already.includes(item.channel) ? new Date() : undefined,
+        },
+      ],
+      skipDuplicates: true,
+    });
+  }
 }
 
-export async function observe(source: string, state: string, at = new Date()) {
+export async function observe(
+  source: string,
+  state: string,
+  at = new Date(),
+  emergency?: { id: string; accepted: string[] },
+) {
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(7281,hashtext(${source}))`;
     const current = await tx.shieldReading.findUnique({ where: { source } });
@@ -39,29 +60,26 @@ export async function observe(source: string, state: string, at = new Date()) {
         where: { id: old.id },
         data: { status: "recovered", recoveredAt: at, openKey: null },
       });
-      await tx.shieldDelivery.updateMany({
-        where: { incidentId: old.id, state: "queued" },
-        data: { state: "superseded" },
-      });
+
       await queue(tx, old.id, "recovered");
       return;
     }
-    const severity = ["identity", "unauthorized", "webhook", "failed"].includes(state) ? "critical" : "warning";
+    const severity =
+      ["identity", "unauthorized", "webhook", "failed", "restore"].includes(state) ||
+      ["postgres", "api"].includes(source)
+        ? "critical"
+        : "warning";
     if (old && old.kind === state) {
       await tx.shieldIncident.update({ where: { id: old.id }, data: { lastAt: at, repeats: { increment: 1 } } });
       return;
     }
     if (old) {
       await tx.shieldIncident.update({ where: { id: old.id }, data: { status: "changed", openKey: null } });
-      await tx.shieldDelivery.updateMany({
-        where: { incidentId: old.id, state: "queued" },
-        data: { state: "superseded" },
-      });
     }
     const incident = await tx.shieldIncident.create({
-      data: { openKey: source, source, kind: state, severity, firstAt: at, lastAt: at },
+      data: { id: emergency?.id, openKey: source, source, kind: state, severity, firstAt: at, lastAt: at },
     });
-    await queue(tx, incident.id, "open");
+    await queue(tx, incident.id, "open", emergency?.accepted);
   });
 }
 
@@ -83,12 +101,25 @@ export async function sendEmail(text: string, id: string, test = false) {
 }
 
 export async function deliver(channel: string, now = new Date()) {
+  if ((channel !== "max" && channel !== "email") || !channels()[channel]) return;
   const job = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(7282,hashtext(${channel}))`;
     if (await tx.shieldDelivery.findFirst({ where: { channel, lastAt: { gt: new Date(+now - 60000) } } })) return;
     const row = await tx.shieldDelivery.findFirst({
-      where: { channel, state: { in: ["queued", "sending"] }, nextAt: { lte: now } },
-      orderBy: { nextAt: "asc" },
+      where: {
+        channel,
+        state: { in: ["queued", "sending"] },
+        nextAt: { lte: now },
+        // Never announce recovery ahead of the same channel's pending incident.
+        OR: [
+          { phase: "open" },
+          {
+            phase: "recovered",
+            incident: { deliveries: { none: { channel, phase: "open", state: { in: ["queued", "sending"] } } } },
+          },
+        ],
+      },
+      orderBy: [{ nextAt: "asc" }, { phase: "asc" }],
       include: { incident: true },
     });
     if (!row) return;
@@ -99,21 +130,18 @@ export async function deliver(channel: string, now = new Date()) {
     if (lock.count) return row;
   });
   if (!job) return;
-  const { source, kind, severity } = job.incident;
-  const text = `SlotGuard · ${job.phase === "recovered" ? "Восстановлено" : severity} · ${source} · ${kind}. Проверьте раздел «Безопасность» и журнал процесса.`;
+  const text = alertText(job.incident, job.phase === "recovered");
   let ok = false;
   try {
     if (channels()[channel as "email" | "max"])
-      ok =
-        channel === "email"
-          ? await sendEmail(text, job.id)
-          : Boolean(await maxSendMessage(process.env.SHIELD_MAX_ADMIN_ID!, text));
+      ok = channel === "email" ? await sendEmail(text, job.id) : await sendAdmin(text);
   } catch {
     /* Do not log addresses, credentials or provider responses. */
   }
   await prisma.shieldDelivery.updateMany({
     where: { id: job.id, attempts: job.attempts + 1 },
     data: {
+      acceptedAt: ok ? new Date() : undefined,
       state: ok ? "accepted" : job.attempts >= 5 ? "failed" : "queued",
       nextAt: new Date(+now + 60000 * 2 ** job.attempts),
     },
@@ -123,6 +151,8 @@ export async function deliver(channel: string, now = new Date()) {
 
 export async function cleanup() {
   const before = (days: number) => new Date(Date.now() - days * 86400000);
+  await prisma.$executeRaw`DELETE FROM "ShieldMaxTask" WHERE id IN
+    (SELECT id FROM "ShieldMaxTask" WHERE state IN ('accepted','failed','superseded','uncertain') AND "createdAt"<${before(30)} LIMIT 1000)`;
   await prisma.$executeRaw`DELETE FROM "ShieldEvent" WHERE id IN
     (SELECT id FROM "ShieldEvent" WHERE state IN ('done','failed') AND "createdAt"<${before(7)} LIMIT 1000)`;
   await prisma.$executeRaw`DELETE FROM "ShieldIncident" WHERE id IN

@@ -1,3 +1,4 @@
+import * as schedule from "../services/schedule";
 import { Router } from "express";
 import argon2 from "argon2";
 import { authenticator } from "otplib";
@@ -746,11 +747,38 @@ adminRouter.delete(
   })
 );
 
+adminRouter.get("/schedule/:masterId", asyncHandler(async (req, res) => {
+  const masterId = schedule.id.parse(Number(req.params.masterId));
+  const rule = await prisma.scheduleRule.findUnique({ where: { masterId } });
+  const closures = await prisma.scheduleClosure.findMany({
+    where: { masterId, endAt: { gt: new Date() } }, orderBy: { startAt: "asc" },
+  });
+  res.json({ rule, closures, zone: schedule.zone, today: schedule.today() });
+}));
+
+adminRouter.post("/schedule/open", asyncHandler(async (req, res) => {
+  res.json(await schedule.openSchedule(schedule.pattern.parse(req.body), `admin:${req.admin!.login}`));
+}));
+
+adminRouter.post("/schedule/close", asyncHandler(async (req, res) => {
+  res.json(await schedule.closeSchedule(schedule.closure.parse(req.body), `admin:${req.admin!.login}`));
+}));
+
+adminRouter.delete("/schedule/:masterId/rule", asyncHandler(async (req, res) => {
+  await schedule.removeSetting(schedule.id.parse(Number(req.params.masterId)), undefined, `admin:${req.admin!.login}`);
+  res.sendStatus(204);
+}));
+
+adminRouter.delete("/schedule/:masterId/closures/:id", asyncHandler(async (req, res) => {
+  await schedule.removeSetting(schedule.id.parse(Number(req.params.masterId)), schedule.id.parse(Number(req.params.id)), `admin:${req.admin!.login}`);
+  res.sendStatus(204);
+}));
+
 const generateWindowSchema = z.object({
-  master_id: z.number().int().positive(),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  work_start: z.string().regex(/^\d{2}:\d{2}$/).default("10:00"),
-  work_end: z.string().regex(/^\d{2}:\d{2}$/).default("19:00"),
+  master_id: schedule.id,
+  date: schedule.day,
+  work_start: schedule.clock.default("10:00"),
+  work_end: schedule.clock.default("19:00"),
 });
 
 adminRouter.post(

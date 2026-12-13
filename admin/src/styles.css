@@ -514,3 +514,13 @@ th {
   margin: 0;
   padding: 0;
 }
+
+.schedule fieldset { min-width: 0; }
+.schedule hr { margin: 2rem 0; border: 0; border-top: 1px solid #ccc; }
+.schedule .message { position: sticky; top: 8px; z-index: 2; }
+.schedule .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); margin: 1rem 0; }
+@media (max-width: 960px) {
+  .topbar { flex-wrap: wrap; gap: 8px; justify-content: space-between; padding: 12px; }
+  .topbar nav { order: 3; flex: 1 0 100%; min-width: 0; overflow-x: auto; white-space: nowrap; }
+  .content { padding: 16px; }
+}

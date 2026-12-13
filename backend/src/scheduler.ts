@@ -1,9 +1,14 @@
+import { extendSchedules } from "./services/schedule";
 import cron from "node-cron";
 import { config } from "./config";
 import { autoCancelExpired } from "./services/slotBooking";
 import { sendTodayReminders } from "./lib/clientNotifications";
 
 export function startScheduler() {
+  const extend = () => extendSchedules().catch(err => console.error("Schedule extension failed", err));
+  void extend();
+  cron.schedule("5 * * * *", extend);
+
   const minutes = Math.max(1, config.autoCancelCheckIntervalMinutes);
   const expression = `*/${minutes} * * * *`;
 

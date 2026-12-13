@@ -6,7 +6,7 @@ const links = [
   { to: "/bookings", label: "Все записи" },
   { to: "/calendar", label: "Календарь" },
   { to: "/services", label: "Услуги" },
-  { to: "/slots/generate", label: "Сетка слотов" },
+  { to: "/slots/generate", label: "Расписание" },
   { to: "/analytics", label: "Аналитика" },
   { to: "/security", label: "Безопасность" },
 ];

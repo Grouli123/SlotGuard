@@ -110,6 +110,8 @@ model CourseSubscription {
 }
 
 model Master {
+  schedule ScheduleRule?
+  closures ScheduleClosure[]
   id       Int     @id @default(autoincrement())
   name     String
   phone    String?
@@ -277,4 +279,22 @@ model AuditLog {
   details    Json?
 
   @@map("audit_log")
+}
+
+model ScheduleRule {
+  masterId Int @id @map("master_id")
+  master Master @relation(fields: [masterId], references: [id])
+  pattern Json
+  nextDate String @map("next_date")
+  @@map("schedule_rules")
+}
+
+model ScheduleClosure {
+  id Int @id @default(autoincrement())
+  masterId Int @map("master_id")
+  master Master @relation(fields: [masterId], references: [id])
+  startAt DateTime @map("start_at")
+  endAt DateTime @map("end_at")
+  @@index([masterId, endAt])
+  @@map("schedule_closures")
 }

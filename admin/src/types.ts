@@ -11,6 +11,7 @@ export interface Service {
 }
 
 export interface Master {
+  isActive: boolean;
   id: number;
   name: string;
 }

@@ -31,7 +31,7 @@ async function resolveMasterId(db: PrismaLike, masterId?: number): Promise<numbe
 }
 
 /** Блокирует строку мастера на время транзакции — сериализует конкурентные брони одного мастера. */
-async function lockMaster(tx: Prisma.TransactionClient, masterId: number): Promise<void> {
+export async function lockMaster(tx: Prisma.TransactionClient, masterId: number): Promise<void> {
   const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM masters WHERE id = ${masterId} FOR UPDATE`;
   if (!rows[0]) throw new HttpError(404, "Master not found", "MASTER_NOT_FOUND");
 }
@@ -742,6 +742,25 @@ export async function rescheduleBooking(params: {
   });
 }
 
+export async function checkClosure(tx: Prisma.TransactionClient, masterId: number, from: Date, to: Date) {
+  const booking = await tx.booking.findFirst({
+    where: {
+      masterId,
+      status: { in: ["pending_confirmation", "confirmed"] },
+      startAt: { lt: new Date(+to + config.bookingPreBufferMinutes * 60000) },
+      endAt: { gt: new Date(+from - config.bookingPostBufferMinutes * 60000) },
+    },
+    select: { id: true },
+  });
+  if (booking) throw new HttpError(409, "Есть запись или её буфер. Сначала перенесите запись.", "BOOKING_CONFLICT");
+}
+
+async function checkOpening(tx: Prisma.TransactionClient, masterId: number, startAt: Date, endAt: Date) {
+  if (await tx.scheduleClosure.findFirst({ where: { masterId, startAt: { lt: endAt }, endAt: { gt: startAt } } })) {
+    throw new HttpError(409, "Сначала снимите исключение в управлении расписанием", "SCHEDULE_CLOSED");
+  }
+}
+
 /**
  * Блокировка диапазона времени вручную (обед, выходной) внутри свободного окна —
  * дробит покрывающее окно на 0–2 оставшихся свободных окна вокруг заблокированного куска.
@@ -758,6 +777,8 @@ export async function blockRange(params: {
       throw new HttpError(400, "Некорректный диапазон времени");
     }
 
+    await lockMaster(tx, params.masterId);
+    await checkClosure(tx, params.masterId, params.from, params.to);
     const rows = await tx.$queryRaw<
       { id: number; start_at: Date; end_at: Date; status: SlotStatus }[]
     >`
@@ -808,6 +829,8 @@ export async function unblockRange(params: { actor: string; windowId: number }) 
       throw new HttpError(409, "Slot is not blocked");
     }
 
+    await lockMaster(tx, window.masterId);
+    await checkOpening(tx, window.masterId, window.startAt, window.endAt);
     const neighbors = await tx.timeSlot.findMany({
       where: {
         masterId: window.masterId,
@@ -850,6 +873,8 @@ export async function deleteSlot(params: { slotId: number; actor: string }): Pro
     const existing = await tx.timeSlot.findUnique({ where: { id: params.slotId } });
     if (!existing) throw new HttpError(404, "Slot not found");
 
+    await lockMaster(tx, existing.masterId);
+    await checkClosure(tx, existing.masterId, existing.startAt, existing.endAt);
     await tx.timeSlot.delete({ where: { id: params.slotId } });
 
     await writeAudit(tx, {
@@ -1044,15 +1069,19 @@ export async function generateAvailabilityWindow(params: {
     throw new HttpError(400, "Конец рабочего дня должен быть позже начала");
   }
 
-  const overlapping = await prisma.timeSlot.findFirst({
-    where: { masterId: params.masterId, startAt: { lt: endAt }, endAt: { gt: startAt } },
-  });
-  if (overlapping) {
-    throw new HttpError(409, "На это время уже есть окно доступности", "WINDOW_OVERLAP");
-  }
+  return prisma.$transaction(async (tx) => {
+    await lockMaster(tx, params.masterId);
+    await checkOpening(tx, params.masterId, startAt, endAt);
+    const overlapping = await tx.timeSlot.findFirst({
+      where: { masterId: params.masterId, startAt: { lt: endAt }, endAt: { gt: startAt } },
+    });
+    if (overlapping) {
+      throw new HttpError(409, "На это время уже есть окно доступности", "WINDOW_OVERLAP");
+    }
 
-  return prisma.timeSlot.create({
-    data: { masterId: params.masterId, startAt, endAt, status: "free" },
+    return tx.timeSlot.create({
+      data: { masterId: params.masterId, startAt, endAt, status: "free" },
+    });
   });
 }
 

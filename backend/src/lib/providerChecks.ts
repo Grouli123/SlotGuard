@@ -47,8 +47,10 @@ export async function checkProvider(provider: "vk" | "max") {
     }
     // Without group_id VK resolves the group owning the community token.
     const group = await vk("getById", {});
-    if (group?.groups?.[0]?.id !== groupId) return "identity";
+    if (!Number.isSafeInteger(group?.groups?.[0]?.id)) return "error";
+    if (group.groups[0].id !== groupId) return "identity";
     const servers = await vk("getCallbackServers", { group_id: String(groupId) });
+    if (!Array.isArray(servers?.items)) return "error";
     if (!process.env.SHIELD_VK_WEBHOOK) return "unverified";
     const server = servers?.items?.find((s: any) => s.url === process.env.SHIELD_VK_WEBHOOK);
     return server?.status === "ok" && safeEqual(server.secret_key, secretKey) ? "ok" : "webhook";

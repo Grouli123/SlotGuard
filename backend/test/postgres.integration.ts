@@ -403,3 +403,58 @@ test("site submission limit applies to invalid synthetic submissions", async () 
   for (let i = 0; i < 6; i++) results.push((await call("/bookings", "site", {})).status);
   assert.equal(results.at(-1), 429);
 });
+
+test("TOTP is required, consumed once and refresh revoked at logout", async () => {
+  const { authenticator } = await import("otplib");
+  const { hash } = await import("argon2");
+  const { randomBytes } = await import("node:crypto");
+  const password = randomBytes(24).toString("base64url") + "!a2A";
+  const totpSecret = authenticator.generateSecret();
+  const login = "test-admin";
+  await prisma.admin.create({ data: { login, passwordHash: await hash(password), totpSecret } });
+  const auth = (totp_code?: string) => call("/admin/login", "site", { login, password, totp_code });
+  assert.equal((await auth()).status, 401);
+  const code = authenticator.generate(totpSecret);
+  const success = await auth(code);
+  assert.equal(success.status, 200);
+  assert.equal((await auth(code)).status, 401);
+  const { access_token, refresh_token } = (await success.json()) as any;
+  const refresh = () => call("/admin/refresh", "site", { refresh_token });
+  assert.equal((await refresh()).status, 200);
+  const out = await local(base + "/api/admin/logout", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + access_token },
+  });
+  assert.ok(out.ok);
+  assert.equal((await refresh()).status, 401);
+});
+
+test("CORS and JSON security headers", async () => {
+  const r = await local(base + "/health", { headers: { Origin: "https://example.invalid" } });
+  assert.equal(r.headers.get("access-control-allow-origin"), null);
+  assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+  assert.match(r.headers.get("content-security-policy") || "", /frame-ancestors 'none'/);
+});
+
+test("VK group and secret boundary before queue registration", async () => {
+  Object.assign(config.vk, { groupToken: "synthetic", secretKey: "synthetic", groupId: 42 });
+  const send = (group_id: number, secret: string) =>
+    local(base + "/webhook/vk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "message_new",
+        group_id,
+        secret,
+        event_id: "evt-2",
+        object: { message: { from_id: 100, text: "hello" } },
+      }),
+    });
+  const n = await prisma.shieldEvent.count();
+  assert.equal((await send(43, "synthetic")).status, 403);
+  assert.equal((await send(42, "wrong")).status, 403);
+  assert.equal(await prisma.shieldEvent.count(), n);
+  assert.equal(await (await send(42, "synthetic")).text(), "ok");
+  assert.equal(await (await send(42, "synthetic")).text(), "ok");
+  assert.equal(await prisma.shieldEvent.count(), n + 1);
+});

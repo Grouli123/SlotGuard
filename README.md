@@ -128,16 +128,16 @@ npm run dev
 | GET | `/api/slots?date=YYYY-MM-DD&service_id=` | свободные слоты на дату |
 | GET | `/api/csrf-token` | получить CSRF-токен перед отправкой формы (нужен для канала `site`) |
 | POST | `/api/bookings` | создать заявку (клиент сам) → `pending_confirmation` |
-| GET | `/api/bookings/:id/status` | статус записи |
-| POST | `/api/bookings/:id/cancel` | отмена клиентом (пока не подтверждена) |
+| GET | `/api/bookings/:id/status?external_id=…` | статус для бота того же канала и чата |
+| POST | `/api/bookings/:id/cancel` | для сайта нужны телефон и cancel_token из ответа создания. Боты используют cancel-mine с external_id |
 
 Для канала `site` `POST /api/bookings` и `POST /api/bookings/:id/cancel` дополнительно требуют
-заголовок `X-Csrf-Token` (значение из `/api/csrf-token`, живёт 5 минут) и в теле запроса
+заголовок `X-Csrf-Token` (значение из `/api/csrf-token`, живёт 5 минут). Для создания заявки в теле запроса требуется
 `policy_accepted: true` (согласие на обработку персональных данных). Если задан
 `SMARTCAPTCHA_SERVER_KEY`, также требуется `captcha_token` — результат прохождения капчи
 Яндекс SmartCaptcha на клиенте.
 
-Админские эндпоинты (`/api/admin/*`) требуют `Authorization: Bearer <JWT>`, кроме `/login`.
+Админские эндпоинты (`/api/admin/*`) требуют `Authorization: Bearer <JWT>`, кроме `/login` и `/refresh` (второй принимает refresh-токен).
 
 | Метод | Путь | Описание |
 |---|---|---|

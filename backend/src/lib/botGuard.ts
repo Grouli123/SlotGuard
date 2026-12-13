@@ -81,7 +81,7 @@ const delays = new Map<string, number>();
 const active = new Set<string>();
 const started = Date.now();
 
-export async function checkAll() {
+export async function checkAll(manual = false) {
   const sources: [string, () => Promise<string>][] = [];
   if (config.adminBotToken)
     sources.push(["admin", () => inspect(config.adminBotToken!, process.env.SHIELD_ADMIN_ID)]);
@@ -92,7 +92,10 @@ export async function checkAll() {
   let runs = 0;
   await Promise.all(
     sources.map(async ([name, probe]) => {
-      if (active.has(name) || Date.now() < (next.get(name) || 0)) return;
+      const delay = delays.get(name) || 0;
+      const base = ["vk", "max"].includes(name) ? 60000 : 30000;
+      const advance = manual && delay === base ? base - 15000 : 0;
+      if (active.has(name) || Date.now() < (next.get(name) || 0) - advance) return;
       active.add(name);
       runs++;
       try {
@@ -135,7 +138,15 @@ export function startGuard() {
         await observe(row.role + "-poll", row.polling.state, new Date(row.polling.at));
       } else if (Date.now() - started > 100000) await observe(row.role + "-poll", row.polling.state);
     }
-    const failed = await prisma.shieldEvent.findFirst({ where: { state: "failed" }, select: { id: true } });
+    const failed = await prisma.shieldEvent.findFirst({
+      where: {
+        OR: [
+          { state: "failed" },
+          { state: { in: ["queued", "running"] }, nextAt: { lt: new Date(Date.now() - 120000) } },
+        ],
+      },
+      select: { id: true },
+    });
     await observe("inbox", failed ? "failed" : "ok");
   });
   for (const channel of ["email", "max"])

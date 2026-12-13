@@ -113,3 +113,51 @@ test("one existing polling loop, no token in error text", async (t) => {
   assert.ok(!error.message.includes("synthetic-marker"));
   assert.equal(snapshot()[0].polling.state, "conflict");
 });
+
+test("bot confirmation reuses a key only for the same submission", async (t) => {
+  const { config } = await import("../src/config");
+  const { BookingConversation } = await import("../src/services/bookingConversation");
+  config.channelApiKeysByName.set("vk", "synthetic");
+  const bot = new BookingConversation("vk", "123");
+  const keys: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_: string, options: any) => {
+    keys.push(JSON.parse(options.body).idempotency_key);
+    return Response.json({ id: 1 });
+  });
+  const session = () => ({
+    step: "confirm",
+    serviceId: 1,
+    slot: { startAt: "2028-01-01T10:00:00Z" },
+    phone: "+70000000000",
+    name: "test",
+  });
+  Object.assign(bot, { session: session() });
+  await Promise.all([bot.confirm(true), bot.confirm(true)]);
+  Object.assign(bot, { session: session() });
+  await bot.confirm(true);
+  assert.equal(keys.length, 3);
+  assert.equal(keys[0], keys[1]);
+  assert.notEqual(keys[0], keys[2]);
+});
+
+test("production rejects demo keys and wrong SmartCaptcha key type", async () => {
+  const { config, assertSecureConfig } = await import("../src/config");
+  const original = { ...config };
+  try {
+    Object.assign(config, {
+      nodeEnv: "production",
+      jwtSecret: "x".repeat(48),
+      allowedHosts: ["example.invalid"],
+      sitePublicUrl: "https://example.invalid",
+      trustProxy: 1,
+      corsOrigins: [],
+      smartCaptchaServerKey: "ysc1_test",
+      channelApiKeysByName: new Map([["site", "site-dev-key"]]),
+    });
+    assert.throws(assertSecureConfig, /CHANNEL_API_KEYS/);
+    config.channelApiKeysByName.clear();
+    assert.throws(assertSecureConfig, /SmartCaptcha/);
+  } finally {
+    Object.assign(config, original);
+  }
+});

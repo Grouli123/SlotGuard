@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { ApiClientError, createApiClient } from "../lib/internalApiClient";
 import { config } from "../config";
 import { formatPhone, isRussianPhone, normalizePhone } from "../lib/phone";
@@ -152,6 +153,7 @@ interface Session {
   /** Страница списка времени (листается только в VK). */
   slotPage?: number;
   slot?: Slot;
+  submissionId?: string;
   /** Клиент дал согласие на обработку персональных данных (152-ФЗ) — до ввода имени и телефона. */
   consentGiven?: boolean;
   name?: string;
@@ -716,6 +718,7 @@ export class BookingConversation {
     }
 
     this.session.slot = slot;
+    this.session.submissionId = randomUUID();
     this.session.step = "consent";
     return [this.consentReply()];
   }
@@ -849,7 +852,7 @@ export class BookingConversation {
         referrer_phone: s.referrerPhone,
         course_sessions: s.courseSessions && s.courseSessions > 1 ? s.courseSessions : undefined,
         policy_accepted: s.consentGiven === true,
-        idempotency_key: `${this.externalId}-${s.serviceId}-${s.slot!.startAt}`,
+        idempotency_key: (s.submissionId ??= randomUUID()),
         ...this.externalIdField(),
       });
 
@@ -899,7 +902,7 @@ export class BookingConversation {
         this.session.step = err.code === "INVALID_PHONE" ? "enter_phone" : "enter_referrer";
         return [{ text: err.message, edit: true }];
       }
-      console.error("Bot booking failed:", err);
+      console.error("Bot booking failed");
       this.session = { step: "idle" };
       return [{ text: BOOKING_MESSAGES.sendFailed, edit: true }, this.restoreKeyboardReply()];
     }

@@ -161,7 +161,7 @@ let manualAt=0;
 adminRouter.post("/shield/check",asyncHandler(async(_req,res)=>{
   if (Date.now()-manualAt<30000) return res.sendStatus(429);
   manualAt=Date.now();
-  res.json({checked:await checkAll()});
+  res.json({checked:await checkAll(true)});
 }));
 
 // Выход отзывает все сессии администратора (на всех устройствах): токены из localStorage

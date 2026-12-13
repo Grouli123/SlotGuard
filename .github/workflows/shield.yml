@@ -1,0 +1,47 @@
+name: Security Shield
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Redacted history scan
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz -o scan.tar.gz
+          echo '9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c  scan.tar.gz' | sha256sum -c -
+          tar xf scan.tar.gz gitleaks
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/gitleaks" git . --log-opts=--all --redact=100
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Backend
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://localhost/test
+          JWT_SECRET: synthetic
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install prisma generate
+          npm run build
+          node --import tsx --test test/*.test.ts
+      - name: Admin
+        working-directory: admin
+        run: npm ci --ignore-scripts && npm run build
+      - name: Dependency checks
+        run: |
+          for app in admin backend; do
+            (cd "$app" && npm audit --audit-level=high && npm sbom --omit=dev --sbom-format=cyclonedx > "$RUNNER_TEMP/$app.json")
+          done

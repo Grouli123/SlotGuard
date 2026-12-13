@@ -1,3 +1,4 @@
+import { snapshot } from "../lib/botGuard";
 import * as schedule from "../services/schedule";
 import { Router } from "express";
 import argon2 from "argon2";
@@ -131,6 +132,7 @@ adminRouter.post(
 );
 
 adminRouter.use(adminAuth);
+adminRouter.get("/shield", (_req, res) => res.set("Cache-Control", "no-store").json(snapshot()));
 
 // Выход отзывает все сессии администратора (на всех устройствах): токены из localStorage
 // мог унести кто-то ещё, а удалить их на клиенте недостаточно.

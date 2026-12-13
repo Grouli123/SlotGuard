@@ -1,3 +1,4 @@
+import { recordPoll } from "../lib/botGuard";
 import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db";
@@ -25,6 +26,10 @@ import {
 export const publicRouter = Router();
 
 publicRouter.use(publicFailureRateLimit, apiKeyAuth, publicRateLimit);
+publicRouter.post("/bot-heartbeat", (req, res) => {
+  if (req.channel !== "telegram") return res.sendStatus(403);
+  return res.sendStatus(recordPoll("client", req.body?.state) ? 204 : 400);
+});
 
 const BOT_CHANNELS = new Set(["telegram", "vk", "max"]);
 

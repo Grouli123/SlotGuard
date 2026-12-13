@@ -61,7 +61,7 @@ export function startAdminBot(): TelegramBot | null {
     return null;
   }
 
-  const bot = new TelegramBot(config.adminBotToken, { polling: true });
+  const bot = new TelegramBot(config.adminBotToken, { polling: true, role: "admin" });
 
   // Без этого обработчика сбой long-polling (невалидный токен, обрыв сети, 409 при повторном
   // запуске) может привести к необработанному отклонённому промису внутри библиотеки и уронить

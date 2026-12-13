@@ -21,6 +21,8 @@ services:
       retries: 10
 
   backend:
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
     build: ./backend
     restart: unless-stopped
     depends_on:

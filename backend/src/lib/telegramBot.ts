@@ -1,3 +1,4 @@
+import { classify, recordPoll, sendPoll } from "./botGuard";
 /**
  * Минимальный клиент Telegram Bot API на встроенном fetch — вместо node-telegram-bot-api,
  * которая тянула устаревший `request` (SSRF), `form-data`, `tough-cookie` с критическими
@@ -90,7 +91,7 @@ class TelegramBot {
   private errorHandlers: ErrorHandler[] = [];
   private textHandlers: { re: RegExp; handler: (msg: TelegramBot.Message, match: RegExpExecArray) => unknown }[] = [];
 
-  constructor(private token: string, options?: { polling?: boolean }) {
+  constructor(private token: string, private options?: { polling?: boolean; role?: "admin" | "client" }) {
     if (options?.polling) setImmediate(() => void this.poll());
   }
 
@@ -98,6 +99,7 @@ class TelegramBot {
   private async call<T>(method: string, body: Record<string, unknown>, timeoutMs = 15_000): Promise<T> {
     const res = await fetch(`https://api.telegram.org/bot${this.token}/${method}`, {
       method: "POST",
+      redirect: "error",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
@@ -105,8 +107,19 @@ class TelegramBot {
       throw new Error(`Telegram ${method}: сеть недоступна (${err.name})`);
     });
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; result?: T; description?: string };
-    if (!data.ok) throw new Error(`Telegram ${method} failed (${res.status}): ${data.description ?? "unknown error"}`);
+    if (!data.ok) throw Object.assign(new Error(`Telegram ${method} failed (${res.status})`), {status: res.status});
     return data.result as T;
+  }
+
+  private lastReport = 0;
+  private lastState = "";
+  private report(state: ReturnType<typeof classify>) {
+    if (this.options?.role === "admin") recordPoll("admin", state);
+    if (this.options?.role === "client" && (state !== this.lastState || Date.now() - this.lastReport >= 25000)) {
+      this.lastReport = Date.now();
+      this.lastState = state;
+      void sendPoll(state);
+    }
   }
 
   private async poll(): Promise<void> {
@@ -119,11 +132,13 @@ class TelegramBot {
           40_000
         );
         delay = 1000;
+        this.report("ok");
         for (const u of updates) {
           this.offset = u.update_id + 1;
           this.dispatch(u);
         }
       } catch (err) {
+        this.report(classify((err as {status?: number})?.status ?? 0));
         for (const h of this.errorHandlers) h(err as Error);
         await new Promise((r) => setTimeout(r, delay));
         delay = Math.min(delay * 2, 30_000);

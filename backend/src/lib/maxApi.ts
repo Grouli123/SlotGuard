@@ -53,13 +53,13 @@ async function maxRequest(method: string, path: string, body?: unknown): Promise
   if (!config.max.botToken) return null;
   const res = await fetch(`${config.max.apiBaseUrl}${path}`, {
     method,
+    redirect: "error", signal: AbortSignal.timeout(15000),
     headers: { Authorization: config.max.botToken, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data: any = await res.json().catch(() => ({}));
-  // Текст ответа без токена: он передаётся только в заголовке и в лог не попадает
   if (!res.ok || data?.success === false) {
-    console.error(`MAX ${method} ${path.split("?")[0]} failed (${res.status}): ${JSON.stringify(data).slice(0, 300)}`);
+    console.error(`MAX ${method} ${path.split("?")[0]} failed (${res.status})`);
     return null;
   }
   return data;

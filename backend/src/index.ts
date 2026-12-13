@@ -1,3 +1,4 @@
+import { startGuard } from "./lib/botGuard";
 import http from "http";
 import { createApp } from "./app";
 import { assertSecureConfig, config } from "./config";
@@ -28,6 +29,7 @@ server.listen(config.port, config.host, () => {
 // слой напрямую (без HTTP) и подписан на внутренние notify-события о новых заявках.
 // Клиентский Telegram-бот вынесен в отдельный процесс — см. clientBotRunner.ts.
 startAdminBot();
+startGuard();
 // Проактивные уведомления клиенту (подтверждено/отклонено/авто-отменено) — отдельная
 // подписка на те же notify-события, не связана с процессом клиентского бота.
 registerClientNotifications();

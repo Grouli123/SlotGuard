@@ -1,3 +1,5 @@
+import { replayCache } from "../lib/replay";
+const repeated = replayCache();
 import { Router } from "express";
 import { config } from "../config";
 import {
@@ -127,7 +129,6 @@ async function handleVkMessage(userId: number, text: string, payloadRaw?: string
 webhookRouter.post("/vk", (req, res) => {
   const body = req.body ?? {};
   // Тип события без содержимого сообщений — видно, доходят ли события VK до сервера вообще
-  console.log(`VK webhook: ${body.type ?? "?"} (group ${body.group_id ?? "?"})`);
 
   // Без секрета вебхук принимал бы поддельные события от кого угодно — бот отключён, пока
   // VK_SECRET_KEY не задан (см. assertSecureConfig в config.ts).
@@ -136,7 +137,7 @@ webhookRouter.post("/vk", (req, res) => {
   }
 
   if (body.group_id !== config.vk.groupId) {
-    console.warn("VK webhook: group_id mismatch, rejecting", body.group_id);
+    console.warn("VK webhook: group_id mismatch, rejecting");
     return res.status(403).send("forbidden");
   }
 
@@ -145,10 +146,11 @@ webhookRouter.post("/vk", (req, res) => {
   }
 
   if (!safeEqual(body.secret, config.vk.secretKey)) {
-    console.warn("VK webhook: invalid secret, rejecting event", body.type);
+    console.warn("VK webhook: invalid secret, rejecting event");
     return res.status(403).send("forbidden");
   }
 
+  if (repeated("vk", body.event_id ?? body.object?.event_id)) return res.status(200).send("ok");
   // VK ожидает быстрый ответ "ok", иначе повторяет отправку события.
   res.status(200).send("ok");
 
@@ -271,7 +273,6 @@ async function handleMaxMessage(userId: string, text: string, contactPhone: stri
  */
 webhookRouter.post("/max", (req, res) => {
   const update = req.body ?? {};
-  console.log(`MAX webhook: ${update.update_type ?? "?"}`);
 
   // Секрет обязателен: без него любой мог бы слать боту поддельные события от имени клиентов.
   if (!config.max.botToken || !config.max.webhookSecret) {
@@ -282,6 +283,9 @@ webhookRouter.post("/max", (req, res) => {
     return res.status(403).send("forbidden");
   }
 
+  const eventKey = update.update_type === "message_callback" ? update.callback?.callback_id
+    : update.update_type === "message_created" ? update.message?.body?.mid : undefined;
+  if (repeated("max:" + update.update_type, eventKey)) return res.status(200).json({ ok: true });
   // MAX ждёт 200 в течение 30 секунд, иначе повторяет событие — отвечаем сразу, обрабатываем после
   res.status(200).json({ ok: true });
 

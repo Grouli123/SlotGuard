@@ -11,12 +11,12 @@ export async function telegramSendMessage(chatId: string, text: string): Promise
 
   const res = await fetch(`https://api.telegram.org/bot${config.clientBotToken}/sendMessage`, {
     method: "POST",
+      redirect: "error",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ chat_id: chatId, text }),
   });
 
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    console.error(`Telegram sendMessage failed (${res.status}): ${body}`);
+    console.error(`Telegram sendMessage failed (${res.status})`);
   }
 }

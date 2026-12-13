@@ -37,7 +37,7 @@ export function startClientBot(): TelegramBot | null {
     return null;
   }
 
-  const bot = new TelegramBot(config.clientBotToken, { polling: true });
+  const bot = new TelegramBot(config.clientBotToken, { polling: true, role: "client" });
   const conversations = new Map<number, BookingConversation>();
 
   function getConversation(chatId: number): BookingConversation {

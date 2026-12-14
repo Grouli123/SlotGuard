@@ -1,0 +1,13 @@
+/var/log/nginx/slotguard-access.log {
+  daily
+  maxsize 10M
+  rotate 7
+  missingok
+  compress
+  delaycompress
+  notifempty
+  create 0640 root adm
+  postrotate
+    /usr/sbin/nginx -s reopen
+  endscript
+}

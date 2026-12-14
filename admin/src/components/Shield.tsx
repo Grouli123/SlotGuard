@@ -24,6 +24,12 @@ type MaxAdmin = {
   daily?: { state: string; sentAt?: string };
 };
 type Report = {
+  host?: {
+    state: string;
+    at?: number;
+    checks?: Record<string, string>;
+    metrics?: { cpu?: number; ram: number; disk: number; inodes: number; connections: number };
+  };
   privacy?: {
     browserRestricted: boolean;
     mode: string;
@@ -50,6 +56,25 @@ const names: Record<string, string> = {
   max: "MAX · клиент",
   "max-admin": "MAX · администратор",
   "max-hook": "Webhook MAX · администратор",
+  server: "CPU",
+  ram: "Память",
+  disk: "Диск",
+  inodes: "Индексные дескрипторы",
+  network: "Сеть",
+  ssh: "SSH",
+  firewall: "Сетевой экран",
+  waf: "Веб-защита",
+  integrity: "Целостность",
+  updates: "Обновления",
+  containers: "Контейнеры",
+  nginx: "Nginx",
+  certificate: "Сертификаты",
+  vulnerabilities: "Аудит зависимостей",
+  panel: "Админка",
+  fail2ban: "Fail2Ban",
+  "host-report": "Отчёт VPS",
+  access: "Попытки входа",
+  egress: "Политика соединений",
   site: "Сайт",
   api: "Backend API",
   postgres: "PostgreSQL",
@@ -102,6 +127,29 @@ export function Shield() {
   const [filter, setFilter] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState("");
+  const [actions, setActions] = useState<{ id: number; action: string; timestamp: string; level: string }[]>(
+    [],
+  );
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(
+      () =>
+        api
+          .get<typeof actions>("/admin/shield/actions?q=" + encodeURIComponent(query))
+          .then((data) => {
+            if (live) setActions(Array.isArray(data) ? data : []);
+          })
+          .catch(() => {
+            if (live) setActions([]);
+          }),
+      350,
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [query, report]);
   const [version, setVersion] = useState(0);
   useEffect(() => {
     let active = true;
@@ -148,6 +196,9 @@ export function Shield() {
   const privacy = report?.privacy;
   const healthy =
     !!report?.rows?.length &&
+    report.host?.state === "ok" &&
+    Object.keys(report.host.checks || {}).length === 16 &&
+    Object.values(report.host.checks || {}).every((v) => v === "ok") &&
     report.openCount === 0 &&
     !privacy?.blocked &&
     !privacy?.services.some((s) => s.allowed && !s.approved) &&
@@ -191,6 +242,25 @@ export function Shield() {
                     telegram: "Telegram",
                     vk: "VK",
                     captcha: "SmartCaptcha",
+                    server: "CPU",
+                    ram: "Память",
+                    disk: "Диск",
+                    inodes: "Индексные дескрипторы",
+                    network: "Сеть",
+                    ssh: "SSH",
+                    firewall: "Сетевой экран",
+                    waf: "Веб-защита",
+                    integrity: "Целостность",
+                    updates: "Обновления",
+                    containers: "Контейнеры",
+                    nginx: "Nginx",
+                    certificate: "Сертификаты",
+                    vulnerabilities: "Аудит зависимостей",
+                    panel: "Админка",
+                    fail2ban: "Fail2Ban",
+                    "host-report": "Отчёт VPS",
+                    access: "Попытки входа",
+                    egress: "Политика соединений",
                     site: "Сайт",
                     smtp: "SMTP",
                   } as Record<string, string>
@@ -285,6 +355,63 @@ export function Shield() {
           </p>
         </article>
       )}
+      <article>
+        <h3>Сессия администратора</h3>
+        <p>Одна сессия на аккаунт · до четырёх часов. Новый вход отзывает прежний доступ.</p>
+        <h3>Действия администраторов</h3>
+        <input
+          aria-label="Поиск действий"
+          maxLength={48}
+          placeholder="Поиск по действию"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <details>
+          <summary>Последние события ({actions.length})</summary>
+          {actions.map((i) => (
+            <p key={i.id} style={{ overflowWrap: "anywhere" }}>
+              {date(i.timestamp)} · {i.level === "warning" ? "Внимание" : "Событие"} · {i.action}
+            </p>
+          ))}
+        </details>
+      </article>
+      <article>
+        <h3>Сервер и защитные службы</h3>
+        {report?.host?.metrics && report.host.at ? (
+          <p>
+            {date(new Date(report.host.at).toISOString())} МСК · CPU {report.host.metrics.cpu ?? "—"}% · RAM{" "}
+            {report.host.metrics.ram}% · Диск {report.host.metrics.disk}% · Inodes{" "}
+            {report.host.metrics.inodes}% · Соединений {report.host.metrics.connections}
+          </p>
+        ) : (
+          <p>Нет актуальных данных. Проверьте таймер и права на отчёт.</p>
+        )}
+        <div className="shield-grid">
+          {Object.entries(report?.host?.checks || {}).map(([k, v]) => (
+            <article key={k}>
+              <strong>{names[k]}</strong>
+              <p className={v === "ok" ? "good" : "attention"}>
+                {v === "ok"
+                  ? "Работает"
+                  : v === "failed"
+                    ? "Ошибка · проверьте сейчас"
+                    : v === "warning"
+                      ? "Требуется внимание"
+                      : "Проверка недоступна"}
+              </p>
+              {v !== "ok" && (
+                <small>
+                  {k === "integrity"
+                    ? "Сверьте изменения с выпуском. Не меняйте эталон."
+                    : k === "disk"
+                      ? "Проверьте свободное место и ротацию."
+                      : "Проверьте службу и локальный журнал на VPS."}
+                </small>
+              )}
+            </article>
+          ))}
+        </div>
+      </article>
       <div className="shield-grid">
         {report?.rows
           ?.filter((r) => !["max-admin", "max-hook"].includes(r.source))

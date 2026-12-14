@@ -244,6 +244,10 @@ export async function createClientBooking(params: {
         });
       }
 
+      if(params.policyAccepted)await tx.auditLog.create({data:{
+        entityType:"consent",entityId:client.id,action:"consent_recorded",actor:params.channel,
+        details:{revision:process.env.CONSENT_REVISION||"unverified",channel:params.channel}
+      }});
       const expiresAt = pendingExpiresAt(startAt);
 
       const created = await tx.booking.create({

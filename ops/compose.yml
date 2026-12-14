@@ -1,0 +1,58 @@
+# Merge last. Docker Compose >= 2.24.4. Verify the effective configuration first.
+x-runtime: &runtime
+  user: "node"
+  read_only: true
+  tmpfs: ["/tmp:size=32m,noexec,nosuid,nodev"]
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 128
+  restart: unless-stopped
+  logging: &logs
+    driver: local
+    options: {max-size: "10m", max-file: "3"}
+services:
+  backend:
+    <<: *runtime
+    command: ["node","dist/index.js"]
+    cpus: 0.80
+    mem_limit: 384m
+    networks: !override [app, db]
+    extra_hosts: !reset []
+    environment:
+      DATA_POLICY: RU_STRICT
+      TELEGRAM_ENABLED: "false"
+      SHIELD_HOST_REPORT: /run/slotguard/status.json
+      SHIELD_BACKUP_STATUS_FILE: /run/slotguard/backup.json
+      DATABASE_URL: ${SG_RUNTIME_URL:?set protected runtime connection}
+    volumes:
+      - /var/lib/slotguard-report:/run/slotguard:ro
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/health',{redirect:'error'}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 60s
+      timeout: 8s
+      retries: 3
+  client-bot:
+    <<: *runtime
+    cpus: 0.15
+    mem_limit: 144m
+    network_mode: !reset null
+    networks: !override [app]
+    environment:
+      DATA_POLICY: RU_STRICT
+      TELEGRAM_ENABLED: "false"
+    healthcheck:
+      test: ["CMD","node","-e","process.exit(process.env.DATA_POLICY==='RU_STRICT'&&process.env.TELEGRAM_ENABLED==='false'?0:1)"]
+      interval: 90s
+      timeout: 8s
+      retries: 3
+  postgres:
+    networks: !override [db]
+    ports: !reset []
+    logging: *logs
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 160
+    cpus: 0.90
+    mem_limit: 512m
+networks:
+  db: {internal: true}
+  app: {}

@@ -76,7 +76,7 @@ export async function accept(req: Request, res: Response) {
     return res.sendStatus(400);
   const text = start ? "/start" : m.body.text;
   if (typeof text !== "string" || text.length > 64) return res.sendStatus(400);
-  const match = /^\/(start|help|status|security|incidents|check|uptime|backup)(?: ([1-9]|1\d|20))?$/.exec(
+  const match = /^\/(start|help|status|security|incidents|check|uptime|backup|server|firewall|waf|integrity|database|bots|localization|updates)(?: ([1-9]|1\d|20))?$/.exec(
     text.trim(),
   );
   if (!match || (match[2] && match[1] !== "incidents")) return res.json({ ok: true });
@@ -177,6 +177,7 @@ export async function processTask(check: () => Promise<number>, now = new Date()
             return submitting;
           }
         : undefined,
+      job.command==="start"||job.command==="help",
     );
     await finish(ok ? "accepted" : submitting ? "uncertain" : job.attempts >= 6 ? "failed" : "queued");
   } catch (err) {

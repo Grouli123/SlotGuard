@@ -30,7 +30,8 @@ export function createApp() {
       // Браузерам разрешены только свои сайт и админ-панель; запросы без Origin (боты) не затрагиваются.
       origin: (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin)),
       methods: ["GET", "POST", "PATCH", "DELETE"],
-      allowedHeaders: ["Content-Type", "Authorization", "X-Api-Key", "X-Csrf-Token", "Idempotency-Key"],
+      credentials:true,
+      allowedHeaders: ["X-SlotGuard","Content-Type", "Authorization", "X-Api-Key", "X-Csrf-Token", "Idempotency-Key"],
       maxAge: 600,
     })
   );

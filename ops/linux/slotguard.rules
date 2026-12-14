@@ -1,0 +1,6 @@
+-w /etc/passwd -p wa -k account_changes
+-w /etc/group -p wa -k account_changes
+-w /etc/sudoers -p wa -k privilege_changes
+-w /etc/ssh -p wa -k ssh_changes
+-w /etc/systemd/system -p wa -k unit_changes
+-w /etc/cron.d -p wa -k cron_changes

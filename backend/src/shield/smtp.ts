@@ -1,6 +1,7 @@
 import { allowed } from "./policy";
 import { createHash } from "node:crypto";
 import { prisma } from "../db";
+import {resolvePublic} from "./network";
 import mail from "nodemailer";
 const address = (s = "") =>
   s.length <= 254 && /^[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(s);
@@ -32,6 +33,7 @@ export function smtpSettings(test = false) {
     !to ||
     !address(from) ||
     !address(to) ||
+    [from,to].some(a=>/@(?:gmail|googlemail|outlook|hotmail|live|yahoo|icloud)\.com$/i.test(a)) ||
     ![from, to].every((a) => e.SHIELD_SMTP_APPROVED_DOMAINS?.split(",").includes(a.split("@")[1]))
   )
     return null;
@@ -41,8 +43,11 @@ export async function sendEmail(text: string, id: string, test = false) {
   const cfg = smtpSettings(test);
   if (!cfg) return false;
   const { host, port, from, to, user, pass, timeout } = cfg;
+  const address = host==="localhost" && process.env.NODE_ENV!=="production"?"127.0.0.1":
+    (await resolvePublic(host).catch(()=>[]))[0]?.address;
+  if(!address)return false;
   const client = mail.createTransport({
-    host,
+    host:address,
     port,
     secure: true,
     tls: { rejectUnauthorized: true, minVersion: "TLSv1.2", servername: host },

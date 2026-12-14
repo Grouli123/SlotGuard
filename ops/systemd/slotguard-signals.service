@@ -1,0 +1,27 @@
+[Unit]
+Description=SlotGuard local checks
+After=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/slotguard/local_signals.py --run
+User=root
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SETUID CAP_SETGID CAP_SETPCAP
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ReadWritePaths=/var/lib/slotguard-private
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=30%
+MemoryMax=192M
+TimeoutStartSec=3600
+StandardOutput=null
+StandardError=null
+RestrictAddressFamilies=AF_UNIX AF_NETLINK

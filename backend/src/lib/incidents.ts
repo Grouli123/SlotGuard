@@ -129,6 +129,7 @@ export async function deliver(channel: string, now = new Date()) {
 }
 
 export async function cleanup() {
+  await prisma.$executeRaw`DELETE FROM "ShieldWindow" WHERE "key" LIKE 'captcha:%' AND "until"<NOW()`;
   const before = (fallback: number,name:string) => {
     const days=Number(process.env["SHIELD_"+name+"_DAYS"]||fallback);
     if(!Number.isSafeInteger(days)||days<1||days>3650)throw Error("Invalid retention");

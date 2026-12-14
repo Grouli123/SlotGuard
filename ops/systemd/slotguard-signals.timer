@@ -1,0 +1,8 @@
+[Unit]
+Description=SlotGuard signals timer
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=5min
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

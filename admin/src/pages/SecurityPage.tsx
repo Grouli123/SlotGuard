@@ -1,7 +1,7 @@
 import { Shield } from "../components/Shield";
 import { FormEvent, useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { api, setTokens } from "../api";
+import { api } from "../api";
 
 interface TwoFactorStatus {
   enabled: boolean;
@@ -9,10 +9,7 @@ interface TwoFactorStatus {
 }
 
 // Включение/отключение 2FA отзывает прежние сессии; сервер выдаёт новые токены этой вкладке.
-interface TokensResponse {
-  access_token: string;
-  refresh_token: string;
-}
+interface TokensResponse {authenticated:boolean}
 
 interface SetupResponse {
   secret: string;
@@ -38,12 +35,11 @@ function ChangePasswordCard({ twoFactorEnabled }: { twoFactorEnabled: boolean })
     setBusy(true);
     setMessage(null);
     try {
-      const tokens = await api.post<TokensResponse>("/admin/password", {
+      await api.post<TokensResponse>("/admin/password", {
         current_password: current,
         new_password: next,
         totp_code: totp || undefined,
       });
-      setTokens(tokens.access_token, tokens.refresh_token);
       setCurrent("");
       setNext("");
       setRepeat("");
@@ -183,7 +179,8 @@ export function SecurityPage() {
     setError(null);
     setBusy(true);
     try {
-      const data = await api.post<SetupResponse>("/admin/2fa/setup");
+      const data = await api.post<SetupResponse>("/admin/2fa/setup",{password});
+      setPassword("");
       // QR рисуем в браузере: секрет не уходит во внешние сервисы, CSP не нужно ослаблять.
       const qr = await QRCode.toDataURL(data.otpauth_url, { width: 220, margin: 1 });
       setSetup({ ...data, qr });
@@ -201,7 +198,6 @@ export function SecurityPage() {
     setBusy(true);
     try {
       const data = await api.post<TokensResponse & { backup_codes: string[] }>("/admin/2fa/enable", { code });
-      setTokens(data.access_token, data.refresh_token);
       setBackupCodes(data.backup_codes);
       setSetup(null);
       setCode("");
@@ -219,8 +215,7 @@ export function SecurityPage() {
     setError(null);
     setBusy(true);
     try {
-      const data = await api.post<TokensResponse>("/admin/2fa/disable", { password, code });
-      setTokens(data.access_token, data.refresh_token);
+      await api.post<TokensResponse>("/admin/2fa/disable", { password, code });
       setPassword("");
       setCode("");
       setBackupCodes(null);
@@ -317,6 +312,7 @@ export function SecurityPage() {
             </span>
           </div>
 
+          {!status.enabled && !setup && <label>Подтвердите пароль<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></label>}
           {!status.enabled && !setup && (
             <button className="btn-primary" style={{ marginTop: 16 }} onClick={startSetup} disabled={busy}>
               Включить 2FA

@@ -1,8 +1,10 @@
 import "dotenv/config";
+import {external} from "./network";
 
+const production=()=>process.env.NODE_ENV==="production";
 const services = ["telegram", "vk", "max", "max-admin", "captcha", "site", "smtp"] as const;
 type Service = (typeof services)[number];
-export const strict = () => ![undefined, "COMPAT"].includes(process.env.DATA_POLICY);
+export const strict = () => production() || ![undefined, "COMPAT"].includes(process.env.DATA_POLICY);
 const evidence = (s: Service) =>
   (process.env.RU_APPROVED || "")
     .split(",")
@@ -24,6 +26,7 @@ const hosts: Record<string, string[]> = {
   site: ["lavie-massage.ru", "www.lavie-massage.ru"],
 };
 let blocked = 0;
+export const deniedCount=()=>blocked;
 export const policyReport = () => ({
   browserRestricted: strict(),
   mode: strict() ? (process.env.DATA_POLICY === "RU_STRICT" ? "RU_STRICT" : "Ошибка режима") : "COMPAT",
@@ -47,6 +50,6 @@ export function transport(service: Service | "internal") {
       blocked++;
       throw Error("Policy denied");
     }
-    return globalThis.fetch(input, { ...options, redirect: "error" });
+    return globalThis.fetch(input, { ...options, ...(strict()&&service!=="internal"?{dispatcher:external as unknown as RequestInit["dispatcher"]}:{}), redirect: "error" });
   };
 }

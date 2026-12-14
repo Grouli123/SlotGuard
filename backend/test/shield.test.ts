@@ -216,3 +216,29 @@ test("Telegram off before startup preserves site, VK and MAX keys",async()=>{
  `],{env:{...process.env,DATA_POLICY:"RU_STRICT",RU_APPROVED:"max,vk,captcha",TELEGRAM_ENABLED:"true",ADMIN_BOT_TOKEN:"synthetic",CLIENT_BOT_TOKEN:"synthetic",CHANNEL_API_KEYS:"site:a,telegram:b,vk:c,max:d"},timeout:12000});
  assert.equal(result.status,0);
 });
+
+test("DNS filter rejects local, reserved and translated destinations",async()=>{
+ const {publicAddress,resolvePublic}=await import("../src/shield/network");
+ for(const ip of ["127.0.0.1","169.254.169.254","10.0.0.1","::1","fc00::1","fe80::1","::ffff:127.0.0.1","2001:db8::1","64:ff9b::1","invalid"])assert.equal(publicAddress(ip),false,ip);
+ assert.equal(publicAddress("1.1.1.1"),true);
+ await assert.rejects(resolvePublic("localhost"));
+});
+test("host evidence rejects stale, tampered, oversized and symlink reports",async()=>{
+ const fs=await import("node:fs/promises");
+ const {hostReport}=await import("../src/shield/host");
+ const dir=await fs.mkdtemp("./host-"),p=dir+"/report",now=Date.now(),uid=process.getuid!();
+ const data={version:1,at:now,checks:{integrity:"failed"},metrics:{ram:40,disk:50,inodes:1,connections:1}};
+ try{
+  await fs.writeFile(p,JSON.stringify(data),{mode:0o640});
+  assert.equal((await hostReport(p,now,uid)).state,"ok");
+  assert.equal((await hostReport(p,now+190000,uid)).state,"stale");
+  assert.equal((await hostReport(p,now,uid+1)).state,"missing");
+  await fs.symlink("report",p+".link");
+  assert.equal((await hostReport(p+".link",now,uid)).state,"missing");
+  await fs.chmod(p,0o666);assert.equal((await hostReport(p,now,uid)).state,"missing");
+  await fs.chmod(p,0o640);
+  for(const body of ["x".repeat(9000),JSON.stringify({...data,extra:"marker"}),JSON.stringify({...data,at:now+60000})]){
+    await fs.writeFile(p,body);assert.equal((await hostReport(p,now,uid)).state,"missing");
+  }
+ }finally{await fs.rm(dir,{recursive:true})}
+});

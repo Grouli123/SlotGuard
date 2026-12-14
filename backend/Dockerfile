@@ -16,6 +16,6 @@ RUN npm run build
 RUN chown -R node:node /app
 USER node
 
-ENV NODE_ENV=production
+ENV NODE_ENV=production PRISMA_HIDE_UPDATE_MESSAGE=true CHECKPOINT_DISABLE=1 NPM_CONFIG_UPDATE_NOTIFIER=false
 EXPOSE 3000
-CMD ["sh", "-c", "npx --no-install prisma migrate deploy && node dist/index.js"]
+CMD ["node", "dist/index.js"]

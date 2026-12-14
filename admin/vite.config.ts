@@ -1,7 +1,7 @@
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
-// CSP для боевой сборки админки: токены входа лежат в localStorage, поэтому чужой скрипт
+// CSP для боевой сборки админки: производственная сессия использует HttpOnly cookie, поэтому чужой скрипт
 // (XSS, подключённая сторонняя библиотека) не должен ни запуститься, ни отправить их наружу.
 // Только в build: dev-сервер Vite вставляет встроенные скрипты (горячая перезагрузка).
 function adminCsp(apiBase: string): Plugin {

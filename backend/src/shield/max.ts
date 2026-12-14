@@ -138,12 +138,15 @@ export async function subscribe() {
   );
 }
 
-export async function sendAdmin(text: string, recipient?: string, beforePost?: () => Promise<boolean>) {
+export async function sendAdmin(text: string, recipient?: string, beforePost?: () => Promise<boolean>,menu=false) {
   const cfg = maxSettings();
   if (!cfg) return false;
   const to = recipient ?? cfg.owner;
   if (!cfg.users.includes(to) || !(await verify(cfg))) return false;
   if (beforePost && !(await beforePost())) return false;
-  const result = await request(cfg, "/messages?user_id=" + to, { text: text.slice(0, 3900) });
+  const result = await request(cfg, "/messages?user_id=" + to, { text: text.slice(0, 3900),
+    ...(menu?{attachments:[{type:"inline_keyboard",payload:{buttons:[
+      ["status","security","incidents"],["server","database","backup"],["firewall","waf","integrity"],["bots","localization","updates"],["check","uptime","help"]
+    ].map(row=>row.map(name=>({type:"message",text:"/"+name})))}}]}:{}) });
   return Boolean(result?.message?.body?.mid);
 }

@@ -5,6 +5,8 @@ import { config } from "../config";
 // (раньше использовался Cloudflare Turnstile). Документация: yandex.cloud/ru/docs/smartcaptcha
 const VALIDATE_URL = "https://smartcaptcha.yandexcloud.net/validate";
 
+import {createHmac} from "node:crypto";
+import {prisma} from "../db";
 interface SmartCaptchaResponse {
   status: "ok" | "failed";
   message?: string;
@@ -27,7 +29,10 @@ export async function verifyCaptcha(token: string | undefined, remoteIp?: string
     });
     if (!res.ok) return false;
     const data = (await res.json()) as SmartCaptchaResponse;
-    return data.status === "ok";
+    if(data.status!=="ok")return false;
+    const key="captcha:"+createHmac("sha256",config.csrfSecret).update(token).digest("hex");
+    return (await prisma.$executeRaw`INSERT INTO "ShieldWindow" ("key","until") VALUES
+      (${key},NOW()+interval '15 minutes') ON CONFLICT DO NOTHING`)===1;
   } catch {
     console.warn("[captcha] validation unavailable");
     return false;

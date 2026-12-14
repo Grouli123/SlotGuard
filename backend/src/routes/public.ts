@@ -231,16 +231,16 @@ publicRouter.post(
       throw new HttpError(400, "Consent to personal data processing is required", "POLICY_NOT_ACCEPTED");
     }
 
+    const startAt = new Date(body.start_at);
+    if (Number.isNaN(startAt.getTime())) {
+      throw new HttpError(400, "Invalid start_at", "INVALID_START_AT");
+    }
+
     if (req.channel === "site") {
       const captchaOk = await verifyCaptcha(body.captcha_token, req.ip);
       if (!captchaOk) {
         throw new HttpError(400, "Captcha verification failed", "CAPTCHA_FAILED");
       }
-    }
-
-    const startAt = new Date(body.start_at);
-    if (Number.isNaN(startAt.getTime())) {
-      throw new HttpError(400, "Invalid start_at", "INVALID_START_AT");
     }
 
     // Id в мессенджере принимаем только от бота этого же мессенджера: иначе через публичный

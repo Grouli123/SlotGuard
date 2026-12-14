@@ -451,7 +451,7 @@ test("production entry point boots without admin token and with synthetic isolat
         PATH: env.PATH,
         DATABASE_URL: env.DATABASE_URL,
         TZ: "Europe/Moscow",
-        NODE_ENV: "production",
+        NODE_ENV: "production", DATA_POLICY:"RU_STRICT",RU_APPROVED:"max,max-admin,captcha",
         HOST: "127.0.0.1",
         JWT_SECRET: "e".repeat(48),
         SMARTCAPTCHA_SERVER_KEY: "mock-captcha",
@@ -475,4 +475,15 @@ test("production entry point boots without admin token and with synthetic isolat
     assert.equal(child.status, 0);
     for (const key of [secret, customerToken, adminToken]) assert.ok(!(child.stdout + child.stderr).includes(key));
   }
+});
+
+test("read-only VPS reports and MAX command menu", async()=>{
+ const {formatReport}=await import("../src/shield/health");
+ for(const c of ["server","integrity","updates","firewall","waf"]){
+  assert.match(await formatReport(c),/Проверка VPS/);
+ }
+ assert.match(await formatReport("database"),/PostgreSQL/);
+ assert.match(await formatReport("bots"),/MAX/);
+ assert.match(await formatReport("localization"),/допуск|подтверждение|отключено/);
+ assert.ok(posts.some(p=>p.body?.attachments?.[0]?.payload?.buttons?.flat().some((b:any)=>b.text==="/integrity"&&b.type==="message")));
 });

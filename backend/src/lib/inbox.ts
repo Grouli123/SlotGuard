@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
+import {HttpError} from "./httpError";
 import { ShieldEvent } from "@prisma/client";
 import { prisma } from "../db";
 import { config } from "../config";
@@ -41,7 +42,14 @@ export async function enqueue(provider: Provider, event: any) {
   cipher.setAAD(Buffer.from(provider + id));
   const body = Buffer.concat([cipher.update(JSON.stringify(data)), cipher.final()]);
   const payload = Buffer.concat([nonce, cipher.getAuthTag(), body]);
-  await prisma.shieldEvent.createMany({ data: [{ id, provider, payload }], skipDuplicates: true });
+  await prisma.$transaction(async tx=>{
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(7285,1)`;
+    if(await tx.shieldEvent.findUnique({where:{id},select:{id:true}}))return;
+    if(await tx.shieldEvent.count({where:{state:{in:["queued","running"]}}})>=2000){
+      throw new HttpError(503,"Queue busy");
+    }
+    await tx.shieldEvent.create({data:{id,provider,payload}});
+  });
   return true;
 }
 

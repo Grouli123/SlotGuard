@@ -1,27 +1,23 @@
+import {browser,readSession} from "../lib/session";
 import { NextFunction, Request, Response } from "express";
 import { prisma } from "../db";
 import { HttpError } from "../lib/httpError";
 import { verifyToken } from "../lib/jwt";
 
-const PASSWORD_CHANGE_ALLOWED = ["/password", "/2fa/status", "/logout"];
+const PASSWORD_CHANGE_ALLOWED = ["/session","/password", "/2fa/status", "/logout"];
 
 export async function adminAuth(req: Request, res: Response, next: NextFunction) {
   const header = req.header("Authorization");
-  if (!header?.startsWith("Bearer ")) {
-    return next(new HttpError(401, "Missing bearer token"));
-  }
-  const token = header.slice("Bearer ".length);
   let payload;
   try {
-    // Только access-токен: refresh-токен (живёт 7 дней) и любые другие JWT здесь не принимаются.
-    payload = verifyToken(token, "access");
+    payload=browser(req)?readSession(req):verifyToken(header?.startsWith("Bearer ")?header.slice(7):"","access");
   } catch {
     return next(new HttpError(401, "Invalid or expired token"));
   }
   try {
     // Сверяем версию сессий с БД: после выхода или смены 2FA старые токены сразу перестают работать.
     const admin = await prisma.admin.findUnique({ where: { id: payload.sub } });
-    if (!admin || admin.tokenVersion !== payload.ver) {
+    if (!admin || admin.role!=="admin" || admin.tokenVersion !== payload.ver) {
       return next(new HttpError(401, "Invalid or expired token"));
     }
     // Слабый/учебный пароль: пока не сменён, разрешены только смена пароля, статус 2FA и выход

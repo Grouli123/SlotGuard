@@ -1,4 +1,6 @@
 import {transport,allowed} from "../shield/policy";
+import {checkHost} from "../shield/host";
+import {deniedCount} from "../shield/policy";
 import { inspectAdmin, maxSettings } from "../shield/max";
 import { databaseCheck, backup, webCheck, heartbeat } from "../shield/health";
 import { startTasks, maintainTasks } from "../shield/tasks";
@@ -188,6 +190,15 @@ export function startGuard() {
     every(15000, async () => {
       if (channels()[channel as "email" | "max"]) await deliver(channel);
     });
+  let previous=0;
+  every(60000,async()=>{
+    await checkHost();
+    const count=deniedCount();
+    if(count!==previous||await prisma.shieldIncident.findUnique({where:{openKey:"egress"}}))await observe("egress",count!==previous?"warning":"ok");
+    previous=count;
+    const login=await prisma.shieldIncident.findUnique({where:{openKey:"access"}});
+    if(login&&Date.now()-login.lastAt.getTime()>900000)await observe("access","ok");
+  });
   every(3600000, cleanup);
 }
 

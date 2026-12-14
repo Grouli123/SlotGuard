@@ -9,16 +9,19 @@ import tempfile
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("file", type=pathlib.Path)
-    parser.add_argument("result", choices=["backup-ok", "restore-ok", "restore-failed"])
+    parser.add_argument("result", choices=["backup-failed","backup-ok", "restore-ok", "restore-failed"])
     args = parser.parse_args()
     file = args.file
     current = json.loads(file.read_text()) if file.exists() else {}
-    record = {k: current[k] for k in ("backupAt","restoreAt","restoreOK","lastRestoreOKAt") if k in current}
+    record = {k: current[k] for k in ("backupAt","backupFailed","restoreAt","restoreOK","lastRestoreOKAt") if k in current}
     if record.get("restoreOK") is True and "restoreAt" in record:
         record["lastRestoreOKAt"] = record["restoreAt"]
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     if args.result == "backup-ok":
         record["backupAt"] = now
+        record.pop("backupFailed",None)
+    elif args.result=="backup-failed":
+        record["backupFailed"]=True
     else:
         if args.result == "restore-ok":
             record["lastRestoreOKAt"] = now

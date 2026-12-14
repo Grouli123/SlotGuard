@@ -1,3 +1,6 @@
+import {browser,boundary,createSession,clearSession} from "../lib/session";
+import {observe} from "../lib/incidents";
+import {hostReport} from "../shield/host";
 import {policyReport} from "../shield/policy";
 import {testMail,smtpSettings} from "../shield/smtp";
 import {backup} from "../shield/health";
@@ -43,8 +46,11 @@ import { adjustCourseSessions } from "../lib/courses";
 import { getBookingAnalytics, getRevenue, getServiceAnalytics } from "../services/analytics";
 
 export const adminRouter = Router();
+adminRouter.use(boundary);
+const dummyHash=argon2.hash(require("node:crypto").randomBytes(32));
 
-function issueTokens(admin: { id: number; login: string; role: string; tokenVersion: number }) {
+function issueTokens(req:import("express").Request,res:import("express").Response,admin: { id: number; login: string; role: string; tokenVersion: number }) {
+  if(browser(req))return createSession(res,admin);
   const payload = { sub: admin.id, login: admin.login, role: admin.role, ver: admin.tokenVersion };
   return { access_token: signAccessToken(payload), refresh_token: signRefreshToken(payload) };
 }
@@ -71,13 +77,14 @@ adminRouter.post(
 
     const admin = await prisma.admin.findUnique({ where: { login } });
     // Постоянная работа независимо от того, найден ли логин — против тайминг-атак на перебор логинов.
-    const passwordHash = admin?.passwordHash ?? "$argon2id$v=19$m=65536,t=3,p=4$00000000000000000000000000000000$0";
+    const passwordHash=admin?.passwordHash ?? await dummyHash;
     const passwordValid = await argon2.verify(passwordHash, password).catch(() => false);
 
-    if (!admin || !passwordValid) {
+    if (!admin || !passwordValid || admin.role!=="admin") {
       registerLoginFailure(login);
+      if(loginLockedMinutes(login))await observe("access","limited");
       if (admin) {
-        await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "login_failed", actor: `ip:${req.ip}` });
+        await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "login_failed", actor: "authentication" });
       }
       throw new HttpError(401, "Invalid credentials");
     }
@@ -87,6 +94,7 @@ adminRouter.post(
       if (!factor) {
         if (totp_code) {
           registerLoginFailure(login);
+      if(loginLockedMinutes(login))await observe("access","limited");
           await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_login_failed", actor: admin.login });
         }
         throw new HttpError(401, "Invalid or missing 2FA code", "TOTP_REQUIRED");
@@ -109,8 +117,9 @@ adminRouter.post(
     if (mustChange !== admin.mustChangePassword) {
       await prisma.admin.update({ where: { id: admin.id }, data: { mustChangePassword: mustChange } });
     }
-    await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "login", actor: `ip:${req.ip}` });
-    res.json({ ...issueTokens(admin), must_change_password: mustChange });
+    await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "login", actor: "authentication" });
+    const current=browser(req)?await prisma.admin.update({where:{id:admin.id,tokenVersion:admin.tokenVersion},data:{tokenVersion:{increment:1}}}):admin;
+    res.json({ ...issueTokens(req,res,current), must_change_password: mustChange });
   })
 );
 
@@ -120,6 +129,7 @@ adminRouter.post(
   "/refresh",
   adminRefreshRateLimit,
   asyncHandler(async (req, res) => {
+    if(browser(req))return res.sendStatus(401);
     const { refresh_token } = refreshSchema.parse(req.body);
     let payload;
     try {
@@ -139,6 +149,24 @@ adminRouter.post(
 );
 
 adminRouter.use(adminAuth);
+adminRouter.get("/session",(_req,res)=>res.json({authenticated:true}));
+adminRouter.use((req,res,next)=>{
+  if(["POST","PATCH","DELETE","PUT"].includes(req.method)){
+    const id=req.admin!.id;
+    res.once("finish",()=>{
+      const route=req.route?.path;
+      if(typeof route!=="string"||res.statusCode>=400)return;
+      void writeAudit(prisma,{entityType:"security",entityId:id,action:req.method+" "+route,actor:"admin:"+id})
+        .catch(()=>console.warn("Audit unavailable"));
+    });
+  }
+  next();
+});
+adminRouter.get("/shield/actions",asyncHandler(async(req,res)=>{
+  const query=z.string().max(48).regex(/^[а-яёa-z0-9_ /:-]*$/i).default("").parse(req.query.q);
+  const items=await prisma.auditLog.findMany({where:{entityType:{in:["security","admin","shield","consent"]},action:{contains:query,mode:"insensitive"}},select:{id:true,action:true,timestamp:true},take:50,orderBy:{id:"desc"}});
+  res.json(items.map(i=>({...i,level:i.action.includes("failed")?"warning":"info"})));
+}));
 adminRouter.get("/shield",asyncHandler(async (req,res)=>{
   const severity=z.enum(["warning","critical"]).optional().parse(req.query.severity);
   const [rows,maxAdmin,openCount,incidents]=await Promise.all([
@@ -149,7 +177,7 @@ adminRouter.get("/shield",asyncHandler(async (req,res)=>{
   const privacy={...policyReport(),backup:await backup(),testReady:!!smtpSettings(true),
     smtp:await prisma.shieldReading.findUnique({where:{source:"smtp-test"},select:{checkedAt:true,state:true,successAt:true}}),
     history:await prisma.shieldDelivery.findMany({where:{channel:"email"},orderBy:{lastAt:{sort:"desc",nulls:"last"}},take:8,select:{state:true,lastAt:true,attempts:true}})};
-  res.set("Cache-Control","no-store").json({privacy,rows,maxAdmin,openCount,incidents:incidents.map(({ackBy,openKey,...rest})=>rest),channels:channels()});
+  res.set("Cache-Control","no-store").json({host:await hostReport(),privacy,rows,maxAdmin,openCount,incidents:incidents.map(({ackBy,openKey,...rest})=>rest),channels:channels()});
 }));
 adminRouter.post("/shield/:id/ack",asyncHandler(async(req,res)=>{
   const id=z.string().uuid().parse(req.params.id);
@@ -184,6 +212,7 @@ adminRouter.post(
       data: { tokenVersion: { increment: 1 } },
     });
     await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "logout_all_sessions", actor: admin.login });
+    clearSession(res);
     res.json({ ok: true });
   })
 );
@@ -223,7 +252,7 @@ adminRouter.post(
       },
     });
     await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "password_changed", actor: admin.login });
-    res.json(issueTokens(updated));
+    res.json(issueTokens(req,res,updated));
   })
 );
 
@@ -252,6 +281,8 @@ adminRouter.post(
   adminTwoFactorRateLimit,
   asyncHandler(async (req, res) => {
     const admin = await currentAdmin(req.admin!.id);
+    const password=z.string().min(1).max(256).parse(req.body?.password);
+    if(!await argon2.verify(admin.passwordHash,password).catch(()=>false))throw new HttpError(403,"Неверный пароль");
     if (admin.totpSecret) throw new HttpError(409, "2FA is already enabled", "TOTP_ALREADY_ENABLED");
     const secret = authenticator.generateSecret();
     await prisma.admin.update({ where: { id: admin.id }, data: { totpPendingSecret: secret } });
@@ -288,7 +319,7 @@ adminRouter.post(
     });
     const backupCodes = await regenerateBackupCodes(admin.id);
     await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_enabled", actor: admin.login });
-    res.json({ enabled: true, backup_codes: backupCodes, ...issueTokens(updated) });
+    res.json({ enabled: true, backup_codes: backupCodes, ...issueTokens(req,res,updated) });
   })
 );
 
@@ -322,7 +353,7 @@ adminRouter.post(
       actor: admin.login,
       details: { factor },
     });
-    res.json({ enabled: false, ...issueTokens(updated) });
+    res.json({ enabled: false, ...issueTokens(req,res,updated) });
   })
 );
 

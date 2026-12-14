@@ -173,6 +173,7 @@ test("SmartCaptcha response, CSRF, site proof and invalid fields", async (t) => 
   assert.equal((await call("/bookings", "site", { ...body, start_at: "invalid" }, token)).status, 400);
   const res = await call("/bookings", "site", body, token);
   assert.equal(res.status, 201);
+  assert.equal(await verifyCaptcha("synthetic"),false);
   const { id, cancel_token } = (await res.json()) as any;
   const path = "/bookings/" + id + "/cancel";
   assert.equal((await call(path, "site", { phone: phone(5) }, token)).status, 403);
@@ -478,4 +479,50 @@ test("VK group and secret boundary before queue registration", async () => {
   assert.equal(await (await send(42, "synthetic")).text(), "ok");
   assert.equal(await (await send(42, "synthetic")).text(), "ok");
   assert.equal(await prisma.shieldEvent.count(), n + 1);
+});
+
+test("production browser cookie, cross-origin rejection, rotation, logout and no bearer fallback",async()=>{
+ const {request}=await import("node:http");
+ const {hash}=await import("argon2");
+ const pass=(await import("node:crypto")).randomBytes(26).toString("base64url")+"!2Aa";
+ const login="browser-only";
+ await prisma.admin.create({data:{login,passwordHash:await hash(pass)}});
+ const old=config.nodeEnv;
+ const domain="admin.lavie-massage.ru",origin="https://"+domain;
+ config.allowedHosts.push(domain);
+ server.set("trust proxy",1);
+ config.nodeEnv="production";
+ const call=(path:string,cookie="",from=origin,csrf=true)=>new Promise<any>((resolve,reject)=>{
+  const req=request(base+"/api/admin/"+path,{method:path==="session"?"GET":"POST",headers:{Host:domain,"X-Forwarded-Proto":"https","Content-Type":"application/json",Origin:from,Cookie:cookie,...(csrf?{"X-SlotGuard":"admin"}:{})}},r=>{
+   let body="";r.on("data",b=>body+=b);r.on("end",()=>resolve({code:r.statusCode,body,cookie:r.headers["set-cookie"]?.[0]}));
+  });req.on("error",reject);req.end(path==="login"?JSON.stringify({login,password:pass}):undefined);
+ });
+ try{
+   assert.equal((await call("login","","https://lavie-massage.ru")).code,403);
+   assert.equal((await call("login","",origin,false)).code,403);
+   const one=await call("login");assert.equal(one.code,200);
+   for(const flag of ["HttpOnly","Secure","SameSite=Strict","Path=/","__Host-sg="])assert.ok(one.cookie.includes(flag));
+   assert.ok(!one.cookie.includes("Domain="));assert.doesNotMatch(one.body,/token/i);
+   const cookie=one.cookie.split(";")[0];
+   assert.equal((await call("session",cookie)).code,200);
+   const two=await call("login");assert.equal(two.code,200);
+   assert.equal((await call("session",cookie)).code,401);
+   assert.equal((await call("refresh",cookie)).code,401);
+   const next=two.cookie.split(";")[0];
+   assert.equal((await call("logout",next,"https://lavie-massage.ru")).code,403);
+   assert.equal((await call("logout",next)).code,200);
+   assert.equal((await call("session",next)).code,401);
+ }finally{config.nodeEnv=old;config.allowedHosts.pop()}
+});
+
+test("inbox backpressure keeps duplicate safe, new events receive retryable refusal",async()=>{
+ const data={type:"message_new",group_id:2,event_id:"queue-accepted",object:{message:{text:"test-only"}}};
+ assert.equal(await enqueue("vk",data),true);
+ await prisma.shieldEvent.createMany({data:Array.from({length:2000},(_,i)=>({id:"synthetic-capacity-"+i,provider:"vk",state:"queued",payload:Buffer.alloc(1)}))});
+ try {
+   assert.equal(await enqueue("vk",data),true);
+   await assert.rejects(enqueue("vk",{...data,event_id:"over-limit"}),{status:503});
+ }finally{
+   await prisma.shieldEvent.deleteMany({where:{id:{startsWith:"synthetic-capacity-"}}});
+ }
 });

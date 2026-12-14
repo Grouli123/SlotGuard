@@ -1,4 +1,7 @@
 import {transport,allowed} from "../shield/policy";
+import {hostReport,components} from "./host";
+import {policyReport} from "./policy";
+import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { config } from "../config";
 import { prisma } from "../db";
@@ -12,12 +15,15 @@ export async function backup(now = new Date()): Promise<Backup> {
   const file = process.env.SHIELD_BACKUP_STATUS_FILE;
   if (!file) return { state: "unconfigured" };
   try {
-    const handle = await open(file, "r");
+    const handle = await open(file, constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
     let input;
     try {
       const meta = await handle.stat();
-      if (!meta.isFile() || meta.size > 4096) return { state: "missing" };
-      input = JSON.parse(await handle.readFile("utf8"));
+      if (!meta.isFile() || meta.size > 4096 || meta.nlink!==1 || (process.env.NODE_ENV==="production" && (meta.uid!==0 || (meta.mode & 0o027)!==0))) return { state: "missing" };
+      const buf=Buffer.alloc(4097);
+      const n=(await handle.read(buf,0,buf.length,0)).bytesRead;
+      if(n!==meta.size)throw Error();
+      input=JSON.parse(buf.subarray(0,n).toString());
     } finally {
       await handle.close();
     }
@@ -31,7 +37,7 @@ export async function backup(now = new Date()): Promise<Backup> {
     const b = date(input.backupAt),
       r = date(input.restoreAt);
     const result = input.restoreOK === true ? "успешно" : input.restoreOK === false ? "ошибка" : "не проверено";
-    const state =
+    const state = input.backupFailed===true?"failed":
       input.restoreOK === false
         ? "restore"
         : !b || !r || input.restoreOK !== true
@@ -197,7 +203,7 @@ export async function heartbeat(now = new Date()) {
 export async function formatReport(command: string, page = 1, now = new Date()) {
   const since = new Date(+now - 86400000);
   if (command === "help" || command === "start")
-    return "Ла Ви | Безопасность\nМониторинг SlotGuard · только чтение\n/status — компоненты\n/security — безопасность\n/incidents [1–20] — журнал\n/check — проверить\n/uptime — время работы\n/backup — копии\n/help — помощь";
+    return "Ла Ви | Безопасность\nМониторинг SlotGuard · только чтение\n/status — компоненты\n/security — безопасность\n/incidents [1–20] — журнал\n/check — проверить\n/uptime — время работы\n/backup — копии\n/server /firewall /waf /integrity /database /bots /localization /updates\n/help — помощь";
   if (command === "backup") return backupText(await backup(now), now);
   if (command === "incidents") {
     const rows = await prisma.shieldIncident.findMany({
@@ -227,6 +233,19 @@ export async function formatReport(command: string, page = 1, now = new Date()) 
     ].join("\n");
   }
   const rows = await readings(now);
+  if(command==="localization"){
+    const p=policyReport();
+    return [p.mode,...p.services.map(x=>x.name+" · "+(!x.allowed?"отключено":x.approved?"допуск владельца":"требуется подтверждение")),"Отказов · "+p.blocked].join("\n");
+  }
+  if(command==="database"||command==="bots")return rows.filter(r=>command==="database"?r.source==="postgres":["vk","max","max-admin","admin","client"].includes(r.source)).map(r=>titles[r.source]+" · "+label(r.state)+" · "+moscow(r.checkedAt)).join("\n");
+  if(["server","firewall","waf","integrity","updates"].includes(command)){
+    const host=await hostReport();
+    if(host.state!=="ok")return "Проверка VPS · "+label(host.state);
+    const list=components.filter(k=>command==="server"||command===k);
+    const m=host.metrics;
+    return ["VPS · "+moscow(new Date(host.at))+" МСК",...list.map(k=>titles[k]+" · "+label(host.checks[k]||"unknown")),
+      ...(command==="server"?["CPU "+(m.cpu??"—")+"%, RAM "+m.ram+"%, диск "+m.disk+"%, соединений "+m.connections]:[])].join("\n");
+  }
   if (command === "uptime") {
     const [db] = await prisma.$queryRaw<{ boot: Date }[]>`SELECT pg_postmaster_start_time() AS boot`;
     return [
@@ -271,7 +290,7 @@ export async function formatReport(command: string, page = 1, now = new Date()) 
     );
     if (open.length)
       summary.push(...open.slice(0, 8).map((i) => (titles[i.source] ?? "Компонент") + " · " + describe(i.kind)));
-    if (!open.length && rows.every((r) => r.state === "ok"))
+    if (!open.length && (await hostReport()).state==="ok" && rows.every((r) => r.state === "ok"))
       summary.push("На момент проверки активных проблем не обнаружено.");
   }
   return summary.join("\n");

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# No automatic deletion. Move expired sets to the review list only.
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+dest=/var/backups/slotguard
+cfg=/etc/slotguard
+live=/opt/SlotGuard-recovery
+report=/var/lib/slotguard-report/backup.json
+tool=/usr/local/lib/slotguard/backup-evidence.py
+days=${KEEP_DAYS:-30}
+min=${MIN_FREE_MIB:-2048}
+[[ $days =~ ^[1-9][0-9]{0,3}$ && $min =~ ^[1-9][0-9]{1,8}$ ]]
+if [[ ${1:-} == --dry-run ]]; then
+  echo "Preview: encrypted PostgreSQL + config + static assets; retention review after $days days; minimum free $min MiB"
+  exit 0
+fi
+[[ ${1:-} == --run && $EUID = 0 && ! -L "$dest" && $(stat -c '%u:%a' "$dest") == 0:700 ]]
+exec 9>"$dest/.lock"
+flock -n 9 || exit 0
+trap 'python3 "$tool" "$report" backup-failed || true' ERR
+test "$(df -Pm "$dest" | awk 'END{print $4}')" -ge "$min"
+test "$(stat -c %u "$cfg/recipients.txt")" = 0
+test -s "$cfg/release-path"
+release=$(cat "$cfg/release-path")
+[[ "$release" =~ ^/opt/slotguard-updates/release-[0-9a-f]{40}$ ]] || false
+cd "$live"
+C=(docker compose -p slotguard -f docker-compose.yml -f docker-compose.telegram.yml -f docker-compose.schedule.yml -f docker-compose.timezone.yml)
+day=$(TZ=Europe/Moscow date +%F)
+if [[ -f "$dest/$day/SHA256SUMS" ]]; then
+  (cd "$dest/$day"; sha256sum --status -c SHA256SUMS)
+  exit 0
+fi
+tmp=$(mktemp -d "$dest/.pending-XXXXXXXX")
+encrypt() {
+  age -R "$cfg/recipients.txt" -o "$1"
+}
+"${C[@]}" exec -T postgres sh -ec 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | encrypt "$tmp/db.age"
+tar -C / -czf - etc/nginx etc/letsencrypt etc/slotguard/recipients.txt etc/slotguard/release-path etc/slotguard/extra-paths \
+ var/www/lavie/site var/www/lavie/admin opt/SlotGuard-recovery/{.env,backend/.env,docker-compose.yml,docker-compose.telegram.yml,docker-compose.schedule.yml,docker-compose.timezone.yml} \
+ "${release#/}/shield.env" "${release#/}/new.yml" --verbatim-files-from -T "$cfg/extra-paths" | encrypt "$tmp/config.age"
+(cd "$tmp"; test -s db.age && test -s config.age; sha256sum db.age config.age >SHA256SUMS; sha256sum --status -c SHA256SUMS; chmod 400 ./*)
+test ! -e "$dest/$day"
+mv -T "$tmp" "$dest/$day"
+find "$dest" -mindepth 1 -maxdepth 1 -type d -name '20??-??-??' -mtime "+$days" -printf '%f\n' >"$dest/retention-review"
+python3 "$tool" "$report" backup-ok

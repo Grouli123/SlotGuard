@@ -1,6 +1,8 @@
 # SlotGuard
 
-## Этап 4 · локализация
+## Этап 5 · один VPS
+
+[Кандидат и ограничения](docs/PRODUCTION-SECURITY.md) · [Результаты испытаний](docs/SECURITY-TESTING.md) · [Инструкция владельца](docs/OWNER.md) · [Развёртывание и возврат](docs/BEGET-SECURITY-SHIELD.md). Установка на VPS не выполнена. Для production обязательны RU_STRICT, общий origin админки и её API, отдельное выполнение миграций и проверка сети. Старые примеры ниже предназначены для разработки.
 
 До коммерческого выпуска прочитайте [статус допуска](docs/RU-DATA-LOCALIZATION.md), [потоки данных](docs/DATA-FLOW-MAP.md), [обязанности оператора](docs/PERSONAL-DATA-PROTECTION.md), [Telegram](docs/TELEGRAM-COMPLIANCE.md), [SMTP](docs/RU-SMTP.md), [инфраструктуру](docs/RU-INFRASTRUCTURE.md) и [Beget](docs/BEGET-SECURITY-SHIELD.md). Описания отдельных интеграций ниже действуют только при допуске. COMPAT не обеспечивает строгую локализацию. В RU_STRICT неподтверждённая капча блокирует онлайн-запись. Не включайте рабочий трафик до приёмки.
 
@@ -141,7 +143,7 @@ npm run dev
 `SMARTCAPTCHA_SERVER_KEY`, также требуется `captcha_token` — результат прохождения капчи
 Яндекс SmartCaptcha на клиенте.
 
-Админские эндпоинты (`/api/admin/*`) требуют `Authorization: Bearer <JWT>`, кроме `/login` и `/refresh` (второй принимает refresh-токен).
+В production /api/admin работает через HTTPS на домене панели с HttpOnly cookie и X-SlotGuard. Используйте актуальную сборку панели.
 
 | Метод | Путь | Описание |
 |---|---|---|

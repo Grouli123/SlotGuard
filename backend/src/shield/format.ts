@@ -1,4 +1,5 @@
 export const titles: Record<string, string> = {
+server:"CPU",ram:"Память",disk:"Диск",inodes:"Индексные дескрипторы",network:"Сеть",ssh:"SSH",firewall:"Сетевой экран",waf:"Веб-защита",integrity:"Целостность",updates:"Обновления",containers:"Контейнеры",nginx:"Nginx",certificate:"Сертификаты",vulnerabilities:"Аудит зависимостей",panel:"Админка",fail2ban:"Fail2Ban","host-report":"Отчёт VPS",access:"Попытки входа",egress:"Политика соединений",
   site: "Сайт",
   api: "Backend API",
   postgres: "PostgreSQL",
@@ -18,6 +19,7 @@ export const titles: Record<string, string> = {
   "shield-commands": "Очередь команд",
 };
 export const issues: Record<string, string> = {
+  warning:"Проверьте показатель на VPS",
   unauthorized: "Ошибка авторизации",
   forbidden: "Доступ запрещён",
   conflict: "Конфликт опроса",

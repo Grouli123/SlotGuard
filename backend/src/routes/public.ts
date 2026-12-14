@@ -1,3 +1,4 @@
+import {allowed,strict} from "../shield/policy";
 import { createHmac } from "node:crypto";
 import { config } from "../config";
 import { safeEqual } from "../lib/secureCompare";
@@ -28,6 +29,9 @@ import {
 
 export const publicRouter = Router();
 
+publicRouter.get("/browser-policy",(_req,res)=>{
+  res.set("Cache-Control","no-store").json({captcha:allowed("captcha"),maps:!strict(),analytics:!strict()});
+});
 publicRouter.use(publicFailureRateLimit, apiKeyAuth, publicRateLimit);
 publicRouter.post("/bot-heartbeat", (req, res) => {
   if (req.channel !== "telegram") return res.sendStatus(403);

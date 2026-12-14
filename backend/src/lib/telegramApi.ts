@@ -1,3 +1,5 @@
+import {safeError} from "../lib/processSafety";
+import {transport} from "../shield/policy";
 import { config } from "../config";
 
 /**
@@ -9,7 +11,7 @@ import { config } from "../config";
 export async function telegramSendMessage(chatId: string, text: string): Promise<void> {
   if (!config.clientBotToken) return;
 
-  const res = await fetch(`https://api.telegram.org/bot${config.clientBotToken}/sendMessage`, {
+  const res = await transport("telegram")(`https://api.telegram.org/bot${config.clientBotToken}/sendMessage`, {
     method: "POST",
     redirect: "error", signal: AbortSignal.timeout(15000),
     headers: { "Content-Type": "application/json" },
@@ -17,6 +19,6 @@ export async function telegramSendMessage(chatId: string, text: string): Promise
   });
 
   if (!res.ok) {
-    console.error(`Telegram sendMessage failed (${res.status})`);
+    safeError("telegramApi");
   }
 }

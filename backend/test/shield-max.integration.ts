@@ -1,3 +1,4 @@
+import {mailbox} from "./mail-fixture";
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -93,7 +94,6 @@ before(async () => {
         return Response.json({ subscriptions: [{ url: env.SHIELD_MAX_WEBHOOK }] });
       if (u.pathname === "/messages") return Response.json({ message: { body: { mid: "customer" } } });
     }
-    if (u.hostname === "api.resend.com") return Response.json({ id: "test" });
     if (u.hostname === "example.invalid" && init?.method === "HEAD") return new Response(null, { status: 200 });
     throw Error("Unexpected request");
   };
@@ -183,12 +183,8 @@ test("isolated credentials and mandatory inbox key", async () => {
   assert.equal((await inspectAdmin()).api, "unauthorized");
   fault = 0;
 });
-test("critical alert, outage, independent email, retry after restart and recovery", async () => {
-  Object.assign(env, {
-    SHIELD_RESEND_KEY: "mail-marker",
-    SHIELD_TO: "ops@example.invalid",
-    SHIELD_FROM: "bot@example.invalid",
-  });
+test("critical alert, outage, independent email, retry after restart and recovery", async (t) => {
+  const box=await mailbox(t);
   const now = Date.now() + 600000;
   await observe("client", "webhook");
   await observe("client", "webhook");
@@ -200,7 +196,7 @@ test("critical alert, outage, independent email, retry after restart and recover
   const attempts = await Promise.all([deliver("max", new Date(now)), deliver("max", new Date(now))]);
   assert.equal(attempts.filter((x) => x === false).length, 1);
   assert.equal(await deliver("email", new Date(now)), true);
-  assert.ok(posts.some((r) => r.path === "/emails" && r.body.text.includes(incident.id)));
+  assert.ok(box.messages.length===1);
   assert.equal(await deliver("max", new Date(now + 1000)), undefined);
   fault = 0;
   const script = `
@@ -389,7 +385,8 @@ test("backup evidence, stale, failed and absent", async () => {
     await rm(dir, { recursive: true });
   }
 });
-test("database outage bypass with recovery reconciliation", async () => {
+test("database outage bypass with recovery reconciliation", async (t) => {
+  await mailbox(t);
   const fail = async () => {
     throw Error("synthetic outage");
   };

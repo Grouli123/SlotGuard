@@ -53,12 +53,13 @@ function read(row: ShieldEvent) {
   return JSON.parse(Buffer.concat([cipher.update(b.subarray(28)), cipher.final()]).toString());
 }
 
+import {allowed} from "../shield/policy";
 type Handler = (provider: string, data: any) => Promise<void>;
 export async function processOne(handle: Handler) {
   const [row] = await prisma.$queryRaw<ShieldEvent[]>`
     UPDATE "ShieldEvent" SET state='running', attempts=attempts+1, "nextAt"=NOW()+interval '2 minutes'
     WHERE id=(SELECT id FROM "ShieldEvent" WHERE state IN ('queued','running')
-      AND "nextAt"<=NOW() ORDER BY "createdAt" LIMIT 1 FOR UPDATE SKIP LOCKED)
+      AND ((provider='max' AND ${allowed("max")}) OR (provider='vk' AND ${allowed("vk")})) AND "nextAt"<=NOW() ORDER BY "createdAt" LIMIT 1 FOR UPDATE SKIP LOCKED)
     RETURNING *`;
   if (!row) return false;
   const where = { id: row.id, attempts: row.attempts, state: "running" };

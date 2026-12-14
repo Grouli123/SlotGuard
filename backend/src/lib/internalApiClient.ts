@@ -1,3 +1,4 @@
+import {transport} from "../shield/policy";
 import { config } from "../config";
 
 export class ApiClientError extends Error {
@@ -24,7 +25,7 @@ export function createApiClient(channel: string) {
       ...(options?.headers ?? {}),
     };
 
-    const res = await fetch(config.internalApiBaseUrl + path, {
+    const res = await transport("internal")(config.internalApiBaseUrl + path, {
       method: options?.method ?? "GET",
       headers,
       body: options?.body ? JSON.stringify(options.body) : undefined,

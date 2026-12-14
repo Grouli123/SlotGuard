@@ -1,3 +1,4 @@
+import {safeError} from "./lib/processSafety";
 import { extendSchedules } from "./services/schedule";
 import cron from "node-cron";
 import { config } from "./config";
@@ -5,7 +6,7 @@ import { autoCancelExpired } from "./services/slotBooking";
 import { sendTodayReminders } from "./lib/clientNotifications";
 
 export function startScheduler() {
-  const extend = () => extendSchedules().catch(err => console.error("Schedule extension failed", err));
+  const extend = () => extendSchedules().catch(err => safeError("scheduler"));
   void extend();
   cron.schedule("5 * * * *", extend);
 
@@ -19,7 +20,7 @@ export function startScheduler() {
         console.log(`Auto-cancelled ${cancelled} expired pending booking(s)`);
       }
     } catch (err) {
-      console.error("Auto-cancel scheduler run failed:", err);
+      safeError("scheduler");
     }
   });
 
@@ -35,7 +36,7 @@ export function startScheduler() {
         console.log(`Sent ${sent} visit reminder(s)`);
       }
     } catch (err) {
-      console.error("Reminder scheduler run failed:", err);
+      safeError("scheduler");
     }
   });
 

@@ -4,14 +4,15 @@
 //
 // Цели (создайте их в интерфейсе Метрики: тип «JavaScript-событие», идентификатор — как ниже):
 //   booking_open     — открыто окно записи
-//   booking_sent     — заявка отправлена (параметры: услуга, сеансов, сумма)
+//   booking_sent     — заявка отправлена
 //   course_booking   — заявка именно на курс 5/10 сеансов
 //   phone_click      — нажали на номер телефона
 //   route_click      — «Построить маршрут» / «Открыть в Яндекс Картах»
 //   map_open         — нажали «Показать на карте»
-(function () {
+window.slotGuardPolicy.then(function (policy) {
   "use strict";
 
+  if (!policy.analytics) return;
   var cfg = window.SITE_CONFIG || {};
   var COUNTER_ID = Number(cfg.metrikaId) || 0;
   var STORAGE_KEY = "lavie-cookie-consent"; // "accepted" | "declined"
@@ -107,8 +108,8 @@
   document.addEventListener("site:booking-open", function () { goal("booking_open"); });
   document.addEventListener("slotguard:booked", function (e) {
     var d = e.detail || {};
-    var params = { service: d.serviceName, sessions: d.courseSessions, price: d.price };
+    var params = {};
     goal("booking_sent", params);
     if (d.courseSessions > 1) goal("course_booking", params);
   });
-})();
+});

@@ -19,4 +19,5 @@ class Evidence(unittest.TestCase):
             restored = report("restore-ok")
             self.assertTrue(restored["restoreOK"])
             self.assertEqual(restored["backupAt"],backup["backupAt"])
+            self.assertEqual(report("restore-failed")["lastRestoreOKAt"],restored["restoreAt"])
             self.assertEqual(file.stat().st_mode & 0o777, 0o640)

@@ -16,3 +16,9 @@ export function installProcessSafetyNet(label: string): void {
     process.exit(1);
   });
 }
+
+// Never serialize exceptions, headers, request bodies or arbitrary diagnostic arguments.
+export function safeError(component:unknown,..._ignored:unknown[]){
+ const known=["adminBot","clientBot","clientBotRunner","clientNotifications","maxApi","notify","telegramApi","telegramBot","vkApi","errorHandler","scheduler","bookingConversation","schedule","slotBooking"];
+ console.error(typeof component==="string" && known.includes(component)?component+" failed":"Application error");
+}

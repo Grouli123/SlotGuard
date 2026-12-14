@@ -1,3 +1,4 @@
+import {safeError} from "../lib/processSafety";
 import TelegramBot from "../lib/telegramBot";
 import { THROTTLE_MESSAGE, isChatThrottled, throttleChat } from "../lib/chatThrottle";
 import { config } from "../config";
@@ -33,7 +34,7 @@ export function startClientBot(): TelegramBot | null {
     return null;
   }
   if (!config.channelApiKeysByName.get("telegram")) {
-    console.error('No API key configured for channel "telegram" — client Telegram bot disabled');
+    safeError("clientBot");
     return null;
   }
 
@@ -113,7 +114,7 @@ export function startClientBot(): TelegramBot | null {
   }
 
   bot.on("polling_error", (err) => {
-    console.error("Client Telegram bot polling error:", err.message);
+    safeError("clientBot");
   });
 
   bot.onText(/^\/start$/, async (msg) => {
@@ -159,7 +160,7 @@ export function startClientBot(): TelegramBot | null {
     } catch (err) {
       // Текст внутренней ошибки клиенту не показываем: в сетевых ошибках библиотеки бывает
       // адрес запроса к Telegram API вместе с токеном бота. Подробности — только в лог сервера.
-      console.error("Client Telegram bot handler failed:", err);
+      safeError("clientBot");
       await bot.sendMessage(chatId, "Что-то пошло не так. Попробуйте ещё раз чуть позже или позвоните нам.").catch(() => undefined);
     }
   });
@@ -193,7 +194,7 @@ export function startClientBot(): TelegramBot | null {
     } catch (err) {
       // Текст внутренней ошибки клиенту не показываем: в сетевых ошибках библиотеки бывает
       // адрес запроса к Telegram API вместе с токеном бота. Подробности — только в лог сервера.
-      console.error("Client Telegram bot handler failed:", err);
+      safeError("clientBot");
       await bot.sendMessage(chatId, "Что-то пошло не так. Попробуйте ещё раз чуть позже или позвоните нам.").catch(() => undefined);
     }
   });

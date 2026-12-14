@@ -1,3 +1,4 @@
+import {safeError} from "../lib/processSafety";
 import { Booking, Channel, Client, Service } from "@prisma/client";
 
 export type BookingWithRelations = Booking & {
@@ -38,7 +39,7 @@ async function emit(event: EventName, booking: BookingWithRelations) {
     try {
       await fn(booking);
     } catch (err) {
-      console.error(`Notification handler failed (${event}):`, err);
+      safeError("notify");
     }
   }
 }

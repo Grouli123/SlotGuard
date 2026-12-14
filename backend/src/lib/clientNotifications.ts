@@ -1,3 +1,4 @@
+import {safeError} from "../lib/processSafety";
 import { prisma } from "../db";
 import { config } from "../config";
 import { CONTACTS } from "../content/siteContent";
@@ -103,7 +104,7 @@ export async function sendTodayReminders(): Promise<number> {
       await prisma.booking.update({ where: { id: booking.id }, data: { reminderSentAt: new Date() } });
       sent += 1;
     } catch (err) {
-      console.error(`Failed to send reminder for booking ${booking.id}:`, err);
+      safeError("clientNotifications");
     }
   }
 

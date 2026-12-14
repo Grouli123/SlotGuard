@@ -1,4 +1,5 @@
 import "dotenv/config";
+import {allowed} from "./shield/policy";
 import { createHmac } from "crypto";
 
 function required(name: string, fallback?: string): string {
@@ -97,13 +98,13 @@ export const config = {
   // не привязана к длительности услуги).
   bookingSlotStepMinutes: Number(process.env.BOOKING_SLOT_STEP_MINUTES ?? 15),
 
-  adminBotToken: process.env.ADMIN_BOT_TOKEN,
+  adminBotToken: allowed("telegram") ? process.env.ADMIN_BOT_TOKEN : undefined,
   adminBotChatId: process.env.ADMIN_BOT_CHAT_ID,
 
-  clientBotToken: process.env.CLIENT_BOT_TOKEN,
+  clientBotToken: allowed("telegram") ? process.env.CLIENT_BOT_TOKEN : undefined,
 
   vk: {
-    groupToken: process.env.VK_GROUP_TOKEN,
+    groupToken: allowed("vk") ? process.env.VK_GROUP_TOKEN : undefined,
     groupId: process.env.VK_GROUP_ID ? Number(process.env.VK_GROUP_ID) : undefined,
     confirmationCode: process.env.VK_CONFIRMATION_CODE,
     secretKey: process.env.VK_SECRET_KEY,
@@ -112,7 +113,7 @@ export const config = {
   // ВНИМАНИЕ: точная схема Bot API MAX не подтверждена (платформа молодая, см. README раздел
   // "MAX-бот"). Значения ниже — заготовка под будущую сверку с актуальной документацией.
   max: {
-    botToken: process.env.MAX_BOT_TOKEN,
+    botToken: allowed("max") ? process.env.MAX_BOT_TOKEN : undefined,
     webhookSecret: process.env.MAX_WEBHOOK_SECRET,
     apiBaseUrl: process.env.MAX_API_BASE_URL ?? "https://platform-api.max.ru",
   },
@@ -127,6 +128,7 @@ export function assertSecureConfig(): void {
   const problems: string[] = [];
   const isProd = config.nodeEnv === "production";
 
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED==="0") problems.push("TLS certificate checks required");
   if (config.jwtSecret.length < 32 || /change-me/i.test(config.jwtSecret)) {
     problems.push("JWT_SECRET слишком короткий или учебный — сгенерируйте: openssl rand -hex 32");
   }
@@ -135,7 +137,7 @@ export function assertSecureConfig(): void {
   }
   for (const [channel, key] of config.channelApiKeysByName) {
     if (/-dev-key$/.test(key) || key.length < 16) {
-      problems.push(`Ключ канала "${channel}" учебный или короче 16 символов (CHANNEL_API_KEYS)`);
+      problems.push(`Ключ канала учебный или короче 16 символов (CHANNEL_API_KEYS)`);
     }
   }
   if (!config.smartCaptchaServerKey) {
@@ -143,7 +145,7 @@ export function assertSecureConfig(): void {
     if (isProd) problems.push("SMARTCAPTCHA_SERVER_KEY не задан — форма записи не защищена от ложных заявок");
     else console.warn("[security] SMARTCAPTCHA_SERVER_KEY не задан — форма записи на сайте не защищена капчей от спама");
   }
-  if (isProd && (config.max.botToken || config.vk.groupToken) &&
+  if (isProd && (process.env.MAX_BOT_TOKEN || process.env.VK_GROUP_TOKEN || config.max.botToken || config.vk.groupToken) &&
       (!/^[a-f0-9]{64}$/i.test(process.env.SHIELD_INBOX_KEY ?? "") || process.env.SHIELD_INBOX_KEY === config.jwtSecret)) {
     problems.push("Задайте независимый SHIELD_INBOX_KEY (openssl rand -hex 32)");
   }
@@ -183,7 +185,7 @@ function parseChannelKeys(raw: string): Map<string, string> {
     const trimmed = pair.trim();
     if (!trimmed) continue;
     const [channel, key] = trimmed.split(":");
-    if (channel && key) map.set(key, channel);
+    if (channel && key && (!["telegram","max","vk"].includes(channel) || allowed(channel as "telegram"|"max"|"vk"))) map.set(key, channel);
   }
   return map;
 }

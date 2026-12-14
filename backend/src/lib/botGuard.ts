@@ -1,3 +1,4 @@
+import {transport,allowed} from "../shield/policy";
 import { inspectAdmin, maxSettings } from "../shield/max";
 import { databaseCheck, backup, webCheck, heartbeat } from "../shield/health";
 import { startTasks, maintainTasks } from "../shield/tasks";
@@ -54,7 +55,7 @@ export function snapshot(now = Date.now()) {
 export async function inspect(token: string, expected?: string): Promise<Health> {
   try {
     const call = async (method: string) => {
-      const res = await fetch("https://api.telegram.org/bot" + token + "/" + method, {
+      const res = await transport("telegram")("https://api.telegram.org/bot" + token + "/" + method, {
         method: "POST",
         redirect: "error",
         signal: AbortSignal.timeout(8000),
@@ -93,7 +94,7 @@ export async function checkAll(manual = false, onlyAdmin = false) {
   if (config.max.botToken) sources.push(["max", () => checkProvider("max")]);
   if (config.vk.groupToken) sources.push(["vk", () => checkProvider("vk")]);
   sources.push(["api", () => webCheck(false)]);
-  if (process.env.SHIELD_SITE_URL) sources.push(["site", () => webCheck(true)]);
+  if (allowed("site") && process.env.SHIELD_SITE_URL) sources.push(["site", () => webCheck(true)]);
   if (process.env.SHIELD_BACKUP_STATUS_FILE) sources.push(["backup", async () => (await backup()).state]);
   if (maxSettings())
     sources.push([
@@ -194,7 +195,7 @@ export async function sendPoll(state: State) {
   const key = config.channelApiKeysByName.get("telegram");
   if (!key) return;
   try {
-    const response = await fetch(config.internalApiBaseUrl + "/bot-heartbeat", {
+    const response = await transport("internal")(config.internalApiBaseUrl + "/bot-heartbeat", {
       method: "POST",
       redirect: "error",
       signal: AbortSignal.timeout(4000),

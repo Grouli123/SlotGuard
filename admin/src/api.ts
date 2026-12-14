@@ -1,5 +1,12 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL;
 
+if(import.meta.env.VITE_DATA_POLICY==="RU_STRICT"){
+  const url=new URL(API_BASE,location.origin);
+  if(url.protocol!=="https:" || url.username || url.password ||
+     ![location.origin,"https://lavie-massage.ru","https://api.lavie-massage.ru"].includes(url.origin)){
+    throw Error("Адрес API не допущен");
+  }
+}
 const ACCESS_KEY = "sg_access_token";
 const REFRESH_KEY = "sg_refresh_token";
 
@@ -28,7 +35,7 @@ export function clearTokens(): void {
 }
 
 async function rawRequest<T>(path: string, options: RequestInit): Promise<T> {
-  const res = await fetch(API_BASE + path, options);
+  const res = await fetch(API_BASE + path, {...options,redirect:"error"});
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new ApiError(data.error ?? "Request failed", res.status, data.code);
@@ -64,7 +71,7 @@ async function request<T>(
   if (options.body) headers["Content-Type"] = "application/json";
 
   const res = await fetch(API_BASE + path, {
-    method: options.method ?? "GET",
+    method: options.method ?? "GET", redirect:"error",
     headers,
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
@@ -110,7 +117,7 @@ export async function logout() {
   const token = getAccessToken();
   clearTokens();
   if (!token) return;
-  await fetch(API_BASE + "/admin/logout", { method: "POST", headers: { Authorization: `Bearer ${token}` } }).catch(
+  await fetch(API_BASE + "/admin/logout", { redirect:"error", method: "POST", headers: { Authorization: `Bearer ${token}` } }).catch(
     () => undefined
   );
 }

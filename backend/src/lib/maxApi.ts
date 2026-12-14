@@ -1,3 +1,5 @@
+import {safeError} from "../lib/processSafety";
+import {transport} from "../shield/policy";
 import { config } from "../config";
 import { Option } from "../services/bookingConversation";
 
@@ -51,7 +53,7 @@ function buildBody(text: string, opts?: MaxKeyboardOpts): MaxMessageBody {
 
 async function maxRequest(method: string, path: string, body?: unknown): Promise<any | null> {
   if (!config.max.botToken) return null;
-  const res = await fetch(`${config.max.apiBaseUrl}${path}`, {
+  const res = await transport("max")(`${config.max.apiBaseUrl}${path}`, {
     method,
     redirect: "error", signal: AbortSignal.timeout(15000),
     headers: { Authorization: config.max.botToken, "Content-Type": "application/json" },
@@ -59,7 +61,7 @@ async function maxRequest(method: string, path: string, body?: unknown): Promise
   });
   const data: any = await res.json().catch(() => ({}));
   if (!res.ok || data?.success === false) {
-    console.error(`MAX ${method} ${path.split("?")[0]} failed (${res.status})`);
+    safeError("maxApi");
     return null;
   }
   return data;

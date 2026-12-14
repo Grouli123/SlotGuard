@@ -1,3 +1,4 @@
+import {safeError} from "./lib/processSafety";
 import { installProcessSafetyNet } from "./lib/processSafety";
 import { startClientBot } from "./bots/clientBot";
 
@@ -9,8 +10,11 @@ import { startClientBot } from "./bots/clientBot";
  */
 installProcessSafetyNet("client-bot");
 
+import {allowed} from "./shield/policy";
+if(!allowed("telegram")) { setInterval(()=>{},3600000); } else {
 const bot = startClientBot();
 if (!bot) {
-  console.error("Client Telegram bot did not start (см. предупреждение выше) — процесс завершается");
+  safeError("clientBotRunner");
   process.exit(1);
+}
 }

@@ -17,3 +17,35 @@ touch -- "$BACKUP_MARKER"
 python3 scripts/backup-age.py "$BACKUP_MARKER"
 ```
 После сбоя не обновлять маркер вручную ради сброса тревоги. Проверьте расписание, доступное место и последнее успешное восстановление.
+
+## Только российский контур
+
+Используйте [независимый узел](RU-INFRASTRUCTURE.md) с подтверждённым ЦОД в РФ. Сохраняйте PostgreSQL, согласованные четыре YAML, Nginx, env и сертификаты в отдельных зашифрованных архивах. Запретите отправку в чаты, облачный анализ и CI. Рабочий каталог и промежуточный дамп должны лежать на защищённом зашифрованном разделе. Вариант с age после утверждения средств криптозащиты и проверки открытого ключа владельца по независимому каналу
+
+```bash
+set -euo pipefail
+umask 077
+: "${R:?}" "${RECIPIENTS:?}" "${LIVE:?}"
+test ! -e "$R/before.dump.age" && test ! -e "$R/config.tar.age"
+age -R "$RECIPIENTS" -o "$R/before.dump.age" "$R/before.dump"
+# CONFIG_LIST содержит проверенный список абсолютных путей конфигурации, по одному на строку
+: "${CONFIG_LIST:?}"
+tar -cf - --verbatim-files-from -T "$CONFIG_LIST" | age -R "$RECIPIENTS" -o "$R/config.tar.age"
+(cd "$R" && sha256sum before.dump.age config.tar.age >encrypted.sha256)
+```
+
+Не передавайте ключ расшифрования на основной сервер. Передайте зашифрованные файлы по проверенному SSH-каналу в новый закрытый каталог без перезаписи. Сверьте хеши через второй доверенный канал или подпишите манифест. На изолированном узле РФ с ограниченным доступом и зашифрованным временным разделом
+
+```bash
+set -euo pipefail
+umask 077
+sha256sum -c encrypted.sha256
+: "${IDENTITY:?}" "${TMPDIR:?}"
+WORK=$(mktemp -d "$TMPDIR/restore.XXXXXXXX")
+age -d -i "$IDENTITY" -o "$WORK/check.dump" before.dump.age
+age -d -i "$IDENTITY" config.tar.age | tar -tf - >/dev/null
+pg_restore --list "$WORK/check.dump" >/dev/null
+bash scripts/restore-check.sh "$WORK/check.dump"
+```
+
+Проверьте восстановление конфигурации отдельно без активации токенов. Подтверждайте backup-ok после фактического резервирования на втором узле, restore-ok только после успешной сверки. При ошибке передайте restore-failed. Используйте [backup-evidence](MAX-ADMIN.md). Метка lastRestoreOKAt сохраняет последнее успешное восстановление даже после следующей ошибки. Отсутствие результата не является успехом.

@@ -24,6 +24,16 @@ type MaxAdmin = {
   daily?: { state: string; sentAt?: string };
 };
 type Report = {
+  privacy?: {
+    browserRestricted: boolean;
+    mode: string;
+    blocked: number;
+    testReady: boolean;
+    services: { name: string; allowed: boolean; approved: boolean }[];
+    smtp?: { state: string; checkedAt: string; successAt?: string };
+    history: { state: string; lastAt?: string; attempts: number }[];
+    backup: { backup?: string; restore?: string; lastSuccess?: string; result?: string; state: string };
+  };
   openCount: number;
   maxAdmin?: MaxAdmin;
   rows: Reading[];
@@ -120,11 +130,13 @@ export function Shield() {
     try {
       const result = await api.post<{ checked?: number }>("/admin/shield/" + path);
       setNotice(
-        path.endsWith("check")
-          ? result.checked
-            ? "Проверено интеграций — " + result.checked
-            : "Дождитесь очередного интервала проверки"
-          : "Журнал обновлён",
+        path === "smtp-test"
+          ? "SMTP принял письмо. Проверьте тестовый ящик."
+          : path.endsWith("check")
+            ? result.checked
+              ? "Проверено интеграций — " + result.checked
+              : "Дождитесь очередного интервала проверки"
+            : "Журнал обновлён",
       );
       setVersion((v) => v + 1);
     } catch {
@@ -133,9 +145,12 @@ export function Shield() {
       setBusy(false);
     }
   }
+  const privacy = report?.privacy;
   const healthy =
     !!report?.rows?.length &&
     report.openCount === 0 &&
+    !privacy?.blocked &&
+    !privacy?.services.some((s) => s.allowed && !s.approved) &&
     report.rows.every((r) => r.state === "ok") &&
     !report.incidents.some((i) => i.status === "open" || i.status === "acknowledged");
   const bot = report?.maxAdmin;
@@ -157,11 +172,91 @@ export function Shield() {
             : "Есть ошибки или непроверенные компоненты"}
       </p>
       {notice && <p>{notice}</p>}
+      {privacy && (
+        <article style={{ overflowWrap: "anywhere" }}>
+          <h3>Локализация и персональные данные</h3>
+          <p>
+            Режим · {privacy.mode} · Заблокировано HTTP-запросов с запуска ядра · {privacy.blocked}
+          </p>
+          {privacy.mode !== "RU_STRICT" && (
+            <p>Обнаружен риск · строгая локализация не действует или настройка ошибочна.</p>
+          )}
+          {privacy.services.map((s) => (
+            <p key={s.name}>
+              {
+                (
+                  {
+                    "max-admin": "MAX Admin",
+                    max: "MAX Client",
+                    telegram: "Telegram",
+                    vk: "VK",
+                    captcha: "SmartCaptcha",
+                    site: "Сайт",
+                    smtp: "SMTP",
+                  } as Record<string, string>
+                )[s.name]
+              }
+              {" · "}
+              {!s.allowed
+                ? "Отключено политикой"
+                : s.approved
+                  ? "Допущено владельцем"
+                  : "Требуется подтверждение"}
+            </p>
+          ))}
+          <p>
+            Метрика и встроенная карта ·{" "}
+            {privacy.browserRestricted ? "Отключено политикой" : "Требуется подтверждение"}
+          </p>
+          <p>Допуск в настройках не подтверждает географию обработки. Внешний мониторинг · Нет данных.</p>
+          <p>
+            Копия · {date(privacy.backup.backup)} · Восстановление · {date(privacy.backup.restore)} ·{" "}
+            {privacy.backup.result || "Нет данных"}
+          </p>
+          <p>Последнее успешное восстановление · {date(privacy.backup.lastSuccess)}</p>
+          <div className="shield-line">
+            <h3>Почта SMTP</h3>
+            <button
+              disabled={busy || !privacy.testReady}
+              onClick={() => {
+                if (window.confirm("Отправить одно письмо на настроенный тестовый адрес?"))
+                  void action("smtp-test");
+              }}
+            >
+              Проверить SMTP
+            </button>
+          </div>
+          <p>
+            {report?.channels.email ? "Настроено" : "Не настроено или отключено политикой"} · Последний тест ·{" "}
+            {date(privacy.smtp?.checkedAt)} ·{" "}
+            {privacy.smtp?.state === "ok" ? "Принято сервером" : privacy.smtp ? "Ошибка" : "Нет данных"}
+          </p>
+          <p>Последние задания доставки</p>
+          {privacy.history.map((item, i) => (
+            <p key={i}>
+              {date(item.lastAt)} ·{" "}
+              {(
+                {
+                  accepted: "Принято сервером",
+                  failed: "Ошибка",
+                  queued: "В очереди",
+                  sending: "Отправляется",
+                  overflow: "Очередь заполнена",
+                } as Record<string, string>
+              )[item.state] || "Нет данных"}{" "}
+              · Попыток {item.attempts}
+            </p>
+          ))}
+        </article>
+      )}
       {bot && (
         <article>
           <div className="shield-line">
             <h3>MAX — административный бот</h3>
-            <button disabled={busy || bot.configuration !== "configured"} onClick={() => void action("max-check")}>
+            <button
+              disabled={busy || bot.configuration !== "configured"}
+              onClick={() => void action("max-check")}
+            >
               Проверить MAX
             </button>
           </div>
@@ -262,15 +357,15 @@ export function Shield() {
           Почта · {report?.channels?.email ? "настроена" : "нет подтверждения настройки"}
         </p>
         <p>
-          Получатели задаются на сервере. Настройка не подтверждает доставку. При конфликте опроса проверьте число
-          процессов. При несовпадении ID сверьте учётную запись и webhook в кабинете провайдера.
+          Получатели задаются на сервере. Настройка не подтверждает доставку. При конфликте опроса проверьте
+          число процессов. При несовпадении ID сверьте учётную запись и webhook в кабинете провайдера.
         </p>
       </details>
       <details>
         <summary>Проверка сборки · этап 3</summary>
         <p>
-          На тестовом стенде PostgreSQL 16 проверены миграции, повторные события, запись и восстановление архива.
-          Результаты CI и состояние VPS проверяйте отдельно перед выпуском.
+          На тестовом стенде PostgreSQL 16 проверены миграции, повторные события, запись и восстановление
+          архива. Результаты CI и состояние VPS проверяйте отдельно перед выпуском.
         </p>
       </details>
     </section>

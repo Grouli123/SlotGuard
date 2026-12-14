@@ -1,3 +1,4 @@
+import {safeError} from "../lib/processSafety";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../db";
@@ -155,7 +156,7 @@ export async function extendSchedules(now = today()) {
         });
       });
     } catch (err) {
-      console.error("Schedule extension failed", masterId, err);
+      safeError("schedule");
     }
   }
 }

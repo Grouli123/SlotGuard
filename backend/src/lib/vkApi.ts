@@ -1,3 +1,5 @@
+import {safeError} from "../lib/processSafety";
+import {transport} from "../shield/policy";
 import { config } from "../config";
 import { Option } from "../services/bookingConversation";
 
@@ -73,10 +75,10 @@ export async function vkSendMessage(peerId: number, text: string, opts?: VkSendO
   const params = buildParams(peerId, text, opts);
   params.set("random_id", String(Math.floor(Math.random() * 2 ** 31)));
 
-  const res = await fetch(`https://api.vk.com/method/messages.send`, { method: "POST", body: params, redirect: "error", signal: AbortSignal.timeout(15000) });
+  const res = await transport("vk")(`https://api.vk.com/method/messages.send`, { method: "POST", body: params, redirect: "error", signal: AbortSignal.timeout(15000) });
   const data = (await res.json().catch(() => ({}))) as { response?: number; error?: { error_msg?: string } };
   if (data.error) {
-    console.error("VK messages.send failed:", res.status);
+    safeError("vkApi");
     return null;
   }
   return typeof data.response === "number" ? data.response : null;
@@ -97,10 +99,10 @@ export async function vkEditMessage(
     params.set("keyboard", JSON.stringify(EMPTY_INLINE_KEYBOARD));
   }
 
-  const res = await fetch(`https://api.vk.com/method/messages.edit`, { method: "POST", body: params, redirect: "error", signal: AbortSignal.timeout(15000) });
+  const res = await transport("vk")(`https://api.vk.com/method/messages.edit`, { method: "POST", body: params, redirect: "error", signal: AbortSignal.timeout(15000) });
   const data = (await res.json().catch(() => ({}))) as { error?: { error_msg?: string } };
   if (data.error) {
-    console.error("VK messages.edit failed:", res.status);
+    safeError("vkApi");
     return false;
   }
   return true;
@@ -118,10 +120,10 @@ export async function vkDeleteMessage(peerId: number, messageId: number): Promis
     delete_for_all: "1",
   });
 
-  const res = await fetch(`https://api.vk.com/method/messages.delete`, { method: "POST", body: params, redirect: "error", signal: AbortSignal.timeout(15000) });
+  const res = await transport("vk")(`https://api.vk.com/method/messages.delete`, { method: "POST", body: params, redirect: "error", signal: AbortSignal.timeout(15000) });
   const data = (await res.json().catch(() => ({}))) as { error?: { error_msg?: string } };
   if (data.error) {
-    console.error("VK messages.delete failed:", res.status);
+    safeError("vkApi");
     return false;
   }
   return true;
@@ -142,9 +144,9 @@ export async function vkAnswerMessageEvent(eventId: string, userId: number, peer
     peer_id: String(peerId),
   });
 
-  const res = await fetch(`https://api.vk.com/method/messages.sendMessageEventAnswer`, { method: "POST", body: params, redirect: "error", signal: AbortSignal.timeout(15000) });
+  const res = await transport("vk")(`https://api.vk.com/method/messages.sendMessageEventAnswer`, { method: "POST", body: params, redirect: "error", signal: AbortSignal.timeout(15000) });
   const data = (await res.json().catch(() => ({}))) as { error?: { error_msg?: string } };
   if (data.error) {
-    console.error("VK sendMessageEventAnswer failed:", res.status);
+    safeError("vkApi");
   }
 }

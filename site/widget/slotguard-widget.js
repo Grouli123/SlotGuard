@@ -157,7 +157,7 @@
       const headers = Object.assign({ "X-Api-Key": this.apiKey }, options.headers || {});
       if (options.body) headers["Content-Type"] = "application/json";
       return fetch(this.apiBase + path, {
-        method: options.method || "GET",
+        method: options.method || "GET", redirect:"error",
         headers,
         body: options.body ? JSON.stringify(options.body) : undefined,
       }).then(async (res) => {
@@ -426,10 +426,13 @@
       btn.classList.add("sg-selected");
       this.formSection.classList.remove("sg-hidden");
       this.showMessage("");
-      this.maybeRenderCaptcha();
+      (window.slotGuardPolicy || Promise.resolve({})).then(policy => {
+        if (policy.captcha) this.maybeRenderCaptcha();
+        else if(this.captchaSiteKey) this.showMessage("Онлайн-запись временно недоступна. Свяжитесь со студией.");
+      });
     }
 
-    // Яндекс SmartCaptcha (российский сервис — данные посетителей не уходят за рубеж).
+    // Загрузка только при разрешении сервера.
     maybeRenderCaptcha() {
       if (!this.captchaSiteKey || this.captchaWidgetId !== null) return;
       const renderWhenReady = () => {

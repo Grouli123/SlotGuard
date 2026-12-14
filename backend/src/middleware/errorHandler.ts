@@ -1,3 +1,4 @@
+import {safeError} from "../lib/processSafety";
 import { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
 import { HttpError } from "../lib/httpError";
@@ -23,6 +24,6 @@ export function errorHandler(
   if (bodyError?.type === "entity.too.large") {
     return res.status(413).json({ error: "Request body too large" });
   }
-  console.error("[error]",req.method,err instanceof Error ? err.name : "Unknown");
+  safeError("errorHandler");
   return res.status(500).json({ error: "Internal server error" });
 }

@@ -1,3 +1,4 @@
+import {safeError} from "../lib/processSafety";
 import TelegramBot from "../lib/telegramBot";
 import { config } from "../config";
 import { prisma } from "../db";
@@ -67,7 +68,7 @@ export function startAdminBot(): TelegramBot | null {
   // запуске) может привести к необработанному отклонённому промису внутри библиотеки и уронить
   // весь процесс ядра — вместе с REST API и остальными компонентами.
   bot.on("polling_error", (err) => {
-    console.error("Admin Telegram bot polling error:", err.message);
+    safeError("adminBot");
   });
 
   bot.onText(/^\/start$/, (msg) => {

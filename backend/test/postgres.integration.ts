@@ -1,3 +1,4 @@
+import {mailbox} from "./mail-fixture";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { prisma } from "../src/db";
@@ -150,6 +151,9 @@ test("idempotent parallel retry, status scope and cancellation ownership", async
 });
 
 test("SmartCaptcha response, CSRF, site proof and invalid fields", async (t) => {
+  process.env.DATA_POLICY="RU_STRICT";
+  process.env.RU_APPROVED="captcha";
+  t.after(()=>{delete process.env.DATA_POLICY;delete process.env.RU_APPROVED});
   config.smartCaptchaServerKey = "synthetic";
   let status = 503;
   t.mock.method(globalThis, "fetch", async () => Response.json({ status: "ok" }, { status }));
@@ -218,6 +222,9 @@ test("encrypted inbox across process restart and concurrent workers", async () =
     object: { message: { text: "test-marker" } },
   };
   await Promise.all(Array.from({ length: 12 }, () => enqueue("vk", e)));
+  process.env.DATA_POLICY="RU_STRICT";
+  assert.equal(await processOne(async()=>{throw Error("blocked provider")}),false);
+  delete process.env.DATA_POLICY;
   const child = spawnSync(
     process.execPath,
     [
@@ -282,10 +289,8 @@ test("incidents, acknowledgment, access/refresh boundaries, retry and recovery",
     SHIELD_MAX_ADMIN_WEBHOOK_URL: "https://example.invalid/webhook/shield-max",
     SHIELD_MAX_ADMIN_WEBHOOK_SECRET: "a".repeat(32),
     SHIELD_INBOX_KEY: "b".repeat(64),
-    SHIELD_RESEND_KEY: "synthetic",
-    SHIELD_TO: "ops@example.invalid",
-    SHIELD_FROM: "bot@example.invalid",
   });
+  const box=await mailbox(t);
   config.max.botToken = "synthetic";
   const admin = await prisma.admin.create({ data: { login: actor, passwordHash: "unused" } });
   const payload = { sub: admin.id, login: actor, role: "admin", ver: 0 };
@@ -299,26 +304,34 @@ test("incidents, acknowledgment, access/refresh boundaries, retry and recovery",
   assert.equal(await prisma.shieldDelivery.count(), 2);
   assert.equal((await get(access, "/" + event.id + "/ack", "POST")).status, 200);
   const view = (await (await get(access)).json()) as any;
+  process.env.SHIELD_SMTP_TEST_TO="test@example.invalid";
+  assert.equal((await get(signRefreshToken(payload),"/smtp-test","POST")).status,401);
+  assert.equal((await get(access,"/smtp-test","POST")).status,200);
+  assert.equal((await get(access,"/smtp-test","POST")).status,429);
+  assert.equal(await prisma.auditLog.count({where:{action:"smtp-test",actor:"admin:"+admin.id}}),1);
   assert.equal(view.incidents[0].status, "acknowledged");
   assert.ok(!JSON.stringify(view).includes("example.invalid"));
-  let fail = true;
+  box.fail=true;
   const mock = t.mock.method(globalThis, "fetch", async (path: string) =>
     path.endsWith("/me")
       ? Response.json({ is_bot: true, user_id: 321 })
-      : path.includes("resend.com")
-        ? Response.json({ id: "test" }, { status: fail ? 503 : 200 })
         : Response.json({ message: { body: { mid: "x" } } }),
   );
   const now = Date.now() + 1000;
   assert.equal(await deliver("email", new Date(now)), false);
   assert.equal(await deliver("max", new Date(now)), true);
-  fail = false;
+  box.fail=false;
   assert.equal(await deliver("email", new Date(now + 1000)), undefined);
-  assert.equal(await deliver("email", new Date(now + 61000)), true);
+  // A new Node process must resume the persisted retry. Keep the local TLS server responsive.
+  const child=(await import("node:child_process")).spawn(process.execPath,["--import","tsx","-e",
+    'require("./src/lib/incidents.ts").deliver("email",new Date('+ (now+61000) +')).then(ok=>process.exit(ok?0:1))'],
+    {timeout:20000,stdio:"ignore"});
+  assert.equal((await (await import("node:events")).once(child,"exit"))[0],0);
+  assert.equal(await deliver("email", new Date(now + 62000)),undefined);
   await observe("admin", "ok");
   assert.equal(await deliver("email", new Date(now + 125000)), true);
   assert.equal(await deliver("max", new Date(now + 125000)), true);
-  assert.equal(mock.mock.callCount(), 6);
+  assert.equal(mock.mock.callCount(), 3);
   assert.equal((await prisma.shieldIncident.findFirstOrThrow()).status, "recovered");
   await prisma.admin.update({ where: { id: admin.id }, data: { tokenVersion: 1 } });
   assert.equal((await get(access)).status, 401);

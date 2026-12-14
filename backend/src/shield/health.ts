@@ -1,3 +1,4 @@
+import {transport,allowed} from "../shield/policy";
 import { open } from "node:fs/promises";
 import { config } from "../config";
 import { prisma } from "../db";
@@ -6,7 +7,7 @@ import { configuration, maxSettings, sendAdmin } from "./max";
 import { observe, sendEmail } from "../lib/incidents";
 import { randomUUID } from "node:crypto";
 
-type Backup = { state: string; backup?: Date; restore?: Date; result?: string };
+type Backup = { state: string; backup?: Date; restore?: Date; lastSuccess?: Date; result?: string };
 export async function backup(now = new Date()): Promise<Backup> {
   const file = process.env.SHIELD_BACKUP_STATUS_FILE;
   if (!file) return { state: "unconfigured" };
@@ -38,7 +39,7 @@ export async function backup(now = new Date()): Promise<Backup> {
           : +now - +b > 26 * 3600000 || +now - +r > 31 * 86400000
             ? "stale"
             : "ok";
-    return { state, backup: b, restore: r, result };
+    return { state, backup: b, restore: r, lastSuccess: input.restoreOK===true?r:date(input.lastRestoreOKAt), result };
   } catch {
     return { state: "missing" };
   }
@@ -64,7 +65,7 @@ export function label(state: string) {
 }
 export function enabled() {
   return {
-    site: !!process.env.SHIELD_SITE_URL,
+    site: allowed("site") && !!process.env.SHIELD_SITE_URL,
     api: true,
     postgres: true,
     admin: !!config.adminBotToken,
@@ -122,7 +123,7 @@ export async function webCheck(site: boolean) {
     const url = new URL(site ? process.env.SHIELD_SITE_URL! : "http://127.0.0.1:" + config.port + "/health");
     if (site && (url.protocol !== "https:" || url.username || url.password || url.search || url.hash))
       return "unverified";
-    const res = await fetch(url, {
+    const res = await transport(site?"site":"internal")(url, {
       method: site ? "HEAD" : "GET",
       redirect: "error",
       signal: AbortSignal.timeout(5000),

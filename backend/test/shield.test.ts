@@ -1,3 +1,4 @@
+import {mailbox} from "./mail-fixture";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { identity } from "../src/lib/inbox";
@@ -80,19 +81,30 @@ test("local API enforces channel separation and protects health details", async 
 
 test("dedicated test recipient only", async (t) => {
   const { sendEmail } = await import("../src/lib/incidents");
-  Object.assign(process.env, {
-    SHIELD_RESEND_KEY: "synthetic",
-    SHIELD_FROM: "from@example.invalid",
-    SHIELD_TO: "ops@example.invalid",
-  });
-  delete process.env.SHIELD_TEST_TO;
+  const box=await mailbox(t);
+  delete process.env.SHIELD_SMTP_TEST_TO;
   assert.equal(await sendEmail("test", "test", true), false);
-  process.env.SHIELD_TEST_TO = "test@example.invalid";
-  t.mock.method(globalThis, "fetch", async (_: string, options: any) => {
-    assert.deepEqual(JSON.parse(options.body).to, ["test@example.invalid"]);
-    return Response.json({ id: "accepted" });
-  });
-  assert.equal(await sendEmail("test", "test", true), true);
+  process.env.SHIELD_SMTP_TEST_TO = "test@example.invalid";
+  box.trust(false);
+  assert.equal(await sendEmail("test","test",true),false);
+  box.trust(true);
+  box.fail=true;
+  assert.equal(await sendEmail("test","test",true),false);
+  box.fail=false;
+  assert.equal(await sendEmail("test","test",true),true);
+  assert.deepEqual(box.recipients,["RCPT TO:<test@example.invalid>"]);
+  const {smtpSettings}=await import("../src/shield/smtp");
+  const original=process.env.SHIELD_SMTP_APPROVED_HOST;
+  process.env.SHIELD_SMTP_APPROVED_HOST="unknown.invalid";
+  assert.equal(smtpSettings(),null);
+  process.env.SHIELD_SMTP_APPROVED_HOST=original;
+  process.env.SHIELD_SMTP_TEST_TO="other@unknown.invalid";
+  assert.equal(smtpSettings(true),null);
+  process.env.SHIELD_SMTP_TEST_TO="test@example.invalid";
+  process.env.SHIELD_SMTP_PORT="1";
+  assert.equal(await sendEmail("test","test",true),false);
+  process.env.SHIELD_SMTP_SECURE="false";
+  assert.equal(await sendEmail("test","test",true),false);
 });
 
 test("one existing polling loop, no token in error text", async (t) => {
@@ -160,4 +172,47 @@ test("production rejects demo keys and wrong SmartCaptcha key type", async () =>
   } finally {
     Object.assign(config, original);
   }
+});
+
+test("strict policy pins hosts, refuses Telegram and unknown services, preserves approved channels",async t=>{
+ const {transport,allowed}=await import("../src/shield/policy");
+ process.env.DATA_POLICY="RU_STRICT";
+ process.env.RU_APPROVED="telegram,max,vk,site";
+ t.after(()=>{delete process.env.DATA_POLICY;delete process.env.RU_APPROVED});
+ const mock=t.mock.method(globalThis,"fetch",async()=>Response.json({}));
+ for(const [name,url] of [["telegram","https://api.telegram.org"],["max","https://unknown.invalid"],["other","https://unknown.invalid"],["captcha","https://smartcaptcha.yandexcloud.net"],["site","https://lavie-massage.ru:444"]]){
+  await assert.rejects(transport(name as any)(url));
+ }
+ assert.equal(mock.mock.callCount(),0);
+ assert.equal(allowed("smtp"),false);
+ await transport("vk")("https://api.vk.com");
+ await transport("max")("https://platform-api.max.ru");
+ assert.equal(mock.mock.callCount(),2);
+});
+test("never serialize exception, headers or nested data in diagnostics or alerts",async t=>{
+ const {safeError}=await import("../src/lib/processSafety");
+ const {alertText}=await import("../src/shield/format");
+ const err=Object.assign(new Error("marker"),{headers:{authorization:"marker"},response:{data:["marker"]}});
+ const log=t.mock.method(console,"error",()=>{});
+ safeError(err,err.headers,err.response);
+ assert.deepEqual(log.mock.calls[0].arguments,["Application error"]);
+ assert.doesNotMatch(alertText({id:"marker",kind:"marker",severity:"marker",source:"marker",firstAt:new Date(),recoveredAt:null},false),/marker/);
+});
+
+test("Telegram off before startup preserves site, VK and MAX keys",async()=>{
+ const {spawnSync}=await import("node:child_process");
+ const result=spawnSync(process.execPath,["--import","tsx","-e",`
+ const assert=require("node:assert/strict");
+ const {config}=require("./src/config.ts");
+ assert.equal(config.adminBotToken,undefined);
+ assert.equal(config.clientBotToken,undefined);
+ assert.deepEqual([...config.channelApiKeysByName.keys()],["site","vk","max"]);
+ const app=require("./src/app.ts").createApp();
+ const server=app.listen(0,"127.0.0.1",async()=>{
+ const res=await fetch("http://127.0.0.1:"+server.address().port+"/api/browser-policy");
+ assert.deepEqual(await res.json(),{captcha:true,maps:false,analytics:false});
+ server.close();
+ });
+ `],{env:{...process.env,DATA_POLICY:"RU_STRICT",RU_APPROVED:"max,vk,captcha",TELEGRAM_ENABLED:"true",ADMIN_BOT_TOKEN:"synthetic",CLIENT_BOT_TOKEN:"synthetic",CHANNEL_API_KEYS:"site:a,telegram:b,vk:c,max:d"},timeout:12000});
+ assert.equal(result.status,0);
 });

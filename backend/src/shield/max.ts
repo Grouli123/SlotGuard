@@ -1,3 +1,4 @@
+import {transport,allowed} from "../shield/policy";
 import { createHmac } from "node:crypto";
 import { config } from "../config";
 import { safeEqual } from "../lib/secureCompare";
@@ -8,7 +9,7 @@ const id = (s: string) => /^[1-9]\d{0,15}$/.test(s) && Number.isSafeInteger(Numb
 export function maxSettings() {
   const env = process.env;
   const token = env.SHIELD_MAX_ADMIN_TOKEN?.trim();
-  if (env.SHIELD_MAX_ADMIN_ENABLED !== "true" || !token) return null;
+  if (!allowed("max-admin") || env.SHIELD_MAX_ADMIN_ENABLED !== "true" || !token) return null;
   const secret = env.SHIELD_MAX_ADMIN_WEBHOOK_SECRET || "";
   const bot = env.SHIELD_MAX_ADMIN_BOT_ID || "";
   const owner = env.SHIELD_MAX_ADMIN_USER_ID || "";
@@ -27,7 +28,7 @@ export function maxSettings() {
     users.length > 20 ||
     users.includes(bot) ||
     !users.every(id) ||
-    token === config.max.botToken?.trim() ||
+    token === (process.env.MAX_BOT_TOKEN?.trim() || config.max.botToken?.trim()) ||
     bot === env.SHIELD_MAX_ID ||
     !/^[-_a-zA-Z0-9]{32,256}$/.test(secret) ||
     safeEqual(secret, config.max.webhookSecret) ||
@@ -57,7 +58,7 @@ export function actor(user: string) {
 
 type Settings = NonNullable<ReturnType<typeof maxSettings>>;
 async function request(cfg: Pick<Settings, "token">, path: string, body?: object) {
-  const res = await fetch(BASE + path, {
+  const res = await transport("max-admin")(BASE + path, {
     method: body ? "POST" : "GET",
     headers: { Authorization: cfg.token, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
@@ -69,7 +70,7 @@ async function request(cfg: Pick<Settings, "token">, path: string, body?: object
 }
 export async function readBotId() {
   const token = process.env.SHIELD_MAX_ADMIN_TOKEN?.trim();
-  if (!token || token === config.max.botToken?.trim()) throw Error();
+  if (!token || token === (process.env.MAX_BOT_TOKEN?.trim() || config.max.botToken?.trim())) throw Error();
   const me = await request({ token }, "/me");
   if (me?.is_bot !== true || !id(String(me.user_id)) || String(me.user_id) === process.env.SHIELD_MAX_ID)
     throw Error();

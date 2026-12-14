@@ -1,3 +1,6 @@
+import {policyReport} from "../shield/policy";
+import {testMail,smtpSettings} from "../shield/smtp";
+import {backup} from "../shield/health";
 import {adminCard,readings} from "../shield/health";
 import {manualCheck} from "../shield/tasks";
 import {maxSettings} from "../shield/max";
@@ -143,7 +146,10 @@ adminRouter.get("/shield",asyncHandler(async (req,res)=>{
     prisma.shieldIncident.findMany({where:{severity},take:100,orderBy:{lastAt:"desc"},
       include:{deliveries:{select:{channel:true,phase:true,state:true,attempts:true,lastAt:true}}}})
   ]);
-  res.set("Cache-Control","no-store").json({rows,maxAdmin,openCount,incidents:incidents.map(({ackBy,openKey,...rest})=>rest),channels:channels()});
+  const privacy={...policyReport(),backup:await backup(),testReady:!!smtpSettings(true),
+    smtp:await prisma.shieldReading.findUnique({where:{source:"smtp-test"},select:{checkedAt:true,state:true,successAt:true}}),
+    history:await prisma.shieldDelivery.findMany({where:{channel:"email"},orderBy:{lastAt:{sort:"desc",nulls:"last"}},take:8,select:{state:true,lastAt:true,attempts:true}})};
+  res.set("Cache-Control","no-store").json({privacy,rows,maxAdmin,openCount,incidents:incidents.map(({ackBy,openKey,...rest})=>rest),channels:channels()});
 }));
 adminRouter.post("/shield/:id/ack",asyncHandler(async(req,res)=>{
   const id=z.string().uuid().parse(req.params.id);
@@ -152,6 +158,10 @@ adminRouter.post("/shield/:id/ack",asyncHandler(async(req,res)=>{
   res.json({updated:result.count});
 }));
 
+adminRouter.post("/shield/smtp-test",asyncHandler(async(req,res)=>{
+  const status=await testMail(req.admin!.id);
+  res.status(status).json({accepted:status===200});
+}));
 adminRouter.post("/shield/max-check",asyncHandler(async(_req,res)=>{
   if(!maxSettings())return res.status(409).json({error:"MAX не настроен"});
   const checked=await manualCheck(()=>checkAll(true,true));

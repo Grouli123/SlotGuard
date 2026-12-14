@@ -574,7 +574,7 @@
     if (!apiBase || !apiKey) return;
 
     function getJson(path) {
-      return fetch(apiBase + path, { headers: { "X-Api-Key": apiKey } }).then(function (res) {
+      return fetch(apiBase + path, { redirect:"error", headers: { "X-Api-Key": apiKey } }).then(function (res) {
         if (!res.ok) throw new Error("Request failed");
         return res.json();
       });
@@ -636,6 +636,11 @@
   var box = document.getElementById("mapPlaceholder");
   var btn = document.getElementById("mapLoadBtn");
   if (!box || !btn) return;
+  btn.disabled = true;
+  window.slotGuardPolicy.then(function (policy) {
+    if (policy.maps) btn.disabled = false;
+    else btn.textContent = "Внешняя карта отключена";
+  });
   btn.addEventListener("click", function () {
     // Карта Яндекса рисуется несколько секунд, а iframe до этого прозрачный. Поэтому блок
     // с «Загружаем карту…» остаётся на месте, а карта ложится поверх и закрывает его, когда

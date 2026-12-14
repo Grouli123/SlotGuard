@@ -1,3 +1,5 @@
+import {safeError} from "../lib/processSafety";
+import {transport} from "../shield/policy";
 import { classify, recordPoll, sendPoll } from "./botGuard";
 /**
  * Минимальный клиент Telegram Bot API на встроенном fetch — вместо node-telegram-bot-api,
@@ -97,7 +99,7 @@ class TelegramBot {
 
   /** Вызов метода Bot API. Ошибка — без адреса запроса (в нём токен). */
   private async call<T>(method: string, body: Record<string, unknown>, timeoutMs = 15_000): Promise<T> {
-    const res = await fetch(`https://api.telegram.org/bot${this.token}/${method}`, {
+    const res = await transport("telegram")(`https://api.telegram.org/bot${this.token}/${method}`, {
       method: "POST",
       redirect: "error",
       headers: { "Content-Type": "application/json" },
@@ -150,7 +152,7 @@ class TelegramBot {
     const run = (fn: () => unknown) => {
       Promise.resolve()
         .then(fn)
-        .catch((err) => console.error("Telegram handler failed"));
+        .catch((err) => safeError("telegramBot"));
     };
     if (u.message) {
       const msg = u.message;

@@ -3,14 +3,10 @@ import { prisma } from "../db";
 import { maxSettings, sendAdmin } from "../shield/max";
 import { alertText } from "../shield/format";
 
+import {smtpSettings,sendEmail} from "../shield/smtp";
+export {sendEmail};
 export function channels() {
-  const valid = (s?: string) => Boolean(s && /^[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+$/.test(s));
-  return {
-    max: Boolean(maxSettings()),
-    email: Boolean(
-      process.env.SHIELD_RESEND_KEY && valid(process.env.SHIELD_FROM) && valid(process.env.SHIELD_TO),
-    ),
-  };
+  return {max:Boolean(maxSettings()),email:Boolean(smtpSettings())};
 }
 
 async function queue(tx: Prisma.TransactionClient, incidentId: string, phase: string, already: string[] = []) {
@@ -83,23 +79,6 @@ export async function observe(
   });
 }
 
-export async function sendEmail(text: string, id: string, test = false) {
-  const to = test ? process.env.SHIELD_TEST_TO : process.env.SHIELD_TO;
-  if (!channels().email || !to || !/^[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+$/.test(to)) return false;
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    redirect: "error",
-    signal: AbortSignal.timeout(8000),
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + process.env.SHIELD_RESEND_KEY,
-      "Idempotency-Key": id,
-    },
-    body: JSON.stringify({ from: process.env.SHIELD_FROM, to: [to], subject: "SlotGuard Security Shield", text }),
-  });
-  return response.ok && Boolean(((await response.json()) as { id?: string }).id);
-}
-
 export async function deliver(channel: string, now = new Date()) {
   if ((channel !== "max" && channel !== "email") || !channels()[channel]) return;
   const job = await prisma.$transaction(async (tx) => {
@@ -150,11 +129,16 @@ export async function deliver(channel: string, now = new Date()) {
 }
 
 export async function cleanup() {
-  const before = (days: number) => new Date(Date.now() - days * 86400000);
+  const before = (fallback: number,name:string) => {
+    const days=Number(process.env["SHIELD_"+name+"_DAYS"]||fallback);
+    if(!Number.isSafeInteger(days)||days<1||days>3650)throw Error("Invalid retention");
+    return new Date(Date.now() - days * 86400000);
+  };
   await prisma.$executeRaw`DELETE FROM "ShieldMaxTask" WHERE id IN
-    (SELECT id FROM "ShieldMaxTask" WHERE state IN ('accepted','failed','superseded','uncertain') AND "createdAt"<${before(30)} LIMIT 1000)`;
+    (SELECT id FROM "ShieldMaxTask" WHERE state IN ('accepted','failed','superseded','uncertain') AND "createdAt"<${before(30,"TASK")} LIMIT 1000)`;
   await prisma.$executeRaw`DELETE FROM "ShieldEvent" WHERE id IN
-    (SELECT id FROM "ShieldEvent" WHERE state IN ('done','failed') AND "createdAt"<${before(7)} LIMIT 1000)`;
+    (SELECT id FROM "ShieldEvent" WHERE state IN ('done','failed') AND "createdAt"<${before(7,"EVENT")} LIMIT 1000)`;
   await prisma.$executeRaw`DELETE FROM "ShieldIncident" WHERE id IN
-    (SELECT id FROM "ShieldIncident" WHERE "openKey" IS NULL AND COALESCE("recoveredAt","lastAt")<${before(90)} LIMIT 500)`;
+    (SELECT id FROM "ShieldIncident" WHERE "openKey" IS NULL AND NOT EXISTS
+    (SELECT 1 FROM "ShieldDelivery" d WHERE d."incidentId"="ShieldIncident".id AND d.state IN ('queued','sending')) AND COALESCE("recoveredAt","lastAt")<${before(90,"INCIDENT")} LIMIT 500)`;
 }

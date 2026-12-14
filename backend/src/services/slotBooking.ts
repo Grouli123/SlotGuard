@@ -1,3 +1,4 @@
+import {safeError} from "../lib/processSafety";
 import { Channel, Prisma, SlotStatus } from "@prisma/client";
 import { prisma } from "../db";
 import { config } from "../config";
@@ -285,7 +286,7 @@ export async function createClientBooking(params: {
       // Лучшее-старание: сама заявка уже создана, отказ в регистрации приглашения (лимит,
       // клиент уже приходил) не должен откатывать бронирование — клиенту просто скажем почему.
       referral = await registerReferral(params.referrerPhone, params.clientPhone).catch((err) => {
-        console.error(`Failed to register referral for booking ${booking.id}:`, err);
+        safeError("slotBooking");
         return null;
       });
     }
@@ -954,7 +955,7 @@ export async function autoCancelExpired(): Promise<number> {
         await notify.bookingAutoCancelled(booking);
       }
     } catch (err) {
-      console.error(`Failed to auto-cancel booking ${id}:`, err);
+      safeError("slotBooking");
     }
   }
 

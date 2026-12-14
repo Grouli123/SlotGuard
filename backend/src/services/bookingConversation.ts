@@ -1,3 +1,4 @@
+import {safeError} from "../lib/processSafety";
 import { randomUUID } from "node:crypto";
 import { ApiClientError, createApiClient } from "../lib/internalApiClient";
 import { config } from "../config";
@@ -902,7 +903,7 @@ export class BookingConversation {
         this.session.step = err.code === "INVALID_PHONE" ? "enter_phone" : "enter_referrer";
         return [{ text: err.message, edit: true }];
       }
-      console.error("Bot booking failed");
+      safeError("bookingConversation");
       this.session = { step: "idle" };
       return [{ text: BOOKING_MESSAGES.sendFailed, edit: true }, this.restoreKeyboardReply()];
     }

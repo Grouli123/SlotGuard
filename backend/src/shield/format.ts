@@ -39,7 +39,7 @@ export const issues: Record<string, string> = {
 export const moscow = (date: Date | null | undefined) =>
   date ? date.toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) : "нет данных";
 export function describe(kind: string) {
-  return issues[kind] ?? "Техническая ошибка";
+  return Object.hasOwn(issues,kind) ? issues[kind] : "Техническая ошибка";
 }
 export function advice(source: string, kind: string) {
   if (source === "backup") return "Проверьте журнал копирования и тест восстановления.";
@@ -58,10 +58,10 @@ export function alertText(
   return [
     "Ла Ви · SlotGuard",
     recovered ? "Восстановлено · " + level : level,
-    titles[i.source] ?? "Компонент",
+    Object.hasOwn(titles,i.source) ? titles[i.source] : "Компонент",
     (recovered ? "Было — " : "") + describe(i.kind),
     moscow(recovered ? i.recoveredAt : i.firstAt) + " МСК",
-    "ID " + i.id,
-    recovered ? "Сверьте историю и подтвердите стабильность." : advice(i.source, i.kind),
+    "ID " + (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(i.id) ? i.id : "—"),
+
   ].join("\n");
 }

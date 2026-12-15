@@ -1,0 +1,16 @@
+FROM node:24-bookworm-slim AS build
+WORKDIR /build
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY src/ src/
+RUN ./node_modules/.bin/tsc --strict --skipLibCheck --target ES2022 --module CommonJS \
+    --rootDir src --outDir out src/clientBotRunner.ts
+
+FROM node:24-bookworm-slim
+WORKDIR /app
+COPY --from=build /build/out/clientBotRunner.js ./
+COPY --from=build /build/out/bots/clientBot.js ./bots/
+COPY --from=build /build/out/content/catalog.js /build/out/content/siteContent.js ./content/
+USER node
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["node","clientBotRunner.js"]

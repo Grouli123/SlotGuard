@@ -1,204 +1,146 @@
-import {safeError} from "../lib/processSafety";
-import TelegramBot from "../lib/telegramBot";
-import { THROTTLE_MESSAGE, isChatThrottled, throttleChat } from "../lib/chatThrottle";
-import { config } from "../config";
-import {
-  BookingConversation,
-  ConversationReply,
-  MENU,
-  MENU_ROWS,
-  menuKeyFromText,
-} from "../services/bookingConversation";
+import { setTimeout as sleep } from "node:timers/promises";
 
-// Постоянное меню — разделы сайта (услуги, скидки, о мастере, вопросы, контакты) и записи клиента
-const PERSISTENT_KEYBOARD: TelegramBot.ReplyKeyboardMarkup = {
-  keyboard: MENU_ROWS.map((row) => row.map((key) => ({ text: MENU[key] }))),
-  resize_keyboard: true,
+const website = "https://lavie-massage.ru";
+const menu = {
+  inline_keyboard: [
+    [{ text: "Услуги и цены", callback_data: "info:prices" }],
+    [{ text: "Адрес и контакты", callback_data: "info:contacts" }],
+    [{ text: "Записаться", url: website }],
+  ],
 };
+const welcome = "Массажный кабинет «Ла Ви»\nВыберите раздел. Запись доступна только на сайте.";
+const privacy = "Это справочный бот. Не отправляйте сюда имя, телефон или другие личные данные.";
 
-function chunk<T>(items: T[], size: number): T[][] {
-  const rows: T[][] = [];
-  for (let i = 0; i < items.length; i += size) rows.push(items.slice(i, i + size));
-  return rows;
+export function publicPages(
+  services: readonly { name: string; durationMinutes: number; price: number }[],
+  contacts: { address: string; phone: string; hours: string; email: string },
+) {
+  const prices = [
+    "Услуги и цены",
+    ...services.map((s) => `${s.name} · ${s.durationMinutes} мин · ${s.price} ₽`),
+    "Актуальные цены и свободное время смотрите на сайте.",
+  ].join("\n");
+  const address = [contacts.address, contacts.hours, contacts.phone, contacts.email].join("\n");
+  if (
+    !services.length ||
+    !contacts.address ||
+    !contacts.phone ||
+    Math.max(prices.length, address.length) > 4096
+  )
+    throw Error("Invalid public catalog");
+  return { prices, address };
 }
 
-/**
- * Клиентский Telegram-бот записи. Тонкий адаптер над общим сценарием BookingConversation:
- * парсит сообщения Telegram и рендерит его ответы в клавиатуры Telegram. Каждый шаг сценария
- * редактирует предыдущее сообщение и убирает с него inline-кнопки, а не шлёт новое —
- * так переписка не захламляется старыми экранами с активными кнопками.
- */
-export function startClientBot(): TelegramBot | null {
-  if (!config.clientBotToken) {
-    console.warn("CLIENT_BOT_TOKEN not set — client Telegram bot disabled");
-    return null;
+type Pages = ReturnType<typeof publicPages>;
+type Method = "getUpdates" | "sendMessage" | "answerCallbackQuery";
+type Call = (method: Method, body: Record<string, unknown>) => Promise<unknown>;
+function object(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// No chat map, conversation state, backend client, analytics or user-derived output.
+export async function reply(update: unknown, pages: Pages, call: Call) {
+  if (!object(update)) return;
+  const query = update.callback_query;
+  if (query !== undefined && !object(query)) return;
+  const message = query ? query.message : update.message;
+  if (!object(message) || !object(message.chat) || message.chat.type !== "private") return;
+  const id = message.chat.id;
+  const sender = query ? query.from : message.from;
+  if (
+    typeof id !== "number" ||
+    !Number.isSafeInteger(id) ||
+    id <= 0 ||
+    !object(sender) ||
+    sender.id !== id ||
+    sender.is_bot !== false
+  )
+    return;
+  const send = (text: string, markup: object = menu) =>
+    call("sendMessage", {
+      chat_id: id,
+      text,
+      reply_markup: markup,
+      link_preview_options: { is_disabled: true },
+    });
+  if (query) {
+    if (typeof query.id !== "string" || !query.id || query.id.length > 128) return;
+    await call("answerCallbackQuery", { callback_query_id: query.id });
+    if (query.data === "info:prices") await send(pages.prices);
+    else if (query.data === "info:contacts") await send(pages.address);
+    else await send(welcome); // Old buttons can never operate on a booking.
+    return;
   }
-  if (!config.channelApiKeysByName.get("telegram")) {
-    safeError("clientBot");
-    return null;
+  if (message.contact || typeof message.text !== "string" || message.text.length > 80) return;
+  switch (message.text.trim().toLowerCase()) {
+    case "/start":
+      // Remove any persistent contact-sharing keyboard left by the former booking flow.
+      await send(privacy, { remove_keyboard: true });
+      await send(welcome);
+      break;
+    case "услуги":
+    case "цены":
+    case "услуги и цены":
+    case "💆 услуги и цены":
+      await send(pages.prices);
+      break;
+    case "адрес":
+    case "контакты":
+    case "адрес и контакты":
+    case "📍 контакты":
+      await send(pages.address);
+      break;
+    case "записаться":
+    case "📅 записаться":
+      await send(welcome);
+      break;
   }
+}
 
-  const bot = new TelegramBot(config.clientBotToken, { polling: true, role: "client" });
-  const conversations = new Map<number, BookingConversation>();
-
-  function getConversation(chatId: number): BookingConversation {
-    let c = conversations.get(chatId);
-    if (!c) {
-      c = new BookingConversation("telegram", String(chatId));
-      conversations.set(chatId, c);
-    }
-    return c;
-  }
-
-  function buildInlineKeyboard(reply: ConversationReply): TelegramBot.InlineKeyboardButton[][] | undefined {
-    if (reply.rows?.length) {
-      return reply.rows.map((row) => row.map((o) => ({ text: o.label, callback_data: o.value })));
-    }
-    if (reply.options?.length) {
-      return chunk(
-        reply.options.map((o) => ({ text: o.label, callback_data: o.value })),
-        reply.columns ?? 1
-      );
-    }
-    return undefined;
-  }
-
-  // editTarget задан, когда ответ пришёл в реакции на нажатие inline-кнопки — тогда шаг
-  // сценария редактирует то же сообщение (текст + клавиатуру), а не шлёт новое.
-  async function render(chatId: number, replies: ConversationReply[], editTarget?: number) {
-    for (const reply of replies) {
-      if (reply.requestContact) {
-        await bot.sendMessage(chatId, reply.text, {
-          reply_markup: {
-            keyboard: [[{ text: "📱 Отправить номер телефона", request_contact: true }]],
-            resize_keyboard: true,
-            one_time_keyboard: true,
-          },
-        });
-        continue;
-      }
-
-      const inlineKeyboard = buildInlineKeyboard(reply);
-
-      if (reply.replace && editTarget) {
-        try {
-          await bot.deleteMessage(chatId, editTarget);
-        } catch {
-          // сообщение уже удалено/слишком старое для удаления — не критично, шлём новое ниже
-        }
-      } else if (reply.edit && editTarget) {
-        try {
-          await bot.editMessageText(reply.text, {
-            chat_id: chatId,
-            message_id: editTarget,
-            reply_markup: { inline_keyboard: inlineKeyboard ?? [] },
-          });
-          continue;
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          if (message.includes("message is not modified")) continue;
-          // иначе сообщение слишком старое/удалено — отправляем новое ниже
-        }
-      }
-
-      const replyMarkup = inlineKeyboard
-        ? { inline_keyboard: inlineKeyboard }
-        : reply.persistentKeyboard
-          ? PERSISTENT_KEYBOARD
-          : reply.removeKeyboard
-            ? { remove_keyboard: true as const }
-            : undefined;
-
-      await bot.sendMessage(chatId, reply.text, replyMarkup ? { reply_markup: replyMarkup } : undefined);
-    }
-  }
-
-  bot.on("polling_error", (err) => {
-    safeError("clientBot");
-  });
-
-  bot.onText(/^\/start$/, async (msg) => {
-    if (isChatThrottled("telegram", msg.chat.id)) return;
-    conversations.delete(msg.chat.id);
-    await render(msg.chat.id, await getConversation(msg.chat.id).intro());
-  });
-
-  bot.onText(/^\/cancel$/, async (msg) => {
-    if (isChatThrottled("telegram", msg.chat.id)) return;
-    const chatId = msg.chat.id;
-    await render(chatId, await getConversation(chatId).cancelLast());
-  });
-
-  bot.onText(/^\/help$/, async (msg) => {
-    if (isChatThrottled("telegram", msg.chat.id)) return;
-    await bot.sendMessage(
-      msg.chat.id,
-      "/start — начать заново\n" +
-        `«${MENU.book}» — новая запись\n` +
-        `«${MENU.prices}», «${MENU.promos}», «${MENU.about}», «${MENU.faq}», «${MENU.contacts}» — информация о кабинете, как на сайте\n` +
-        `«${MENU.active}» — записи с возможностью отмены\n` +
-        `«${MENU.history}» — все ваши записи"`
-    );
-  });
-
-  bot.on("callback_query", async (query) => {
-    if (!query.message || query.data === undefined) return;
-    const chatId = query.message.chat.id;
-    const throttled = throttleChat("telegram", chatId);
-    if (throttled !== "ok") {
-      await bot.answerCallbackQuery(query.id, throttled === "warn" ? { text: THROTTLE_MESSAGE } : undefined).catch(() => undefined);
-      return;
-    }
-    const conversation = getConversation(chatId);
-    const editTarget = query.message.message_id;
-
+export async function runInfo(token: string, pages: Pages, stop: AbortSignal) {
+  const call: Call = async (method, body) => {
+    stop.throwIfAborted();
+    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: "POST",
+      redirect: "error",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.any([stop, AbortSignal.timeout(method === "getUpdates" ? 35000 : 8000)]),
+    });
+    const data: unknown = await res.json();
+    if (!res.ok || !object(data) || data.ok !== true) throw Error("Telegram unavailable");
+    return method === "getUpdates" ? data.result : undefined;
+  };
+  let offset = 0;
+  let delay = 1000;
+  while (!stop.aborted) {
     try {
-      await bot.answerCallbackQuery(query.id);
-
-      // Все кнопки — общий диспетчер сценария (по префиксу значения, см. handleButton)
-      return render(chatId, await conversation.handleButton(query.data), editTarget);
-    } catch (err) {
-      // Текст внутренней ошибки клиенту не показываем: в сетевых ошибках библиотеки бывает
-      // адрес запроса к Telegram API вместе с токеном бота. Подробности — только в лог сервера.
-      safeError("clientBot");
-      await bot.sendMessage(chatId, "Что-то пошло не так. Попробуйте ещё раз чуть позже или позвоните нам.").catch(() => undefined);
-    }
-  });
-
-  bot.on("message", async (msg) => {
-    const chatId = msg.chat.id;
-    const throttled = throttleChat("telegram", chatId);
-    if (throttled !== "ok") {
-      if (throttled === "warn") await bot.sendMessage(chatId, THROTTLE_MESSAGE).catch(() => undefined);
-      return;
-    }
-    if (msg.text?.startsWith("/")) return; // команды обрабатываются через onText
-    const conversation = getConversation(chatId);
-
-    try {
-      const menuKey = msg.text ? menuKeyFromText(msg.text) : null;
-      if (menuKey) return render(chatId, await conversation.menuSection(menuKey));
-      if (msg.contact?.phone_number) {
-        // Кнопка «Отправить номер» присылает контакт самого пользователя. Чужой пересланный
-        // контакт не принимаем: так нельзя записать кого-то на его номер «от его имени».
-        if (msg.contact.user_id !== msg.from?.id) {
-          return bot.sendMessage(chatId, "Пожалуйста, отправьте свой номер кнопкой ниже или введите его текстом.");
-        }
-        return render(chatId, await conversation.providePhone(msg.contact.phone_number));
+      // A single update per request limits the lifetime of incoming private data.
+      const batch = await call("getUpdates", {
+        offset,
+        limit: 1,
+        timeout: 25,
+        allowed_updates: ["message", "callback_query"],
+      });
+      if (!Array.isArray(batch)) throw Error("Invalid batch");
+      for (const update of batch) {
+        if (stop.aborted) return;
+        if (
+          !object(update) ||
+          typeof update.update_id !== "number" ||
+          !Number.isSafeInteger(update.update_id)
+        )
+          throw Error("Invalid update");
+        if (update.update_id < offset) continue;
+        offset = update.update_id + 1;
+        await reply(update, pages, call);
       }
-      if (msg.text) {
-        const replies = await conversation.handleText(msg.text);
-        // Непонятный текст вне сценария — показываем приветствие с меню
-        await render(chatId, replies ?? (await conversation.intro()));
-      }
-    } catch (err) {
-      // Текст внутренней ошибки клиенту не показываем: в сетевых ошибках библиотеки бывает
-      // адрес запроса к Telegram API вместе с токеном бота. Подробности — только в лог сервера.
-      safeError("clientBot");
-      await bot.sendMessage(chatId, "Что-то пошло не так. Попробуйте ещё раз чуть позже или позвоните нам.").catch(() => undefined);
+      delay = 1000;
+    } catch {
+      if (stop.aborted) return;
+      if (delay === 1000) console.warn("Telegram info temporarily unavailable");
+      await sleep(delay, undefined, { signal: stop }).catch(() => undefined);
+      delay = Math.min(delay * 2, 60000);
     }
-  });
-
-  console.log("Client Telegram bot started (polling)");
-  return bot;
+  }
 }

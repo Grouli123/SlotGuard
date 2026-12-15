@@ -1,0 +1,13 @@
+**
+!package.json
+!package-lock.json
+!src/
+src/*
+!src/clientBotRunner.ts
+!src/bots/
+src/bots/*
+!src/bots/clientBot.ts
+!src/content/
+src/content/*
+!src/content/catalog.ts
+!src/content/siteContent.ts

@@ -1,0 +1,31 @@
+# Separate project, never merge into the backend Compose stack.
+name: slotguard-info
+services:
+  telegram-info:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.telegram-info
+    image: slotguard-telegram-info:${INFO_RELEASE:?set reviewed commit SHA}
+    environment:
+      NODE_ENV: production
+      DATA_POLICY: RU_STRICT
+      TELEGRAM_ENABLED: "false"
+      TELEGRAM_CLIENT_MODE: info
+      TELEGRAM_INFO_TOKEN: ${TELEGRAM_INFO_TOKEN:?set dedicated client token}
+    networks: [info]
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    mem_limit: 128m
+    cpus: 0.20
+    stop_grace_period: 12s
+    restart: unless-stopped
+    ulimits:
+      core: 0
+    logging:
+      driver: local
+      options: {max-size: "1m", max-file: "2"}
+networks:
+  info: {}

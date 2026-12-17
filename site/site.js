@@ -132,10 +132,27 @@
     return FEATURED.some(function (f) { return f.name === service.name; });
   }
 
-  function photoHtml(service, imageFile) {
-    return imageFile
-      ? '<img src="images/services/' + imageFile + '" alt="" loading="lazy">'
-      : PHOTO_BAND_SVG[service.category] || PHOTO_BAND_SVG.manual;
+  function categoryOf(service) {
+    return service.category === "apparatus" ? "apparatus" : "manual";
+  }
+
+  function imageFor(service) {
+    return Object.prototype.hasOwnProperty.call(SERVICE_IMAGES, service.name) ? SERVICE_IMAGES[service.name] : null;
+  }
+
+  function fillPhoto(container, service, imageFile) {
+    var category = categoryOf(service);
+    container.classList.add("service-photo--" + category);
+    if (!imageFile) {
+      // Only the two literal SVG templates above are parsed as markup.
+      container.insertAdjacentHTML("afterbegin", PHOTO_BAND_SVG[category]);
+      return;
+    }
+    var img = document.createElement("img");
+    img.src = "images/services/" + imageFile;
+    img.loading = "lazy";
+    img.alt = "";
+    container.prepend(img);
   }
 
   function makeButton(cls, text, onClick) {
@@ -167,12 +184,12 @@
       var service = serviceByName(conf.name);
       if (!service) return;
       shown.push(service);
-      var imageFile = SERVICE_IMAGES[service.name];
+      var imageFile = imageFor(service);
       var saving = savingFor(conf);
       var card = document.createElement("article");
       card.className = "featured-card reveal";
       card.innerHTML =
-        '<div class="featured-photo service-photo--' + service.category + '">' + photoHtml(service, imageFile) +
+        '<div class="featured-photo">' +
         '<span class="featured-tag"></span></div>' +
         '<div class="featured-body">' +
         '<h3></h3><p class="featured-hook"></p>' +
@@ -180,6 +197,7 @@
         '<span class="featured-duration"></span></div>' +
         '<div class="featured-course"></div>' +
         '<div class="featured-actions"></div></div>';
+      fillPhoto(card.querySelector(".featured-photo"), service, imageFile);
       card.querySelector(".featured-tag").textContent = conf.tag;
       card.querySelector("h3").textContent = plainName(service);
       card.querySelector(".featured-hook").textContent = conf.hook;
@@ -220,14 +238,15 @@
   }
 
   function renderServiceRow(service) {
-    var imageFile = SERVICE_IMAGES[service.name];
+    var imageFile = imageFor(service);
     var row = document.createElement("div");
     row.className = "price-row reveal";
     row.innerHTML =
-      '<div class="price-thumb service-photo--' + service.category + '">' + photoHtml(service, imageFile) + "</div>" +
+      '<div class="price-thumb"></div>' +
       '<div class="price-info"><h3></h3><span class="price-sub"></span><span class="price-warning" hidden></span></div>' +
       '<div class="price-cost"></div>' +
       '<div class="price-actions"></div>';
+    fillPhoto(row.querySelector(".price-thumb"), service, imageFile);
     row.querySelector("h3").textContent = plainName(service);
     var warning = warningOf(service);
     if (warning) {
@@ -390,7 +409,7 @@
       photo.alt = service.name;
       modalPhoto.appendChild(photo);
     }
-    modalPhoto.className = "modal-photo service-photo--" + service.category;
+    modalPhoto.className = "modal-photo service-photo--" + categoryOf(service);
     modalTitle.textContent = service.name;
     modalPrice.textContent = service.price + " ₽";
     modalDuration.textContent = service.durationMinutes + " мин";

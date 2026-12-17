@@ -59,7 +59,7 @@ export async function accept(req: Request, res: Response) {
   if (
     !Number.isSafeInteger(sender?.user_id) ||
     sender.is_bot === true ||
-    !cfg.users.includes(String(sender.user_id))
+    String(sender.user_id) !== cfg.owner
   ) {
     signal("invalid");
     return res.sendStatus(403);
@@ -139,11 +139,11 @@ export async function processTask(check: () => Promise<number>, now = new Date()
         nextAt: new Date(+now + Math.min(900000, 5000 * 2 ** job.attempts)),
       },
     });
-  const recipient = cfg.users.find((u) => actor(u) === job.actor);
+  const recipient = cfg.owner;
   const daily = job.command === "daily";
   if (
-    !recipient ||
-    (daily && (!cfg.daily || recipient !== cfg.owner || localMinute(job.createdAt).day !== localMinute(now).day))
+    actor(recipient) !== job.actor ||
+    (daily && (!cfg.daily || localMinute(job.createdAt).day !== localMinute(now).day))
   ) {
     await finish("superseded");
     return true;

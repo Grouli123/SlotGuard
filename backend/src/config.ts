@@ -135,7 +135,7 @@ export function assertSecureConfig(): void {
   if (process.env.CSRF_SECRET && process.env.CSRF_SECRET === config.jwtSecret) {
     problems.push("CSRF_SECRET совпадает с JWT_SECRET — задайте разные значения");
   }
-  for (const [channel, key] of config.channelApiKeysByName) {
+  for (const key of new Set([...config.channelApiKeys.keys(), ...config.channelApiKeysByName.values()])) {
     if (/-dev-key$/.test(key) || key.length < 16) {
       problems.push(`Ключ канала учебный или короче 16 символов (CHANNEL_API_KEYS)`);
     }
@@ -179,13 +179,21 @@ export function assertSecureConfig(): void {
   console.warn(`[security] Конфигурация не готова к production:\n${text}`);
 }
 
-function parseChannelKeys(raw: string): Map<string, string> {
+export function parseChannelKeys(raw: string): Map<string, string> {
   const map = new Map<string, string>();
+  const assigned = new Map<string, string>();
   for (const pair of raw.split(",")) {
     const trimmed = pair.trim();
     if (!trimmed) continue;
-    const [channel, key] = trimmed.split(":");
-    if (channel && key && (!["telegram","max","vk"].includes(channel) || allowed(channel as "telegram"|"max"|"vk"))) map.set(key, channel);
+    const separator = trimmed.indexOf(":");
+    if (separator <= 0) continue;
+    const channel = trimmed.slice(0,separator).trim();
+    const key = trimmed.slice(separator+1).trim();
+    if (!key || !["site","telegram","max","vk"].includes(channel)) continue;
+    if (assigned.has(key) && assigned.get(key) !== channel)
+      throw Error("CHANNEL_API_KEYS must use a distinct key for each channel");
+    assigned.set(key,channel);
+    if (channel === "site" || allowed(channel as "telegram" | "max" | "vk")) map.set(key, channel);
   }
   return map;
 }

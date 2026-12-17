@@ -144,13 +144,13 @@ webhookRouter.post("/vk", asyncHandler(async (req, res) => {
     return res.status(403).send("forbidden");
   }
 
-  if (body.type === "confirmation") {
-    return res.status(200).send(config.vk.confirmationCode ?? "");
-  }
-
   if (!safeEqual(body.secret, config.vk.secretKey)) {
     signal("invalid");
     return res.status(403).send("forbidden");
+  }
+
+  if (body.type === "confirmation") {
+    return res.status(200).send(config.vk.confirmationCode ?? "");
   }
 
   if (!["message_new","message_event"].includes(body.type)) return res.send("ok");

@@ -13,21 +13,11 @@ export function maxSettings() {
   const secret = env.SHIELD_MAX_ADMIN_WEBHOOK_SECRET || "";
   const bot = env.SHIELD_MAX_ADMIN_BOT_ID || "";
   const owner = env.SHIELD_MAX_ADMIN_USER_ID || "";
-  const users = [
-    ...new Set([
-      owner,
-      ...(env.SHIELD_MAX_ADMIN_ALLOWLIST || "")
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean),
-    ]),
-  ];
   const url = env.SHIELD_MAX_ADMIN_WEBHOOK_URL || "";
   if (
     !id(bot) ||
-    users.length > 20 ||
-    users.includes(bot) ||
-    !users.every(id) ||
+    !id(owner) ||
+    owner === bot ||
     token === (process.env.MAX_BOT_TOKEN?.trim() || config.max.botToken?.trim()) ||
     bot === env.SHIELD_MAX_ID ||
     !/^[-_a-zA-Z0-9]{32,256}$/.test(secret) ||
@@ -40,7 +30,7 @@ export function maxSettings() {
     return null;
   const time = env.SHIELD_MAX_DAILY_TIME || "09:00";
   const daily = env.SHIELD_MAX_DAILY_ENABLED === "true" && /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : null;
-  return { token, secret, bot, owner, users, url, daily };
+  return { token, secret, bot, owner, url, daily };
 }
 export function configuration() {
   if (!process.env.SHIELD_MAX_ADMIN_TOKEN?.trim()) return "unconfigured";
@@ -142,7 +132,7 @@ export async function sendAdmin(text: string, recipient?: string, beforePost?: (
   const cfg = maxSettings();
   if (!cfg) return false;
   const to = recipient ?? cfg.owner;
-  if (!cfg.users.includes(to) || !(await verify(cfg))) return false;
+  if (to !== cfg.owner || !(await verify(cfg))) return false;
   if (beforePost && !(await beforePost())) return false;
   const result = await request(cfg, "/messages?user_id=" + to, { text: text.slice(0, 3900),
     ...(menu?{attachments:[{type:"inline_keyboard",payload:{buttons:[

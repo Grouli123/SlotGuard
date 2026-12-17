@@ -1,5 +1,7 @@
 # SlotGuard
 
+Для обновления с d26fe52 используйте [короткую инструкцию с runtime.yml и откатом](docs/RUNTIME-UPDATE.md) и [протокол проверок](docs/SECURITY-TESTING.md). Доступ к отдельному MAX Security Shield теперь есть только у владельца.
+
 ## Этап 5 · один VPS
 
 [Кандидат и ограничения](docs/PRODUCTION-SECURITY.md) · [Результаты испытаний](docs/SECURITY-TESTING.md) · [Инструкция владельца](docs/OWNER.md) · [Развёртывание и возврат](docs/BEGET-SECURITY-SHIELD.md). Установка на VPS не выполнена. Для production обязательны RU_STRICT, общий origin админки и её API, отдельное выполнение миграций и проверка сети. Старые примеры ниже предназначены для разработки.

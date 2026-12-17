@@ -19,7 +19,7 @@ import { asyncHandler } from "../middleware/asyncHandler";
 import { adminAuth } from "../middleware/adminAuth";
 import { adminLoginRateLimit, adminRefreshRateLimit, adminTwoFactorRateLimit } from "../middleware/rateLimit";
 import { isWeakAdminPassword, newPasswordProblem } from "../lib/passwordPolicy";
-import { normalizePhone } from "../lib/phone";
+import { isPhone, normalizePhone } from "../lib/phone";
 import { loginLockedMinutes, registerLoginFailure, registerLoginSuccess } from "../lib/loginGuard";
 import { HttpError } from "../lib/httpError";
 import { writeAudit } from "../lib/audit";
@@ -113,12 +113,12 @@ adminRouter.post(
 
     registerLoginSuccess(login);
     // Слабый или общеизвестный пароль (в т.ч. учебный из seed): до смены доступна только смена пароля
-    const mustChange = isWeakAdminPassword(password, admin.login);
+    const mustChange = admin.mustChangePassword || isWeakAdminPassword(password, admin.login);
     if (mustChange !== admin.mustChangePassword) {
       await prisma.admin.update({ where: { id: admin.id }, data: { mustChangePassword: mustChange } });
     }
     await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "login", actor: "authentication" });
-    const current=browser(req)?await prisma.admin.update({where:{id:admin.id,tokenVersion:admin.tokenVersion},data:{tokenVersion:{increment:1}}}):admin;
+    const current=browser(req)?await prisma.admin.update({where:{id:admin.id,tokenVersion:admin.tokenVersion},data:{tokenVersion:{increment:1},totpPendingSecret:null}}):admin;
     res.json({ ...issueTokens(req,res,current), must_change_password: mustChange });
   })
 );
@@ -209,7 +209,7 @@ adminRouter.post(
   asyncHandler(async (req, res) => {
     const admin = await prisma.admin.update({
       where: { id: req.admin!.id },
-      data: { tokenVersion: { increment: 1 } },
+      data: { tokenVersion: { increment: 1 }, totpPendingSecret: null },
     });
     await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "logout_all_sessions", actor: admin.login });
     clearSession(res);
@@ -248,6 +248,7 @@ adminRouter.post(
       data: {
         passwordHash: await argon2.hash(new_password, { type: argon2.argon2id }),
         mustChangePassword: false,
+        totpPendingSecret: null,
         tokenVersion: { increment: 1 },
       },
     });
@@ -285,7 +286,7 @@ adminRouter.post(
     if(!await argon2.verify(admin.passwordHash,password).catch(()=>false))throw new HttpError(403,"Неверный пароль");
     if (admin.totpSecret) throw new HttpError(409, "2FA is already enabled", "TOTP_ALREADY_ENABLED");
     const secret = authenticator.generateSecret();
-    await prisma.admin.update({ where: { id: admin.id }, data: { totpPendingSecret: secret } });
+    await prisma.admin.update({ where: { id: admin.id, tokenVersion: admin.tokenVersion, totpSecret: null }, data: { totpPendingSecret: secret } });
     await writeAudit(prisma, { entityType: "admin", entityId: admin.id, action: "2fa_setup_started", actor: admin.login });
     res.json({ secret, otpauth_url: authenticator.keyuri(admin.login, TOTP_ISSUER, secret) });
   })
@@ -309,7 +310,7 @@ adminRouter.post(
     // Новая версия сессий: все прежние токены (выданные до 2FA) отзываются, текущая вкладка
     // получает новые токены в ответе.
     const updated = await prisma.admin.update({
-      where: { id: admin.id },
+      where: { id: admin.id, tokenVersion: admin.tokenVersion, totpSecret: null, totpPendingSecret: admin.totpPendingSecret },
       data: {
         totpSecret: admin.totpPendingSecret,
         totpPendingSecret: null,
@@ -667,8 +668,8 @@ const manualBookingSchema = z.object({
   master_id: z.number().int().positive().optional(),
   service_id: z.number().int().positive(),
   start_at: z.string().min(1),
-  client_name: z.string().min(1).max(200),
-  client_phone: z.string().min(5).max(30),
+  client_name: z.string().trim().min(1).max(200),
+  client_phone: z.string().max(30).refine(isPhone, "Invalid phone"),
 });
 
 adminRouter.post(

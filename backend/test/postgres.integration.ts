@@ -1,3 +1,4 @@
+import { fixtureAdmin } from "./admin-fixture";
 import {mailbox} from "./mail-fixture";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
@@ -171,13 +172,35 @@ test("SmartCaptcha response, CSRF, site proof and invalid fields", async (t) => 
   };
   assert.equal((await call("/bookings", "site", body)).status, 403);
   assert.equal((await call("/bookings", "site", { ...body, start_at: "invalid" }, token)).status, 400);
+  assert.equal((await call("/bookings","site",{...body,client_phone:"++70000000005"},token)).status,400);
+  assert.equal((await call("/bookings","site",{...body,referrer_phone:"-- --"},token)).status,400);
   const res = await call("/bookings", "site", body, token);
   assert.equal(res.status, 201);
   assert.equal(await verifyCaptcha("synthetic"),false);
   const { id, cancel_token } = (await res.json()) as any;
   const path = "/bookings/" + id + "/cancel";
   assert.equal((await call(path, "site", { phone: phone(5) }, token)).status, 403);
+  assert.equal((await call(path,"site",{phone:phone(5)+"abc",cancel_token},token)).status,400);
   assert.equal((await call(path, "site", { phone: phone(5), cancel_token }, token)).status, 200);
+});
+
+test("bot API requires its own sender and checks the idempotency header", async () => {
+  const data = {
+    client_name:actor,client_phone:phone(5),start_at:time("10:00").toISOString(),
+    service_id:serviceId,policy_accepted:true
+  };
+  const n=await prisma.booking.count();
+  for(const [channel,fields] of [["max",{vk_id:"42"}],["vk",{max_id:"42"}],["max",{max_id:"0"}]] as const) {
+    const response=await call("/bookings",channel,{...data,...fields});
+    assert.equal(response.status,400);
+    assert.equal((await response.json() as any).code,"INVALID_SENDER");
+  }
+  const response=await local(base+"/api/bookings",{
+    method:"POST",headers:{"X-Api-Key":"test-max","Content-Type":"application/json","Idempotency-Key":"x".repeat(101)},
+    body:JSON.stringify({...data,max_id:"42"})
+  });
+  assert.equal(response.status,400);
+  assert.equal(await prisma.booking.count(),n);
 });
 
 test("MAX and VK channels, course prices, referral", async () => {
@@ -293,11 +316,17 @@ test("incidents, acknowledgment, access/refresh boundaries, retry and recovery",
   });
   const box=await mailbox(t);
   config.max.botToken = "synthetic";
-  const admin = await prisma.admin.create({ data: { login: actor, passwordHash: "unused" } });
+  const admin = await fixtureAdmin({ login: actor, passwordHash: "unused" });
   const payload = { sub: admin.id, login: actor, role: "admin", ver: 0 };
   const get = (token: string, path = "", method = "GET") =>
     local(base + "/api/admin/shield" + path, { method, headers: { Authorization: "Bearer " + token } });
   const access = signAccessToken(payload);
+  const manual = (client_name:string, client_phone:string) => local(base+"/api/admin/bookings/manual", {
+    method:"POST", headers:{Authorization:"Bearer "+access,"Content-Type":"application/json"},
+    body:JSON.stringify({service_id:serviceId,start_at:time("10:00").toISOString(),client_name,client_phone})
+  });
+  assert.equal((await manual(actor,"letters-only")).status,400);
+  assert.equal((await manual("  ",phone(11))).status,400);
   assert.equal((await get(signRefreshToken(payload))).status, 401);
   await Promise.all([observe("admin", "conflict"), observe("admin", "conflict")]);
   const event = await prisma.shieldIncident.findFirstOrThrow();
@@ -433,7 +462,7 @@ test("TOTP is required, consumed once and refresh revoked at logout", async () =
   const password = randomBytes(24).toString("base64url") + "!a2A";
   const totpSecret = authenticator.generateSecret();
   const login = "test-admin";
-  await prisma.admin.create({ data: { login, passwordHash: await hash(password), totpSecret } });
+  await fixtureAdmin({ login, passwordHash: await hash(password), totpSecret });
   const auth = (totp_code?: string) => call("/admin/login", "site", { login, password, totp_code });
   assert.equal((await auth()).status, 401);
   const code = authenticator.generate(totpSecret);
@@ -460,12 +489,13 @@ test("CORS and JSON security headers", async () => {
 
 test("VK group and secret boundary before queue registration", async () => {
   Object.assign(config.vk, { groupToken: "synthetic", secretKey: "synthetic", groupId: 42 });
-  const send = (group_id: number, secret: string) =>
+  config.vk.confirmationCode = "synthetic-confirmation";
+  const send = (group_id: number, secret: string, type = "message_new") =>
     local(base + "/webhook/vk", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        type: "message_new",
+        type,
         group_id,
         secret,
         event_id: "evt-2",
@@ -473,6 +503,9 @@ test("VK group and secret boundary before queue registration", async () => {
       }),
     });
   const n = await prisma.shieldEvent.count();
+  assert.equal((await send(42, "", "confirmation")).status,403);
+  assert.equal((await send(42, "wrong", "confirmation")).status,403);
+  assert.equal(await (await send(42, "synthetic", "confirmation")).text(),"synthetic-confirmation");
   assert.equal((await send(43, "synthetic")).status, 403);
   assert.equal((await send(42, "wrong")).status, 403);
   assert.equal(await prisma.shieldEvent.count(), n);
@@ -486,7 +519,7 @@ test("production browser cookie, cross-origin rejection, rotation, logout and no
  const {hash}=await import("argon2");
  const pass=(await import("node:crypto")).randomBytes(26).toString("base64url")+"!2Aa";
  const login="browser-only";
- await prisma.admin.create({data:{login,passwordHash:await hash(pass)}});
+ await fixtureAdmin({login,passwordHash:await hash(pass)});
  const old=config.nodeEnv;
  const domain="admin.lavie-massage.ru",origin="https://"+domain;
  config.allowedHosts.push(domain);
@@ -505,12 +538,19 @@ test("production browser cookie, cross-origin rejection, rotation, logout and no
    assert.ok(!one.cookie.includes("Domain="));assert.doesNotMatch(one.body,/token/i);
    const cookie=one.cookie.split(";")[0];
    assert.equal((await call("session",cookie)).code,200);
+   await prisma.admin.update({where:{login},data:{mustChangePassword:true,totpPendingSecret:"synthetic-pending"}});
    const two=await call("login");assert.equal(two.code,200);
+   assert.equal(JSON.parse(two.body).must_change_password,true);
+   const current=await prisma.admin.findUniqueOrThrow({where:{login}});
+   assert.equal(current.totpPendingSecret,null);
+   assert.equal(current.mustChangePassword,true);
    assert.equal((await call("session",cookie)).code,401);
    assert.equal((await call("refresh",cookie)).code,401);
    const next=two.cookie.split(";")[0];
+   await prisma.admin.update({where:{login},data:{totpPendingSecret:"synthetic-pending"}});
    assert.equal((await call("logout",next,"https://lavie-massage.ru")).code,403);
    assert.equal((await call("logout",next)).code,200);
+   assert.equal((await prisma.admin.findUniqueOrThrow({where:{login}})).totpPendingSecret,null);
    assert.equal((await call("session",next)).code,401);
  }finally{config.nodeEnv=old;config.allowedHosts.pop()}
 });
@@ -525,4 +565,16 @@ test("inbox backpressure keeps duplicate safe, new events receive retryable refu
  }finally{
    await prisma.shieldEvent.deleteMany({where:{id:{startsWith:"synthetic-capacity-"}}});
  }
+});
+
+test("restricted harness runs the application as sg_runtime", {skip:url.username!=="sg_runtime"}, async()=>{
+  const [rights]=await prisma.$queryRaw<{user_name:string; limited:boolean}[]>`
+    SELECT current_user::text AS user_name,
+      NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolbypassrls
+      AND NOT has_schema_privilege('public','CREATE')
+      AND NOT has_table_privilege('clients','DELETE')
+      AND NOT has_table_privilege('admins','INSERT')
+      AND NOT has_table_privilege('audit_log','DELETE') AS limited
+    FROM pg_roles WHERE rolname=current_user`;
+  assert.deepEqual(rights,{user_name:"sg_runtime",limited:true});
 });

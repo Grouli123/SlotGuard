@@ -14,7 +14,7 @@ import { HttpError } from "../lib/httpError";
 import { issueCsrfToken } from "../lib/csrf";
 import { verifyCaptcha } from "../lib/captcha";
 import { REFERRAL_RESULT_MESSAGES, ReferralResult, courseOptions } from "../lib/discounts";
-import { isRussianPhone } from "../lib/phone";
+import { isPhone, isRussianPhone } from "../lib/phone";
 import { FEATURED, NOT_BOOKABLE, catalogLayout } from "../content/siteContent";
 import {
   cancelBookingByClient,
@@ -190,11 +190,11 @@ const createBookingSchema = z.object({
   service_id: z.number().int().positive(),
   start_at: z.string().min(1).max(40),
   client_name: z.string().trim().min(1).max(100),
-  client_phone: z.string().trim().min(5).max(30).regex(/^[\d\s+()-]+$/, "Invalid phone"),
+  client_phone: z.string().max(30).refine(isPhone, "Invalid phone").transform(s => s.trim()),
   telegram_id: externalId.optional(),
   vk_id: externalId.optional(),
   max_id: externalId.optional(),
-  referrer_phone: z.string().trim().min(5).max(30).regex(/^[\d\s+()-]+$/, "Invalid phone").optional(),
+  referrer_phone: z.string().max(30).refine(isPhone, "Invalid phone").transform(s => s.trim()).optional(),
   course_sessions: z.union([z.literal(1), z.literal(5), z.literal(10)]).optional(),
   idempotency_key: z.string().max(100).optional(),
   captcha_token: z.string().max(4096).optional(),
@@ -210,6 +210,10 @@ publicRouter.post(
   csrfProtection,
   asyncHandler(async (req, res) => {
     const body = createBookingSchema.parse(req.body);
+    const sender = req.channel === "vk" ? body.vk_id : req.channel === "max" ? body.max_id : body.telegram_id;
+    if (req.channel !== "site" && (!BOT_CHANNELS.has(req.channel || "") || !sender || !/^[1-9]\d*$/.test(sender))) {
+      throw new HttpError(400, "Sender ID required for this channel", "INVALID_SENDER");
+    }
     if (req.channel === "site" && body.website) {
       throw new HttpError(400, "Заявка не прошла проверку. Позвоните нам, пожалуйста.", "BOT_DETECTED");
     }
@@ -223,7 +227,8 @@ publicRouter.post(
         throw new HttpError(400, "Номер пригласившего друга должен быть российским: +7 и 10 цифр.", "INVALID_REFERRER_PHONE");
       }
     }
-    const idempotencyKey = req.header("Idempotency-Key") ?? body.idempotency_key;
+    const idempotencyKey = z.string().trim().min(1).max(100).optional()
+      .parse(req.header("Idempotency-Key") ?? body.idempotency_key);
 
     // Согласие на обработку персональных данных обязательно в любом канале (152-ФЗ): на сайте —
     // отдельная галочка формы, в ботах — отдельный шаг «Даю согласие» до ввода имени и телефона.
@@ -290,7 +295,7 @@ publicRouter.get(
   })
 );
 
-const cancelSchema = z.object({ phone: z.string().trim().min(5).max(30) });
+const cancelSchema = z.object({ phone: z.string().max(30).refine(isRussianPhone, "Invalid phone") });
 
 publicRouter.post(
   "/bookings/:id/cancel",

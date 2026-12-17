@@ -21,9 +21,7 @@
       for (const key in attrs) {
         if (key === "class") node.className = attrs[key];
         // "text" — для любых данных из API и ввода пользователя (без интерпретации как HTML);
-        // "html" — только для статичных строк, написанных здесь же в коде.
         else if (key === "text") node.textContent = attrs[key];
-        else if (key === "html") node.innerHTML = attrs[key];
         else node.setAttribute(key, attrs[key]);
       }
     }
@@ -174,7 +172,7 @@
 
     render() {
       this.root.classList.add("slotguard-widget");
-      this.root.innerHTML = "";
+      this.root.replaceChildren();
 
       this.messageEl = el("div", { class: "sg-message sg-hidden" });
 
@@ -219,7 +217,7 @@
 
       this.captchaContainer = el("div", { class: "sg-captcha" });
 
-      this.submitBtn = el("button", { class: "sg-submit", type: "button", html: "Записаться" });
+      this.submitBtn = el("button", { class: "sg-submit", type: "button", text: "Записаться" });
       this.submitBtn.addEventListener("click", () => this.submit());
 
       this.formSection = el(
@@ -270,7 +268,7 @@
     async loadServices() {
       try {
         this.services = await this.api("/services");
-        this.serviceSelect.innerHTML = "";
+        this.serviceSelect.replaceChildren();
         // data-featured='["Название", ...]' — эти услуги выводятся первыми, в отдельной группе
         let featuredNames = [];
         try { featuredNames = JSON.parse(this.root.dataset.featured || "[]"); } catch (e) { featuredNames = []; }
@@ -317,7 +315,7 @@
 
     renderCourseOptions() {
       const service = this.selectedService();
-      this.courseOptions.innerHTML = "";
+      this.courseOptions.replaceChildren();
       if (!service) return;
       const warning = String(service.description || "").split(/\n\s*\n/).find((p) => p.trim().startsWith("⚠️"));
       this.serviceWarning.textContent = warning ? warning.trim() : "";
@@ -360,7 +358,7 @@
       if (!this.services.length) return;
       this.selectedSlot = null;
       this.formSection.classList.add("sg-hidden");
-      this.slotsContainer.innerHTML = '<div class="sg-empty">Загрузка...</div>';
+      this.slotsContainer.replaceChildren(el("div", { class: "sg-empty", text: "Загрузка..." }));
       // Ответы могут прийти не по порядку (быстро переключали дату/услугу) — рисуем только последний.
       const requestId = (this.slotsRequestId = (this.slotsRequestId || 0) + 1);
       try {
@@ -373,7 +371,7 @@
         if (!slots.length) this.suggestNextFreeDay(serviceId, date, requestId);
       } catch (err) {
         if (requestId !== this.slotsRequestId) return;
-        this.slotsContainer.innerHTML = "";
+        this.slotsContainer.replaceChildren();
         this.showMessage("Не получилось загрузить свободное время. Попробуйте ещё раз или позвоните нам.", "error");
       }
     }
@@ -407,9 +405,9 @@
     }
 
     renderSlots() {
-      this.slotsContainer.innerHTML = "";
+      this.slotsContainer.replaceChildren();
       if (!this.slots.length) {
-        this.slotsContainer.appendChild(el("div", { class: "sg-empty", html: "На эту дату свободного времени нет." }));
+        this.slotsContainer.appendChild(el("div", { class: "sg-empty", text: "На эту дату свободного времени нет." }));
         return;
       }
       this.slots.forEach((slot) => {

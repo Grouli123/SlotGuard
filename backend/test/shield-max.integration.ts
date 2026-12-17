@@ -1,3 +1,4 @@
+import { fixtureAdmin } from "./admin-fixture";
 import {mailbox} from "./mail-fixture";
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -51,7 +52,7 @@ before(async () => {
   port = address.port;
   config.port = port;
   origin = "http://127.0.0.1:" + port;
-  const admin = await prisma.admin.create({ data: { login: "shield-owner", passwordHash: "unused" } });
+  const admin = await fixtureAdmin({ login: "shield-owner", passwordHash: "unused" });
   token = signAccessToken({ login: admin.login, sub: admin.id, role: admin.role, ver: admin.tokenVersion });
   config.max.botToken = customerToken;
   config.max.webhookSecret = "customer-secret";
@@ -233,7 +234,10 @@ test("recovery waits for pending failure on each delivery channel", async () => 
   assert.equal(await deliver("max", new Date(now + 123000)), true);
   assert.match(notices.at(-1)!, /Восстановлено/);
 });
-test("owner, additional admin, invalid header, private chat boundary and rejected text IDs", async () => {
+test("owner only, obsolete allowlist ignored, invalid header, private chat boundary and rejected text IDs", async () => {
+  assert.equal((await post(event("/status","obsolete",102))).status,403);
+  assert.equal(await sendAdmin("test","102"),false);
+  assert.equal((await post({update_type:"bot_started",user:{user_id:102},timestamp:Date.now(),chat_id:100})).status,403);
   const foreign = event("/status 101", "foreign", 404);
   assert.equal((await post(foreign)).status, 403);
   assert.equal((await post(event("/status", "forged"), "wrong")).status, 403);
@@ -249,7 +253,7 @@ test("owner, additional admin, invalid header, private chat boundary and rejecte
   assert.equal((await post(event("/incidents 999", "page"))).status, 200);
   assert.equal(await prisma.shieldMaxTask.count(), 0);
   assert.equal(
-    (await post({ update_type: "bot_started", user: { user_id: 102 }, timestamp: Date.now(), chat_id: 100 }))
+    (await post({ update_type: "bot_started", user: { user_id: 101 }, timestamp: Date.now(), chat_id: 100 }))
       .status,
     200,
   );
@@ -354,10 +358,11 @@ test("distinct client and admin webhook, customer messages never sent to admin",
   assert.equal(posts.at(-1)?.key, adminToken);
   assert.ok(!notices.join("").includes("private-client-marker"));
 });
-test("command limit and allowlist revalidation", async () => {
-  for (let i = 0; i < 16; i++) await post(event("/help", "limit-" + i, 102));
-  assert.ok((await prisma.shieldMaxTask.count({ where: { state: "queued" } })) <= 12);
-  env.SHIELD_MAX_ADMIN_ALLOWLIST = "";
+test("command limit and owner revalidation after rotation", async () => {
+  env.SHIELD_MAX_ADMIN_USER_ID = "103";
+  for (let i = 0; i < 16; i++) await post(event("/help", "limit-" + i, 103));
+  assert.equal(await prisma.shieldMaxTask.count({ where: { state: "queued" } }), 12);
+  env.SHIELD_MAX_ADMIN_USER_ID = "101";
   const n = notices.length;
   while (await processTask(run)) {}
   assert.equal(notices.length, n);

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Synthetic tests only. Never accept a supplied server, URL or password.
+set -euo pipefail
+umask 077
+if [[ ${1:-} != --clean-environment ]]; then
+  exec env -i PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" TMPDIR="${TMPDIR:-/tmp}" bash "$0" --clean-environment
+fi
+cd "$(dirname "$0")/../backend"
+[[ $(id -u) != 0 && $(postgres --version) == *" 16."* && ! -e .env && ! -e prisma/.env ]]
+unset PGHOSTADDR PGOPTIONS PGSERVICE PGSERVICEFILE DATABASE_URL
+work=$(mktemp -d)
+export HOME="$work"
+trap 'pg_ctl -D "$work/db" stop -m fast >/dev/null 2>&1 || true; rm -rf -- "$work"' EXIT
+openssl rand -hex 32 >"$work/key"
+export PGUSER=fixture_owner PGHOST=127.0.0.1 PGPORT=$((30000+RANDOM%20000)) TZ=Europe/Moscow
+export PGPASSWORD=$(cat "$work/key")
+initdb --locale=C -E UTF8 -D "$work/db" -U "$PGUSER" --auth=scram-sha-256 --pwfile="$work/key" >/dev/null
+pg_ctl -D "$work/db" -l "$work/log" -o "-h 127.0.0.1 -p $PGPORT -c unix_socket_directories='' -c timezone=Europe/Moscow -c jit=off" start
+createdb shield_test
+export PGDATABASE=shield_test
+DATABASE_URL="postgresql://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/$PGDATABASE" ./node_modules/.bin/prisma migrate deploy >/dev/null
+psql -Xq -v ON_ERROR_STOP=1 -v apply_reviewed=1 -f ../ops/postgres/roles.sql
+runtime_pass=$(openssl rand -hex 32)
+psql -Xq -v ON_ERROR_STOP=1 <<SQL
+ALTER ROLE sg_runtime LOGIN PASSWORD '$runtime_pass';
+INSERT INTO admins(login,password_hash)
+VALUES ('synthetic','unused'),('test-admin','unused'),('browser-only','unused'),('shield-owner','unused');
+SQL
+unset PGUSER PGPASSWORD
+export DATABASE_URL="postgresql://sg_runtime:$runtime_pass@$PGHOST:$PGPORT/$PGDATABASE"
+export NODE_ENV=development JWT_SECRET=synthetic
+# Only locally generated dummy credentials. This check never contacts a provider.
+(
+  export NODE_ENV=production DATA_POLICY=RU_STRICT TELEGRAM_ENABLED=false RU_APPROVED=captcha,max,vk,smtp
+  export ALLOWED_HOSTS=studio.invalid CORS_ORIGINS=https://studio.invalid TRUST_PROXY=1 SITE_PUBLIC_URL=https://studio.invalid
+  export SMARTCAPTCHA_SERVER_KEY=ysc2_synthetic SHIELD_INBOX_KEY=$(openssl rand -hex 32) JWT_SECRET=$(openssl rand -hex 32)
+  export CHANNEL_API_KEYS="site:$(openssl rand -hex 16),vk:$(openssl rand -hex 16),max:$(openssl rand -hex 16)"
+  export VK_GROUP_TOKEN=synthetic VK_GROUP_ID=42 VK_SECRET_KEY=synthetic MAX_BOT_TOKEN=synthetic MAX_WEBHOOK_SECRET=synthetic
+  export SHIELD_SMTP_HOST=smtp.invalid SHIELD_SMTP_APPROVED_HOST=smtp.invalid SHIELD_SMTP_SECURE=true SHIELD_SMTP_ENABLED=true
+  export SHIELD_SMTP_FROM=a@example.invalid SHIELD_SMTP_TO=b@example.invalid SHIELD_SMTP_APPROVED_DOMAINS=example.invalid
+  export SHIELD_SMTP_USER=synthetic SHIELD_SMTP_PASSWORD=synthetic
+  node - <../scripts/check-runtime.cjs
+  if TELEGRAM_ENABLED=true node - <../scripts/check-runtime.cjs 2>/dev/null; then exit 1; fi
+)
+node --import tsx --test test/postgres.integration.ts
+node --import tsx --test test/shield-max.integration.ts

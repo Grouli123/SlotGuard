@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # No automatic deletion. Move expired sets to the review list only.
 set -euo pipefail
+set +x
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 dest=/var/backups/slotguard
@@ -31,11 +32,16 @@ extras=()
 if [[ $1 == --snapshot ]]; then
   dir=${2:?}
   [[ $dir =~ ^/opt/slotguard-updates/final-[0-9a-f]{40}$ && ! -L "$dir" && $(stat -c '%u:%a' "$dir") == 0:700 ]]
-  test -s "$dir/snapshot-paths"
+  test -f "$dir/snapshot-paths"
   C=(docker compose -p slotguard)
   while IFS= read -r f; do C+=(--env-file "$f"); done < "$dir/env-paths"
   while IFS= read -r f; do C+=(-f "$f"); done < "$dir/compose-paths"
-  extras=(-T "$dir/snapshot-paths" "${dir#/}/compose-paths" "${dir#/}/env-paths")
+  extras=(-T "$dir/snapshot-paths")
+  runtime=/opt/slotguard-updates/release-d26fe523c7ce1d6c2fe5a60cc674b09635343b43/runtime.url
+  [[ -f $runtime && ! -L $runtime && $(stat -c '%u:%a' "$runtime") =~ ^0:(400|600)$ ]]
+  mapfile -t lines < "$runtime"
+  [[ ${#lines[@]} == 1 && ${lines[0]} =~ ^postgres(ql)?://sg_runtime[:@] ]]
+  runtime_value=${lines[0]%$'\r'}
   day="$day-post-$(date -u +%H%M%SZ)-$(openssl rand -hex 6)"
 elif [[ -f "$dest/$day/SHA256SUMS" ]]; then
   (cd "$dest/$day"; sha256sum --status -c SHA256SUMS)
@@ -45,7 +51,13 @@ tmp=$(mktemp -d "$dest/.pending-XXXXXXXX")
 encrypt() {
   age -R "$cfg/recipients.txt" -o "$1"
 }
-"${C[@]}" exec -T postgres sh -ec 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | encrypt "$tmp/db.age"
+dump_database() {
+  if [[ $1 == --snapshot ]]; then
+    export SG_RUNTIME_URL="$runtime_value"
+  fi
+  "${C[@]}" exec -T postgres sh -ec 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+}
+dump_database "$1" | encrypt "$tmp/db.age"
 tar -C / -czf - etc/nginx etc/letsencrypt etc/slotguard/recipients.txt etc/slotguard/release-path etc/slotguard/extra-paths \
  var/www/lavie/site var/www/lavie/admin opt/SlotGuard-recovery/{.env,backend/.env,docker-compose.yml,docker-compose.telegram.yml,docker-compose.schedule.yml,docker-compose.timezone.yml} \
  "${release#/}/shield.env" "${release#/}/new.yml" --verbatim-files-from -T "$cfg/extra-paths" "${extras[@]}" | encrypt "$tmp/config.age"

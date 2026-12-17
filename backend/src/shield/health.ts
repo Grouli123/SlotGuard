@@ -36,15 +36,14 @@ export async function backup(now = new Date()): Promise<Backup> {
         : undefined;
     const b = date(input.backupAt),
       r = date(input.restoreAt);
-    const result = input.restoreOK === true ? "успешно" : input.restoreOK === false ? "ошибка" : "не проверено";
+    const result = input.restoreOK === true && r ? "успешно" : input.restoreOK === false ? "ошибка" : "не проверено";
     const state = input.backupFailed===true?"failed":
       input.restoreOK === false
         ? "restore"
-        : !b || !r || input.restoreOK !== true
-          ? "missing"
-          : +now - +b > 26 * 3600000 || +now - +r > 31 * 86400000
-            ? "stale"
-            : "ok";
+        : !b ? "missing"
+          : +now - +b > 26 * 3600000 ? "stale"
+          : !r || input.restoreOK !== true ? "unverified"
+          : +now - +r > 31 * 86400000 ? "stale" : "ok";
     return { state, backup: b, restore: r, lastSuccess: input.restoreOK===true?r:date(input.lastRestoreOKAt), result };
   } catch {
     return { state: "missing" };

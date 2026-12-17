@@ -85,6 +85,7 @@ before(async () => {
               },
         );
       if (u.pathname === "/messages") {
+        assert.equal(u.search, "?user_id=" + env.SHIELD_MAX_ADMIN_USER_ID);
         notices.push(body.text);
         return Response.json({ message: { body: { mid: "sent" } } });
       }
@@ -373,6 +374,11 @@ test("backup evidence, stale, failed and absent", async () => {
   env.SHIELD_BACKUP_STATUS_FILE = file;
   try {
     assert.equal((await backup()).state, "missing");
+    await writeFile(file,JSON.stringify({backupAt:new Date(),restoreOK:true}));
+    assert.equal((await backup()).result,"не проверено");
+    assert.equal((await backup()).state,"unverified");
+    await writeFile(file,JSON.stringify({backupAt:new Date(Date.now()-28*3600000)}));
+    assert.equal((await backup()).state,"stale");
     for (const [age, ok, state] of [
       [0, true, "ok"],
       [30, true, "stale"],
@@ -490,5 +496,31 @@ test("read-only VPS reports and MAX command menu", async()=>{
  assert.match(await formatReport("database"),/PostgreSQL/);
  assert.match(await formatReport("bots"),/MAX/);
  assert.match(await formatReport("localization"),/допуск|подтверждение|отключено/);
- assert.ok(posts.some(p=>p.body?.attachments?.[0]?.payload?.buttons?.flat().some((b:any)=>b.text==="/integrity"&&b.type==="message")));
+ const menu = posts.find(p=>p.key===adminToken && p.body?.attachments)?.body.attachments[0];
+ assert.equal(menu.type,"inline_keyboard");
+ assert.deepEqual(menu.payload.buttons.map((r:any[])=>r.length), [3,3,3,3,3]);
+ const expected="status security incidents server database backup firewall waf integrity bots localization updates check uptime help".split(" ");
+ const {parseAdminCommand}=await import("../src/shield/menu");
+ try {
+   // Separate windows for synthetic owners, without bypassing the real limiter.
+   for(const [i,button] of menu.payload.buttons.flat().entries()){
+     const owner = 801 + Math.floor(i/10);
+     env.SHIELD_MAX_ADMIN_USER_ID=String(owner);
+     assert.equal(button.type,"message");
+     assert.match(button.text,/^[А-Яа-яA-Z ]+$/u);
+     assert.deepEqual(parseAdminCommand("/"+expected[i]),{command:expected[i],page:1});
+     const packet=event(button.text,"menu-"+i,owner);
+     assert.equal((await post(packet)).status,200);
+     assert.equal((await post(packet)).status,200);
+     const jobs=await prisma.shieldMaxTask.findMany({where:{state:"queued"}});
+     assert.deepEqual(jobs.map(j=>j.command),[expected[i]]);
+     const n=notices.length;
+     assert.ok(await processTask(run));
+     assert.equal(notices.length,n+1);
+   }
+   for(const text of ["daily","/daily","/check 2","/status extra","/incidents 21","//status","constructor"])
+     assert.equal(parseAdminCommand(text),null);
+   assert.deepEqual(parseAdminCommand("/incidents 20"),{command:"incidents",page:20});
+   assert.equal(await sendAdmin("refuse", "101"),false);
+ } finally { env.SHIELD_MAX_ADMIN_USER_ID="101"; }
 });

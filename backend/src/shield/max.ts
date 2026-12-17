@@ -1,3 +1,4 @@
+import { adminKeyboard } from "./menu";
 import {transport,allowed} from "../shield/policy";
 import { createHmac } from "node:crypto";
 import { config } from "../config";
@@ -135,8 +136,6 @@ export async function sendAdmin(text: string, recipient?: string, beforePost?: (
   if (to !== cfg.owner || !(await verify(cfg))) return false;
   if (beforePost && !(await beforePost())) return false;
   const result = await request(cfg, "/messages?user_id=" + to, { text: text.slice(0, 3900),
-    ...(menu?{attachments:[{type:"inline_keyboard",payload:{buttons:[
-      ["status","security","incidents"],["server","database","backup"],["firewall","waf","integrity"],["bots","localization","updates"],["check","uptime","help"]
-    ].map(row=>row.map(name=>({type:"message",text:"/"+name})))}}]}:{}) });
+    ...(menu ? { attachments: [adminKeyboard()] } : {}) });
   return Boolean(result?.message?.body?.mid);
 }

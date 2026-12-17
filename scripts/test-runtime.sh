@@ -24,7 +24,7 @@ runtime_pass=$(openssl rand -hex 32)
 psql -Xq -v ON_ERROR_STOP=1 <<SQL
 ALTER ROLE sg_runtime LOGIN PASSWORD '$runtime_pass';
 INSERT INTO admins(login,password_hash)
-VALUES ('synthetic','unused'),('test-admin','unused'),('browser-only','unused'),('shield-owner','unused');
+VALUES ('synthetic','unused'),('test-admin','unused'),('browser-only','unused'),('shield-owner','unused'),('factor-test','unused');
 SQL
 unset PGUSER PGPASSWORD
 export DATABASE_URL="postgresql://sg_runtime:$runtime_pass@$PGHOST:$PGPORT/$PGDATABASE"

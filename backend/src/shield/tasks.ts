@@ -1,3 +1,4 @@
+import { parseAdminCommand } from "./menu";
 import type { ShieldMaxTask } from "@prisma/client";
 import { Request, Response } from "express";
 import { createHash } from "node:crypto";
@@ -76,10 +77,8 @@ export async function accept(req: Request, res: Response) {
     return res.sendStatus(400);
   const text = start ? "/start" : m.body.text;
   if (typeof text !== "string" || text.length > 64) return res.sendStatus(400);
-  const match = /^\/(start|help|status|security|incidents|check|uptime|backup|server|firewall|waf|integrity|database|bots|localization|updates)(?: ([1-9]|1\d|20))?$/.exec(
-    text.trim(),
-  );
-  if (!match || (match[2] && match[1] !== "incidents")) return res.json({ ok: true });
+  const match = parseAdminCommand(text);
+  if (!match) return res.json({ ok: true });
   const who = actor(String(sender.user_id));
   const id = digest(
     JSON.stringify([cfg.bot, e.update_type, ...(start ? [sender.user_id, e.chat_id, e.timestamp] : [m.body.mid])]),
@@ -93,7 +92,7 @@ export async function accept(req: Request, res: Response) {
     )
       return "limited";
     if ((await tx.shieldMaxTask.count({ where: pending })) >= 250) return "overload";
-    await tx.shieldMaxTask.create({ data: { id, actor: who, command: match[1], page: Number(match[2] || 1) } });
+    await tx.shieldMaxTask.create({ data: { id, actor: who, ...match } });
     return "accepted";
   });
   if (result !== "accepted") signal(result);

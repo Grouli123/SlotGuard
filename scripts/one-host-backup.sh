@@ -15,9 +15,9 @@ if [[ ${1:-} == --dry-run ]]; then
   echo "Preview: encrypted PostgreSQL + config + static assets; retention review after $days days; minimum free $min MiB"
   exit 0
 fi
-[[ ${1:-} == --run && $EUID = 0 && ! -L "$dest" && $(stat -c '%u:%a' "$dest") == 0:700 ]]
+[[ ( ${1:-} == --run || ${1:-} == --snapshot ) && $EUID = 0 && ! -L "$dest" && $(stat -c '%u:%a' "$dest") == 0:700 ]]
 exec 9>"$dest/.lock"
-flock -n 9 || exit 0
+flock -n 9 || { [[ $1 == --run ]] && exit 0; exit 1; }
 trap 'python3 "$tool" "$report" backup-failed || true' ERR
 test "$(df -Pm "$dest" | awk 'END{print $4}')" -ge "$min"
 test "$(stat -c %u "$cfg/recipients.txt")" = 0
@@ -27,7 +27,17 @@ release=$(cat "$cfg/release-path")
 cd "$live"
 C=(docker compose -p slotguard -f docker-compose.yml -f docker-compose.telegram.yml -f docker-compose.schedule.yml -f docker-compose.timezone.yml)
 day=$(TZ=Europe/Moscow date +%F)
-if [[ -f "$dest/$day/SHA256SUMS" ]]; then
+extras=()
+if [[ $1 == --snapshot ]]; then
+  dir=${2:?}
+  [[ $dir =~ ^/opt/slotguard-updates/final-[0-9a-f]{40}$ && ! -L "$dir" && $(stat -c '%u:%a' "$dir") == 0:700 ]]
+  test -s "$dir/snapshot-paths"
+  C=(docker compose -p slotguard)
+  while IFS= read -r f; do C+=(--env-file "$f"); done < "$dir/env-paths"
+  while IFS= read -r f; do C+=(-f "$f"); done < "$dir/compose-paths"
+  extras=(-T "$dir/snapshot-paths" "${dir#/}/compose-paths" "${dir#/}/env-paths")
+  day="$day-post-$(date -u +%H%M%SZ)-$(openssl rand -hex 6)"
+elif [[ -f "$dest/$day/SHA256SUMS" ]]; then
   (cd "$dest/$day"; sha256sum --status -c SHA256SUMS)
   exit 0
 fi
@@ -38,9 +48,10 @@ encrypt() {
 "${C[@]}" exec -T postgres sh -ec 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | encrypt "$tmp/db.age"
 tar -C / -czf - etc/nginx etc/letsencrypt etc/slotguard/recipients.txt etc/slotguard/release-path etc/slotguard/extra-paths \
  var/www/lavie/site var/www/lavie/admin opt/SlotGuard-recovery/{.env,backend/.env,docker-compose.yml,docker-compose.telegram.yml,docker-compose.schedule.yml,docker-compose.timezone.yml} \
- "${release#/}/shield.env" "${release#/}/new.yml" --verbatim-files-from -T "$cfg/extra-paths" | encrypt "$tmp/config.age"
+ "${release#/}/shield.env" "${release#/}/new.yml" --verbatim-files-from -T "$cfg/extra-paths" "${extras[@]}" | encrypt "$tmp/config.age"
 (cd "$tmp"; test -s db.age && test -s config.age; sha256sum db.age config.age >SHA256SUMS; sha256sum --status -c SHA256SUMS; chmod 400 ./*)
 test ! -e "$dest/$day"
-mv -T "$tmp" "$dest/$day"
+mv -T -n "$tmp" "$dest/$day"
+test ! -e "$tmp"
 find "$dest" -mindepth 1 -maxdepth 1 -type d -name '20??-??-??' -mtime "+$days" -printf '%f\n' >"$dest/retention-review"
 python3 "$tool" "$report" backup-ok

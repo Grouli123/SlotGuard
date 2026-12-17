@@ -578,3 +578,40 @@ test("restricted harness runs the application as sg_runtime", {skip:url.username
     FROM pg_roles WHERE rolname=current_user`;
   assert.deepEqual(rights,{user_name:"sg_runtime",limited:true});
 });
+
+test("TOTP enrollment, emergency backup login, single use, disable and revocation", async (t) => {
+  const { authenticator } = await import("otplib");
+  const { hash } = await import("argon2");
+  const password = (await import("node:crypto")).randomBytes(24).toString("base64url")+"!a2A";
+  const login = "factor-test";
+  const a = await fixtureAdmin({ login, passwordHash: await hash(password) });
+  let token = signAccessToken({ login, sub: a.id, role: a.role, ver: a.tokenVersion });
+  const factor = (path:string, body:object) => local(base + "/api/admin/2fa/"+path, {
+    method:"POST", headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"}, body:JSON.stringify(body)
+  });
+  assert.equal((await factor("setup",{password:"invalid"})).status,403);
+  const setup = await factor("setup",{password});
+  assert.equal(setup.status,200);
+  const {secret} = await setup.json() as any;
+  const enabled = await factor("enable",{code:authenticator.generate(secret)});
+  assert.equal(enabled.status,200);
+  const codes = (await enabled.json() as any).backup_codes;
+  assert.equal(codes.length,10);
+  assert.equal((await factor("setup",{password})).status,401);
+  // Separate loopback client. The previous login tests consume the first client's budget.
+  const { Agent } = await import("undici");
+  const agent = new Agent({localAddress:"127.0.0.2"});
+  t.after(() => agent.close());
+  const recover = () => local(base+"/api/admin/login",{
+    method:"POST", headers:{"Content-Type":"application/json","X-Api-Key":"test-site"},
+    body:JSON.stringify({login,password,totp_code:codes[0]}), dispatcher:agent
+  } as RequestInit);
+  const result = await recover();
+  assert.equal(result.status,200);
+  token = (await result.json() as any).access_token;
+  assert.equal((await recover()).status,401);
+  assert.equal(await prisma.adminBackupCode.count({where:{adminId:a.id,usedAt:null}}),9);
+  assert.equal((await factor("disable",{password,code:codes[1]})).status,200);
+  assert.equal(await prisma.adminBackupCode.count({where:{adminId:a.id}}),0);
+  assert.equal((await factor("setup",{password})).status,401);
+});

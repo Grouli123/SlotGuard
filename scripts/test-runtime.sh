@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 if [[ ${1:-} != --clean-environment ]]; then
-  exec env -i PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" TMPDIR="${TMPDIR:-/tmp}" bash "$0" --clean-environment
+  exec env -i PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" TMPDIR="${TMPDIR:-/tmp}" bash "$0" --clean-environment "${1:-}"
 fi
 cd "$(dirname "$0")/../backend"
 [[ $(id -u) != 0 && $(postgres --version) == *" 16."* && ! -e .env && ! -e prisma/.env ]]
@@ -20,6 +20,10 @@ createdb shield_test
 export PGDATABASE=shield_test
 DATABASE_URL="postgresql://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/$PGDATABASE" ./node_modules/.bin/prisma migrate deploy >/dev/null
 psql -Xq -v ON_ERROR_STOP=1 -v apply_reviewed=1 -f ../ops/postgres/roles.sql
+if [[ ${2:-} == --cleanup-only ]]; then
+  python3 -B ../scripts/verify_cleanup.py
+  exit 0
+fi
 runtime_pass=$(openssl rand -hex 32)
 psql -Xq -v ON_ERROR_STOP=1 <<SQL
 ALTER ROLE sg_runtime LOGIN PASSWORD '$runtime_pass';

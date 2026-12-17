@@ -13,11 +13,12 @@ import time
 from urllib.parse import urlsplit
 
 BASE = "a41f4b42479dff857ebfe374d7a1c44d0b3d49a4"
-PREVIOUS = "da6f513ec782d830d063560c92c9e83e2507087c"
+PREVIOUS = "997f9435143eace715296d3804cf2f9ccfb0d505"
 OLD = "d26fe523c7ce1d6c2fe5a60cc674b09635343b43"
 ROOT = Path(__file__).resolve().parents[1]
 LIVE = Path("/opt/SlotGuard-recovery")
 UPDATES = Path("/opt/slotguard-updates")
+ADMIN = Path("/var/www/lavie/admin")
 REPORT = Path("/var/lib/slotguard-report")
 WRITER = Path("/usr/local/lib/slotguard/backup-evidence.py")
 CERT = Path("/etc/slotguard/certs/russian-root.crt")
@@ -26,7 +27,8 @@ EXTRA = Path("/etc/slotguard/extra-paths")
 DAILY = Path("/usr/local/lib/slotguard/one-host-backup.sh")
 BACKUPS = Path("/var/backups/slotguard")
 FILES = ["docker-compose.yml","docker-compose.telegram.yml","docker-compose.schedule.yml",
-         "docker-compose.timezone.yml",f"release-{OLD}/new.yml","runtime.yml",f"patch-{BASE}/patch.yml","max-admin.yml"]
+         "docker-compose.timezone.yml",f"release-{OLD}/new.yml","runtime.yml",f"patch-{BASE}/patch.yml","max-admin.yml",
+         f"final-{PREVIOUS}/final.yml"]
 CHECK = (ROOT/"scripts/check-runtime.cjs").read_text()
 PROBE = """
 (async()=>{
@@ -76,7 +78,7 @@ def run(*args, cwd=LIVE, data=None, timeout=120):
     if args[:2]==("docker","compose"):
         env=dict(os.environ,SG_RUNTIME_URL=runtime_url())
         action=next((x for x in args if x in ("config","ps","run","exec","up")),"project")
-        layer=next((k for k in ("final.yml","rollback.yml") if any(str(x).endswith("/"+k) for x in args)),"8 overlays")
+        layer=next((k for k in ("final.yml","rollback.yml") if any(str(x).endswith("/"+k) for x in args)),"9 overlays")
         operation="Compose "+action+" ("+layer+")"
         if "--no-env-resolution" in args:
             operation+=" env file inventory"
@@ -165,7 +167,7 @@ def stage(name):
     print(name, flush=True)
 
 def validate_paths(paths):
-    require(len(paths)==len(FILES), 'expected exactly eight Compose files')
+    require(len(paths)==len(FILES), 'expected exactly nine Compose files')
     for p,suffix in zip(paths,FILES):
         require(p.is_absolute() and p.is_file() and p.as_posix().endswith("/"+suffix), 'Compose file missing or out of order: '+suffix)
         require(p.resolve().is_relative_to(LIVE) or p.resolve().is_relative_to(UPDATES) or
@@ -217,29 +219,70 @@ def metadata(path):
             (stat.S_ISDIR(s.st_mode) if path==REPORT else stat.S_ISREG(s.st_mode) and s.st_nlink==1), 'unsafe ownership, type or mode: '+label)
     return s
 
-def reports():
-    metadata(REPORT)
-    metadata(WRITER)
-    file=REPORT/"backup.json"
-    metadata(file)
-    for p in REPORT.iterdir():
-        require(p.name in ("backup.json","status.json"), 'unexpected file in report directory')
-        metadata(p)
-    # No extra access outside this directory. New temp files inherit GID before rename.
-    os.chown(REPORT,0,1000)
-    os.chmod(REPORT,0o2750)
-    for p in REPORT.iterdir():
-        require(p.name in ("backup.json","status.json"), 'unexpected file during report update')
-        metadata(p)
-        os.chown(p,0,1000)
-        os.chmod(p,0o640)
-    with tempfile.TemporaryDirectory(dir=REPORT) as d:
-        test=Path(d)/"backup.json"
-        for result in ("backup-ok","backup-failed","backup-ok"):
-            run("python3","-I",WRITER,test,result)
-            s=metadata(test)
-            require(s.st_gid==1000 and stat.S_IMODE(s.st_mode)==0o640, 'report writer failed group or mode inheritance')
-            require("restoreOK" not in json.loads(test.read_text()), 'backup probe unexpectedly claimed a restore')
+def admin_index():
+    index=ADMIN/"index.html"
+    require(ADMIN.is_dir() and not ADMIN.is_symlink() and index.is_file() and not index.is_symlink()
+            and (ADMIN/"assets").is_dir() and not (ADMIN/"assets").is_symlink(),
+            "expected regular admin index.html and assets directory")
+    return index
+
+def build_admin(d,r):
+    stage("Building admin with bundled fonts and logo")
+    (d/"Dockerfile").write_text("""FROM node:24-bookworm-slim AS build
+WORKDIR /work/admin
+COPY admin/package*.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY admin/ ./
+COPY site/ /work/site/
+RUN npm run build
+FROM scratch
+COPY --from=build /work/admin/dist/ /
+""")
+    run("docker","build","--output","type=local,dest="+str(r/"admin"),d,timeout=1800)
+
+def publish_admin(r,mode):
+    index=admin_index()
+    old=(r/"before.html").read_bytes()
+    dist=r/"admin"
+    new=(dist/"index.html").read_bytes()
+    active=index.read_bytes()
+    require(active in (old,new),"admin index changed outside this release")
+    if mode!="rollback":
+        assets=list((dist/"assets").iterdir())
+        require(new and all(any(p.suffix==ext for p in assets) for ext in (".js",".css",".woff2",".png")),
+                "admin build incomplete")
+        for src in assets:
+            dst=ADMIN/"assets"/src.name
+            require(src.is_file() and not src.is_symlink() and not dst.is_symlink(),"unexpected admin asset")
+            if dst.exists():
+                require(dst.read_bytes()==src.read_bytes(),"admin asset hash collision")
+            elif mode in ("prepare","install"):
+                with tempfile.NamedTemporaryFile(dir=dst.parent,delete=False) as f:
+                    f.write(src.read_bytes())
+                    os.fchmod(f.fileno(),0o644)
+                try:
+                    os.link(f.name,dst)
+                finally:
+                    Path(f.name).unlink()
+            else:
+                raise Stop("admin asset missing")
+    if mode=="prepare":
+        require(active==old,"expected previous admin page")
+        return
+    if mode=="verify":
+        require(active==new,"new admin page is not active")
+        return
+    content=old if mode=="rollback" else new
+    if active!=content:
+        meta=index.stat()
+        with tempfile.NamedTemporaryFile(dir=ADMIN,delete=False) as f:
+            os.fchown(f.fileno(),meta.st_uid,meta.st_gid)
+            os.fchmod(f.fileno(),stat.S_IMODE(meta.st_mode))
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        Path(f.name).replace(index)
+    require(index.read_bytes()==content,"admin switch verification failed")
 
 def mount(info):
     target="/run/slotguard"
@@ -290,8 +333,8 @@ def deploy(args):
     require(os.geteuid()==0 and re.fullmatch("[a-f0-9]{40}",sha), 'run as root with full lowercase SHA')
     git=lambda *cmd:run("git",*cmd,cwd=ROOT)
     require(git("rev-parse","HEAD")==sha,"checkout SHA mismatch")
-    require(git("rev-parse","HEAD^")==PREVIOUS and git("rev-parse","HEAD^^")==BASE,
-            "expected history a41f4b4 -> da6f513 -> installer fix")
+    require(git("rev-parse","HEAD^")==PREVIOUS,
+            "expected parent 997f943")
     require(not git("status","--porcelain","--untracked-files=no"), 'tracked checkout files modified')
     r=UPDATES/("final-"+sha)
     new="slotguard-backend:"+sha
@@ -299,7 +342,7 @@ def deploy(args):
     c=["docker","compose","-p","slotguard"]
     lock=os.open(UPDATES/".slotguard-final.lock",os.O_CREAT|os.O_WRONLY|os.O_NOFOLLOW,0o600)
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    stage("Checking existing project and eight overlays")
+    stage("Checking existing project and nine overlays")
     cid=current()
     info=inspect(cid) if cid else None
     state=r/"state.json"
@@ -313,7 +356,7 @@ def deploy(args):
         require(labels.get("com.docker.compose.project.working_dir")==str(LIVE), 'Compose working directory mismatch')
         files=labels["com.docker.compose.project.config_files"].split(",")
         envs=args.env_file or list(filter(None,labels.get("com.docker.compose.project.environment_file","").split(",")))
-        require(info["Config"]["Image"]=="slotguard-backend:"+BASE, 'expected production backend tag a41f4b4')
+        require(info["Config"]["Image"]=="slotguard-backend:"+PREVIOUS, 'expected production backend tag 997f943')
         st=dict(files=files,envs=envs,previous=info["Image"],cid=cid,target=mount(info))
     paths=list(map(Path,st["files"]))
     validate_paths(paths)
@@ -340,6 +383,7 @@ def deploy(args):
         up(o)
         mount(wait_ready(o,st["previous"]))
         run(*o,"exec","-T","backend","node","-",data=CHECK)
+        publish_admin(r,"rollback")
         daily(r,"rollback")
         st["cid"]=current()
         (r/"state.tmp").write_text(json.dumps(st))
@@ -351,6 +395,7 @@ def deploy(args):
         stage("Checking installed release")
         require(info and info["Image"]==st["image"], 'requested release is not running')
         check_live(n,st["image"],target)
+        publish_admin(r,"install" if args.action=="install" else "verify")
         daily(r,"install" if args.action=="install" else "verify")
         if args.action=="diagnose":
             out=run(*n,"exec","-T","backend","node","-",data=(ROOT/"scripts/diagnose-final.cjs").read_text())
@@ -376,19 +421,23 @@ def deploy(args):
     require(info["Config"]["Cmd"]==["node","dist/index.js"],"unexpected running backend command")
     require(not cfg.get("privileged"),"privileged backend refused")
     wait_ready(c,st["previous"])
-    stage("Checking evidence writer and inheritance")
-    reports()
+    stage("Checking installed report and admin paths")
+    metadata(REPORT)
+    metadata(REPORT/"backup.json")
+    admin_index()
     if not state.exists():
         r.mkdir(mode=0o700,exist_ok=True)
         require(not r.is_symlink() and r.stat().st_uid==0 and stat.S_IMODE(r.stat().st_mode)==0o700, 'unsafe build directory')
         stage("Saving current image and building once from git archive")
         run("docker","image","tag",st["previous"],old)
+        (r/"before.html").write_bytes(admin_index().read_bytes())
         with tempfile.TemporaryDirectory(dir=r) as d:
             with tempfile.TemporaryFile(dir=r) as archive:
-                subprocess.run(["git","archive",sha,"backend"],cwd=ROOT,stdout=archive,check=True)
+                subprocess.run(["git","archive",sha,"backend","admin","site/fonts","site/fonts.css","site/images/brand/logo-gold-160.png"],cwd=ROOT,stdout=archive,check=True)
                 archive.seek(0)
                 subprocess.run(["tar","-xf","-","-C",d],stdin=archive,check=True)
             run("docker","build","--label","org.opencontainers.image.revision="+sha,"-t",new,Path(d)/"backend",timeout=1800)
+            build_admin(Path(d),r)
         st["image"]=image(new)
         overlay={"image":new,"environment":{"SHIELD_BACKUP_STATUS_FILE":target+"/backup.json"},
                  "volumes":[{"type":"bind","source":str(REPORT),"target":target,"read_only":True,
@@ -427,11 +476,13 @@ def deploy(args):
     if args.action=="preflight":
         stage("Preflight OK")
         return
+    publish_admin(r,"prepare")
     require(current()==cid, 'backend changed before switch')
     (r/"started").touch()
     stage("Switching backend only. On failure run rollback.")
     up(n)
     check_live(n,st["image"],target)
+    publish_admin(r,"install")
     stage("Registering daily backup paths")
     daily(r,"install")
     daily(r,"verify")

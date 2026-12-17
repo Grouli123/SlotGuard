@@ -50,7 +50,7 @@ class Final(unittest.TestCase):
                 self.assertIn(rel.NODE_ERRORS[key],str(result.exception))
                 self.assertNotIn("private",str(result.exception))
 
-    def test_eight_overlays_build_once_delayed_health_reuse_and_rollback(self):
+    def test_nine_overlays_build_once_delayed_health_reuse_and_rollback(self):
         with tempfile.TemporaryDirectory(dir=".") as scratch:
             tmp=Path(scratch).resolve()
             work,live,updates,report=[tmp/n for n in ("work","live","updates","reports")]
@@ -67,6 +67,13 @@ class Final(unittest.TestCase):
                 execute("git","-c","user.name=test","-c","user.email=test@example.invalid","commit","-qm","fixture")
                 return execute("git","rev-parse","HEAD")
             execute("git","init","-q")
+            admin=tmp/"var/www/lavie/admin"
+            (admin/"assets").mkdir(parents=True)
+            (admin/"index.html").write_text("original")
+            (admin/"assets/old.js").write_text("original js")
+            for item in ["admin/index.html","site/fonts.css","site/fonts/example.woff2","site/images/brand/logo-gold-160.png"]:
+                (work/item).parent.mkdir(exist_ok=True,parents=True)
+                (work/item).touch()
             (work/"backend/test").touch()
             base=save()
             (work/"backend/test").write_text("first release")
@@ -89,7 +96,7 @@ class Final(unittest.TestCase):
             writer=Path(__file__).with_name("backup-evidence.py").resolve()
             (report/"backup.json").write_text('{"backupAt":"synthetic"}')
             source=Path(rel.__file__).read_text()
-            for a,b in [(rel.BASE,base),(rel.PREVIOUS,previous),(rel.DAILY,daily),(rel.BACKUPS,backups),
+            for a,b in [(rel.ADMIN,admin),(rel.BASE,base),(rel.PREVIOUS,previous),(rel.DAILY,daily),(rel.BACKUPS,backups),
                         ("/etc/slotguard",etc),(rel.LIVE,live),(rel.UPDATES,updates),(rel.REPORT,report),(rel.WRITER,writer),
                         ("st_uid==0","st_uid=="+str(os.getuid())),("os.geteuid()==0","True"),
                         ("1000",str(os.getgid())),(",0,"+str(os.getgid())+")",","+str(os.getuid())+","+str(os.getgid())+")"),
@@ -125,13 +132,16 @@ class Final(unittest.TestCase):
                 (tmp/"bin/age").chmod(0o700)
             env["MIN_FREE_MIB"]="10"
             sha=save()
-            files=[(updates if "/" in f else live)/f.replace(rel.BASE,base) for f in rel.FILES]
+            files=[(updates if "/" in f else live)/f.replace(rel.BASE,base).replace(rel.PREVIOUS,previous) for f in rel.FILES]
             for f in files:
                 f.parent.mkdir(exist_ok=True)
                 f.touch()
             files[5].write_text('services: {backend: {environment: {DATABASE_URL: "${SG_RUNTIME_URL:?required}"}}}')
             env["FILES"]=",".join(map(str,files))
-            env["BASE"]=base
+            files[-1].write_text(json.dumps({"services":{"backend":{"image":"slotguard-backend:"+previous,
+                "environment":{"SHIELD_BACKUP_STATUS_FILE":"/run/slotguard/backup.json"},
+                "volumes":[{"type":"bind","source":str(report),"target":"/run/slotguard","read_only":True}]}}}))
+            env["BASE"]=previous
             (tmp/"image").write_text("old")
             (tmp/"bin/docker").write_text('''#!/usr/bin/env python3
 import sys,os,json
@@ -151,8 +161,13 @@ elif a[:2]==["inspect","-f"] or "ps" in a:print("a"*64)
 elif a[0]=="inspect":
  labels={"com.docker.compose.project.working_dir":str(t/"live"),"com.docker.compose.project.config_files":os.environ["FILES"]}
  mounts=[dict(Type="bind",Source=cert,Destination=cert,RW=False)]
- if image!="old": mounts.append(dict(Type="bind",Source=str(t/"reports"),Destination="/run/slotguard",RW=False))
- print(json.dumps([dict(Image=image,State=dict(Running=True),Mounts=mounts,Config=dict(Image="slotguard-backend:"+os.environ["BASE"],Labels=labels,Env=["DATABASE_URL="+url],Cmd=["node","dist/index.js"]))]))
+ mounts.append(dict(Type="bind",Source=str(t/"reports"),Destination="/run/slotguard",RW=False))
+ print(json.dumps([dict(Image=image,State=dict(Running=True),Mounts=mounts,Config=dict(Image="slotguard-backend:"+os.environ["BASE"],Labels=labels,Env=["DATABASE_URL="+url,"SHIELD_BACKUP_STATUS_FILE=/run/slotguard/backup.json"],Cmd=["node","dist/index.js"]))]))
+elif a[0]=="build" and "--output" in a:
+ d=Path(a[a.index("--output")+1].split("dest=")[1])
+ (d/"assets").mkdir(parents=True)
+ (d/"index.html").write_text("new admin")
+ for ext in ("css","js","woff2","png"):(d/"assets"/("new."+ext)).write_text("asset")
 elif a[0]=="build":(t/"built").touch(exist_ok=False)
 elif a[:2]==["image","inspect"]:print("old" if "before-" in a[-1] else "new")
 elif a[:2]==["image","tag"]:pass
@@ -166,11 +181,11 @@ elif "config" in a:
 
  print(json.dumps(dict(services=dict(backend=cfg))))
 elif "up" in a:
- assert a[-1]=="backend" and "--no-deps" in a and a.count("-f")==9
+ assert a[-1]=="backend" and "--no-deps" in a and a.count("-f")==10
  (t/"image").write_text("old" if any(x.endswith("/rollback.yml") for x in a) else "new")
  with (t/"calls").open("a") as out:out.write("1")
 elif "postgres" in a:
- assert "exec" in a and a.count("-f") in (4,9)
+ assert "exec" in a and a.count("-f") in (4,10)
  print("synthetic-dump")
 elif "run" in a or "exec" in a:
  print('evidence ["missing",true,false,"не проверено"]')
@@ -205,10 +220,11 @@ echo '{"status":"ok"}'
                 release(action)
             self.assertEqual((tmp/"calls").read_text(),"1")
             self.assertEqual((tmp/"image").read_text(),"new")
+            self.assertEqual((admin/"index.html").read_text(),"new admin")
             self.assertEqual((report/"backup.json").read_text(),'{"backupAt":"synthetic"}')
             r=updates/("final-"+sha)
             for file in r.iterdir():
-                self.assertNotIn("not-for-output",file.read_text())
+                if file.is_file(): self.assertNotIn("not-for-output",file.read_text())
             self.assertEqual(extra.read_text().count("final.yml"),1)
             release("backup")
             env.pop("SG_RUNTIME_URL")
@@ -228,3 +244,5 @@ echo '{"status":"ok"}'
             release("rollback")
             self.assertEqual(extra.read_text(),"etc/slotguard/certs/russian-root.crt")
             self.assertEqual((tmp/"image").read_text(),"old")
+            self.assertEqual((admin/"index.html").read_text(),"original")
+            self.assertEqual((admin/"assets/old.js").read_text(),"original js")

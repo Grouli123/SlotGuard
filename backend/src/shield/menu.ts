@@ -1,10 +1,9 @@
 // MAX message buttons send their displayed text. Do not rely on slash rendering.
-const rows = [
-  [["status", "Состояние"], ["security", "Безопасность"], ["incidents", "Инциденты"]],
-  [["server", "Сервер"], ["database", "База данных"], ["backup", "Копии"]],
-  [["firewall", "Фаервол"], ["waf", "WAF"], ["integrity", "Целостность"]],
-  [["bots", "Боты"], ["localization", "Локализация"], ["updates", "Обновления"]],
-  [["check", "Проверить"], ["uptime", "Время работы"], ["help", "Помощь"]],
+export const rows = [
+  [["status", "Общий статус"], ["security", "Безопасность"]],
+  [["incidents", "Инциденты"], ["database", "База данных"]],
+  [["backup", "Резервные копии"], ["bots", "Боты"]],
+  [["check", "Проверка системы"], ["help", "Помощь"]],
 ] as const;
 
 export function adminKeyboard() {
@@ -13,6 +12,15 @@ export function adminKeyboard() {
 }
 
 const commands = new Map<string,string>([["/start", "start"]]);
+// Keep existing messages and manual diagnostics usable without advertising them.
+for (const [command, label] of Object.entries({
+  status:"Состояние", backup:"Копии", check:"Проверить", server:"Сервер",
+  firewall:"Фаервол", waf:"WAF", integrity:"Целостность", localization:"Локализация",
+  updates:"Обновления", uptime:"Время работы"
+})) {
+  commands.set(label, command);
+  commands.set("/" + command, command);
+}
 for (const [command, label] of rows.flat()) {
   commands.set(label, command);
   commands.set("/" + command, command);

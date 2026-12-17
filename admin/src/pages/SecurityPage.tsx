@@ -131,12 +131,13 @@ function BlockedContactsCard() {
     }
   }
 
+  if (!items?.length && !error) return null;
   return (
     <div className="card" style={{ maxWidth: 640, marginTop: 12 }}>
       <strong>Заблокированные контакты</strong>
       <p className="muted">Добавляются кнопкой «Отклонить и заблокировать» в заявках — против ложных записей и спама.</p>
       {error && <div className="message message-error">{error}</div>}
-      {items && items.length === 0 && <p className="muted">Список пуст.</p>}
+
       {items?.map((b) => (
         <div className="card-row" key={b.id} style={{ padding: "6px 0" }}>
           <div>
@@ -259,11 +260,7 @@ export function SecurityPage() {
     <div>
       <h1>Безопасность</h1>
       <Shield />
-      <p className="muted">
-        Двухфакторная аутентификация: при входе, кроме пароля, нужен код из приложения на телефоне
-        (Google Authenticator, Яндекс Ключ, 1Password и т.п.).
-      </p>
-
+      <h2>Доступ к кабинету</h2>
       {error && <div className="message message-error" style={{ margin: "12px 0" }}>{error}</div>}
 
       {status === null && !error && <p className="muted">Загрузка...</p>}
@@ -303,7 +300,7 @@ export function SecurityPage() {
               <strong>Двухфакторная аутентификация</strong>
               <div className="muted">
                 {status.enabled
-                  ? `Включена · резервных кодов осталось: ${status.backup_codes_left}`
+                  ? `Осталось резервных кодов · ${status.backup_codes_left}`
                   : "Выключена — вход только по паролю"}
               </div>
             </div>
@@ -355,7 +352,7 @@ export function SecurityPage() {
           {status.enabled && (
             <form onSubmit={regenerateCodes} style={{ marginTop: 16 }}>
               <p className="muted">
-                Резервные коды закончились или могли попасть в чужие руки — выпустите новые (нужен код из приложения).
+                Для замены резервных кодов введите код из приложения. Прежние резервные коды перестанут действовать.
               </p>
               <div className="form-grid">
                 <label>

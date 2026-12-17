@@ -166,12 +166,11 @@ export function CalendarPage() {
       </div>
 
       {error && <div className="message message-error" style={{ marginBottom: 16 }}>{error}</div>}
-      <p className="muted" style={{ marginBottom: 12 }}>
-        Клик по открытому (светлому) фону — заблокировать диапазон или записать по звонку. Клик по
-        заблокированному (серому) — разблокировать. Перетащите карточку записи на другое время в
-        пределах открытого фона, чтобы перенести её.
-      </p>
-
+      <div className="legend">
+        <span className="free">Свободно</span><span className="pending">Ожидает</span>
+        <span className="confirmed">Подтверждено</span><span className="blocked">Закрыто</span>
+      </div>
+      <p className="muted">Нажмите на свободное время для записи или блокировки. Для переноса перетащите запись.</p>
       <div className="calendar-grid">
         {days.map((day, i) => {
           const { startMin, endMin } = dayRange(day);

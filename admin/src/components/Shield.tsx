@@ -194,16 +194,15 @@ export function Shield() {
     }
   }
   const privacy = report?.privacy;
-  const healthy =
-    !!report?.rows?.length &&
-    report.host?.state === "ok" &&
-    Object.keys(report.host.checks || {}).length === 16 &&
-    Object.values(report.host.checks || {}).every((v) => v === "ok") &&
-    report.openCount === 0 &&
-    !privacy?.blocked &&
-    !privacy?.services.some((s) => s.allowed && !s.approved) &&
-    report.rows.every((r) => r.state === "ok") &&
-    !report.incidents.some((i) => i.status === "open" || i.status === "acknowledged");
+  const readings = report?.rows.filter(r => r.state !== "unconfigured") ?? [];
+  const checks = Object.entries(report?.host?.checks ?? {}).filter(([,v])=>v !== "disabled" && v !== "unknown");
+  const host = report?.host;
+  const showHost = host?.state === "ok" && (host.metrics || checks.length > 0);
+  const scope = readings.filter(r => r.source !== "backup" || !privacy?.backup);
+  const other = scope.filter(r => !report?.maxAdmin || !["max-admin","max-hook"].includes(r.source));
+  const states = scope.map(r => r.state);
+  if (privacy?.backup && privacy.backup.state !== "unconfigured") states.push(privacy.backup.state);
+  const issues = states.filter(state => state !== "ok").length;
   const bot = report?.maxAdmin;
   const adminApi = report?.rows?.find((r) => r.source === "max-admin");
   const hook = report?.rows?.find((r) => r.source === "max-hook");
@@ -215,219 +214,43 @@ export function Shield() {
           {busy ? "Подождите…" : "Проверить сейчас"}
         </button>
       </div>
-      <p role="status">
-        {!report?.rows
-          ? "Нет свежих данных"
-          : healthy
-            ? "Все проверки интеграций пройдены"
-            : "Есть ошибки или непроверенные компоненты"}
+      <p role="status" className="muted">
+        {report ? <>Открытые инциденты · {report.openCount}　 Проверки приложения · {states.length}　 Требуют внимания · {states.length ? issues : "—"}</> : "Нет свежих данных"}
       </p>
-      {notice && <p>{notice}</p>}
-      {privacy && (
-        <article style={{ overflowWrap: "anywhere" }}>
-          <h3>Локализация и персональные данные</h3>
-          <p>
-            Режим · {privacy.mode} · Заблокировано HTTP-запросов с запуска ядра · {privacy.blocked}
-          </p>
-          {privacy.mode !== "RU_STRICT" && (
-            <p>Обнаружен риск · строгая локализация не действует или настройка ошибочна.</p>
-          )}
-          {privacy.services.map((s) => (
-            <p key={s.name}>
-              {
-                (
-                  {
-                    "max-admin": "MAX Admin",
-                    max: "MAX Client",
-                    telegram: "Telegram",
-                    vk: "VK",
-                    captcha: "SmartCaptcha",
-                    server: "CPU",
-                    ram: "Память",
-                    disk: "Диск",
-                    inodes: "Индексные дескрипторы",
-                    network: "Сеть",
-                    ssh: "SSH",
-                    firewall: "Сетевой экран",
-                    waf: "Веб-защита",
-                    integrity: "Целостность",
-                    updates: "Обновления",
-                    containers: "Контейнеры",
-                    nginx: "Nginx",
-                    certificate: "Сертификаты",
-                    vulnerabilities: "Аудит зависимостей",
-                    panel: "Админка",
-                    fail2ban: "Fail2Ban",
-                    "host-report": "Отчёт VPS",
-                    access: "Попытки входа",
-                    egress: "Политика соединений",
-                    site: "Сайт",
-                    smtp: "SMTP",
-                  } as Record<string, string>
-                )[s.name]
-              }
-              {" · "}
-              {!s.allowed
-                ? "Отключено политикой"
-                : s.approved
-                  ? "Допущено владельцем"
-                  : "Требуется подтверждение"}
-            </p>
-          ))}
-          <p>
-            Метрика и встроенная карта ·{" "}
-            {privacy.browserRestricted ? "Отключено политикой" : "Требуется подтверждение"}
-          </p>
-          <p>Допуск в настройках не подтверждает географию обработки. Внешний мониторинг · Нет данных.</p>
-          <p>
-            Копия · {date(privacy.backup.backup)} · Восстановление · {date(privacy.backup.restore)} ·{" "}
-            {privacy.backup.result || "Нет данных"}
-          </p>
-          <p>Последнее успешное восстановление · {date(privacy.backup.lastSuccess)}</p>
-          <div className="shield-line">
-            <h3>Почта SMTP</h3>
-            <button
-              disabled={busy || !privacy.testReady}
-              onClick={() => {
-                if (window.confirm("Отправить одно письмо на настроенный тестовый адрес?"))
-                  void action("smtp-test");
-              }}
-            >
-              Проверить SMTP
-            </button>
-          </div>
-          <p>
-            {report?.channels.email ? "Настроено" : "Не настроено или отключено политикой"} · Последний тест ·{" "}
-            {date(privacy.smtp?.checkedAt)} ·{" "}
-            {privacy.smtp?.state === "ok" ? "Принято сервером" : privacy.smtp ? "Ошибка" : "Нет данных"}
-          </p>
-          <p>Последние задания доставки</p>
-          {privacy.history.map((item, i) => (
-            <p key={i}>
-              {date(item.lastAt)} ·{" "}
-              {(
-                {
-                  accepted: "Принято сервером",
-                  failed: "Ошибка",
-                  queued: "В очереди",
-                  sending: "Отправляется",
-                  overflow: "Очередь заполнена",
-                } as Record<string, string>
-              )[item.state] || "Нет данных"}{" "}
-              · Попыток {item.attempts}
-            </p>
-          ))}
-        </article>
-      )}
-      {bot && (
-        <article>
-          <div className="shield-line">
-            <h3>MAX — административный бот</h3>
-            <button
-              disabled={busy || bot.configuration !== "configured"}
-              onClick={() => void action("max-check")}
-            >
-              Проверить MAX
-            </button>
-          </div>
-          <p>
-            {labels[bot.configuration]} · API — {labels[adminApi?.state || "unknown"]} · Webhook —{" "}
-            {labels[hook?.state || "unknown"]}
-          </p>
-          <small>
-            Последний успешный контакт · {date(adminApi?.successAt)} МСК
-            <br />
-            Последнее принятое уведомление · {date(bot.lastSent)} МСК
-          </small>
-          <p>
-            В очереди · {bot.queued} уведомлений, {bot.pending} команд и сводок
-            <br />
-            Ошибки и неподтверждённые отправки · {bot.unresolved + bot.failed}
-          </p>
-          <p>
-            Ежедневная сводка · {bot.dailyTime ? bot.dailyTime + " МСК" : "выключена"}
-            {bot.daily && (
-              <>
-                {" "}
-                · {labels[bot.daily.state] ?? "Нет данных"} · {date(bot.daily.sentAt)}
-              </>
-            )}
-          </p>
-        </article>
-      )}
-      <article>
-        <h3>Сессия администратора</h3>
-        <p>Одна сессия на аккаунт · до четырёх часов. Новый вход отзывает прежний доступ.</p>
-        <h3>Действия администраторов</h3>
-        <input
-          aria-label="Поиск действий"
-          maxLength={48}
-          placeholder="Поиск по действию"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <details>
-          <summary>Последние события ({actions.length})</summary>
-          {actions.map((i) => (
-            <p key={i.id} style={{ overflowWrap: "anywhere" }}>
-              {date(i.timestamp)} · {i.level === "warning" ? "Внимание" : "Событие"} · {i.action}
-            </p>
-          ))}
-        </details>
-      </article>
-      <article>
-        <h3>Сервер и защитные службы</h3>
-        {report?.host?.metrics && report.host.at ? (
-          <p>
-            {date(new Date(report.host.at).toISOString())} МСК · CPU {report.host.metrics.cpu ?? "—"}% · RAM{" "}
-            {report.host.metrics.ram}% · Диск {report.host.metrics.disk}% · Inodes{" "}
-            {report.host.metrics.inodes}% · Соединений {report.host.metrics.connections}
-          </p>
-        ) : (
-          <p>Нет актуальных данных. Проверьте таймер и права на отчёт.</p>
-        )}
-        <div className="shield-grid">
-          {Object.entries(report?.host?.checks || {}).map(([k, v]) => (
-            <article key={k}>
-              <strong>{names[k]}</strong>
-              <p className={v === "ok" ? "good" : "attention"}>
-                {v === "ok"
-                  ? "Работает"
-                  : v === "failed"
-                    ? "Ошибка · проверьте сейчас"
-                    : v === "warning"
-                      ? "Требуется внимание"
-                      : "Проверка недоступна"}
-              </p>
-              {v !== "ok" && (
-                <small>
-                  {k === "integrity"
-                    ? "Сверьте изменения с выпуском. Не меняйте эталон."
-                    : k === "disk"
-                      ? "Проверьте свободное место и ротацию."
-                      : "Проверьте службу и локальный журнал на VPS."}
-                </small>
-              )}
-            </article>
-          ))}
-        </div>
-      </article>
-      <div className="shield-grid">
-        {report?.rows
-          ?.filter((r) => !["max-admin", "max-hook"].includes(r.source))
-          .map((r) => (
-            <article key={r.source}>
-              <strong>{names[r.source]}</strong>
-              <div className={r.state === "ok" ? "good" : "attention"}>{labels[r.state] ?? "Нет данных"}</div>
-              <small>
-                Проверка · {date(r.checkedAt)}
-                <br />
-                Успех · {date(r.successAt)}
-              </small>
-            </article>
-          ))}
+      {notice && <p role="status">{notice}</p>}
+      {other.length > 0 && <div className="shield-grid">
+        {other.map(r => <article key={r.source}>
+          <strong>{names[r.source] ?? r.source}</strong>
+          <div className={r.state==="ok"?"good":"attention"}>{labels[r.state] ?? "Нет данных"}</div>
+          <small>Проверка · {date(r.checkedAt)}</small>
+          {r.state!=="ok" && r.successAt && <small><br/>Успех · {date(r.successAt)}</small>}
+        </article>)}
+      </div>}
+      <div className="shield-pair">
+        {privacy?.backup && privacy.backup.state!=="unconfigured" && <article>
+          <h3>Резервные копии</h3>
+          <p className={privacy.backup.state==="ok"?"good":"attention"}>{labels[privacy.backup.state] ?? "Не проверено"}</p>
+          <p>Последняя копия · {date(privacy.backup.backup)}</p>
+          <p>Восстановление · {privacy.backup.result || "Нет данных"}<br/>{date(privacy.backup.restore)}</p>
+          {privacy.backup.lastSuccess && privacy.backup.restore!==privacy.backup.lastSuccess &&
+            <small>Последний успех · {date(privacy.backup.lastSuccess)}</small>}
+        </article>}
+        {bot && <article>
+          <h3>MAX · администратор</h3>
+          <p>{labels[bot.configuration]} · API — {labels[adminApi?.state || "unknown"]} · Webhook — {labels[hook?.state || "unknown"]}</p>
+          <small>Последний успешный контакт · {date(adminApi?.successAt)}<br/>Последнее уведомление · {date(bot.lastSent)}</small>
+          <p>В очереди · {bot.queued + bot.pending}　 Ошибки и неподтверждённые · {bot.unresolved + bot.failed}</p>
+          <small>Сводка · {bot.dailyTime ? bot.dailyTime + " МСК" : "выключена"}
+            {bot.daily && <> · {labels[bot.daily.state] ?? "Нет данных"} {bot.daily.sentAt && date(bot.daily.sentAt)}</>}</small>
+        </article>}
       </div>
-      <div className="shield-line">
+      {showHost && <article>
+        <h3>Сервер и защитные службы</h3>
+        {host.metrics && <p>CPU {host.metrics.cpu ?? "—"}% · RAM {host.metrics.ram}% · Диск {host.metrics.disk}% · Inodes {host.metrics.inodes}% · Соединений {host.metrics.connections}</p>}
+        {checks.map(([k,v])=><span key={k} className={v==="ok"?"good":"attention"}>{names[k] ?? k} · {v==="ok"?"В норме":v==="warning"?"Внимание":"Ошибка"}　</span>)}
+      </article>}
+      {host && !["ok","unconfigured","missing"].includes(host.state) && <p className="attention">Отчёт VPS · {labels[host.state] ?? "недоступен"}</p>}
+      {(!!filter || !!report?.incidents?.length) && <><div className="shield-line">
         <h3>Журнал · МСК</h3>
         <select aria-label="Серьёзность" value={filter} onChange={(e) => setFilter(e.target.value)}>
           <option value="">Все уровни</option>
@@ -476,24 +299,30 @@ export function Shield() {
           )}
         </article>
       ))}
+      </>}
+      {privacy && <>
+        <details open={privacy.mode!=="RU_STRICT" || privacy.blocked>0 || privacy.services.some(s=>s.allowed && !s.approved)}>
+          <summary>Локализация · {privacy.mode} · заблокировано запросов {privacy.blocked}</summary>
+          {privacy.mode!=="RU_STRICT" && <p className="attention">Строгий режим не действует</p>}
+          {privacy.services.map(s=><p key={s.name}>{names[s.name] ?? s.name} · {!s.allowed ? "Отключено политикой" : s.approved ? "Допущено владельцем" : "Требуется подтверждение"}</p>)}
+          <small>Метрика и карта · {privacy.browserRestricted ? "отключены политикой" : "требуется проверка"}. Допуск не подтверждает географию обработки.</small>
+        </details>
+        <details open={!!privacy.smtp && privacy.smtp.state!=="ok"}>
+          <summary>Почта SMTP · {report?.channels.email ? "настроена" : "отключена"}</summary>
+          {privacy.smtp && <p>Тест · {date(privacy.smtp.checkedAt)} · {privacy.smtp.state==="ok"?"Принято сервером":"Ошибка"}</p>}
+          {privacy.testReady && <button disabled={busy} onClick={()=>{if(window.confirm("Отправить письмо на тестовый адрес?")) void action("smtp-test")}}>Проверить SMTP</button>}
+          {privacy.history.map((item,i)=><p key={i}>{date(item.lastAt)} · {labels[item.state] ?? "Нет данных"} · Попыток {item.attempts}</p>)}
+        </details>
+      </>}
       <details>
-        <summary>Уведомления и реагирование</summary>
-        <p>
-          MAX · {report?.channels?.max ? "настроен" : "нет подтверждения настройки"}
-          <br />
-          Почта · {report?.channels?.email ? "настроена" : "нет подтверждения настройки"}
-        </p>
-        <p>
-          Получатели задаются на сервере. Настройка не подтверждает доставку. При конфликте опроса проверьте
-          число процессов. При несовпадении ID сверьте учётную запись и webhook в кабинете провайдера.
-        </p>
+        <summary>Действия администраторов</summary>
+        <input aria-label="Поиск действий" maxLength={48} placeholder="Поиск по действию" value={query} onChange={e=>setQuery(e.target.value)}/>
+        {actions.map(i=><p key={i.id}>{date(i.timestamp)} · {i.level==="warning"?"Внимание":"Событие"} · {i.action}</p>)}
       </details>
       <details>
-        <summary>Проверка сборки · этап 3</summary>
-        <p>
-          На тестовом стенде PostgreSQL 16 проверены миграции, повторные события, запись и восстановление
-          архива. Результаты CI и состояние VPS проверяйте отдельно перед выпуском.
-        </p>
+        <summary>Техническая справка</summary>
+        <p>Время указано по Москве. Показаны подключённые проверки. {!showHost && "Без актуального отчёта VPS состояние сервера неизвестно."} Настройка уведомлений не подтверждает доставку.</p>
+        <p>При несовпадении ID сверьте учётную запись и webhook в кабинете провайдера. Новый вход отзывает прежнюю сессию.</p>
       </details>
     </section>
   );

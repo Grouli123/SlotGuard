@@ -498,13 +498,20 @@ test("read-only VPS reports and MAX command menu", async()=>{
  assert.match(await formatReport("localization"),/допуск|подтверждение|отключено/);
  const menu = posts.find(p=>p.key===adminToken && p.body?.attachments)?.body.attachments[0];
  assert.equal(menu.type,"inline_keyboard");
- assert.deepEqual(menu.payload.buttons.map((r:any[])=>r.length), [3,3,3,3,3]);
- const expected="status security incidents server database backup firewall waf integrity bots localization updates check uptime help".split(" ");
+ assert.deepEqual(menu.payload.buttons.map((r:any[])=>r.length), [2,2,2,2]);
+ const expected="status security incidents database backup bots check help".split(" ");
  const {parseAdminCommand}=await import("../src/shield/menu");
  try {
-   // Separate windows for synthetic owners, without bypassing the real limiter.
+   const help=await formatReport("help");
+   assert.doesNotMatch(help,/\/(server|integrity|firewall|waf|updates|localization|uptime)/);
+   assert.match(help,/Без отчёта VPS/);
+   for(const cmd of ["daily","status","security","bots"]){
+     const result=await formatReport(cmd);
+     assert.doesNotMatch(result,/Проверка VPS|не настроен/);
+     assert.match(result,/MAX/);
+   }
    for(const [i,button] of menu.payload.buttons.flat().entries()){
-     const owner = 801 + Math.floor(i/10);
+     const owner = 801;
      env.SHIELD_MAX_ADMIN_USER_ID=String(owner);
      assert.equal(button.type,"message");
      assert.match(button.text,/^[А-Яа-яA-Z ]+$/u);

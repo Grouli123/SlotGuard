@@ -96,7 +96,7 @@ const CHANNEL_LABELS: Record<string, string> = {
   phone: "Телефон",
 };
 
-const PALETTE = ["#2b6cb0", "#c9784f", "#2f855a", "#cba15a", "#805ad5", "#c53030"];
+const PALETTE = ["#e0bb82", "#dc9270", "#9adebe", "#8dbadf", "#c7afe8", "#ff9c9c"];
 
 export function AnalyticsPage() {
   const [periodType, setPeriodType] = useState<PeriodType>("month");

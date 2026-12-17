@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
 
 const links = [
@@ -12,13 +12,18 @@ const links = [
 ];
 
 export function Layout() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { logout } = useAuth();
 
   return (
     <div className="layout">
       <header className="topbar">
-        <div className="brand">SlotGuard</div>
-        <nav>
+        <div className="brand" role="img" aria-label="Ла Ви"></div>
+        <select aria-label="Раздел" className="mobile-nav" value={pathname} onChange={event=>navigate(event.target.value)}>
+          {links.map(l=><option key={l.to} value={l.to}>{l.label}</option>)}
+        </select>
+        <nav aria-label="Разделы">
           {links.map((l) => (
             <NavLink key={l.to} to={l.to} className={({ isActive }) => (isActive ? "nav-link active" : "nav-link")}>
               {l.label}

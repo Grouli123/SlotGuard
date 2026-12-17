@@ -35,22 +35,22 @@ export function LoginPage() {
   return (
     <div className="login-page">
       <form className="login-card" onSubmit={onSubmit}>
-        <h1>SlotGuard</h1>
-        <p className="muted">Вход в админ-панель</p>
+        <div className="brand" role="img" aria-label="Ла Ви" />
+        <h1>Вход в кабинет</h1>
 
         {error && <div className="message message-error">{error}</div>}
 
-        <label>Логин</label>
-        <input value={loginName} onChange={(e) => setLoginName(e.target.value)} autoFocus required />
+        <label htmlFor="login">Логин</label>
+        <input id="login" autoComplete="username" value={loginName} onChange={(e) => setLoginName(e.target.value)} autoFocus required />
 
-        <label>Пароль</label>
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+        <label htmlFor="password">Пароль</label>
+        <input id="password" autoComplete="current-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
 
         {needsTotp && (
           <>
-            <label>Код 2FA</label>
+            <label htmlFor="otp">Код 2FA</label>
             <input
-              value={totpCode}
+              id="otp" value={totpCode}
               onChange={(e) => setTotpCode(e.target.value)}
               autoComplete="one-time-code"
               maxLength={20}

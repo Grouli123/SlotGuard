@@ -1,3 +1,4 @@
+import { rows as menu } from "./menu";
 import {transport,allowed} from "../shield/policy";
 import {hostReport,components} from "./host";
 import {policyReport} from "./policy";
@@ -202,7 +203,10 @@ export async function heartbeat(now = new Date()) {
 export async function formatReport(command: string, page = 1, now = new Date()) {
   const since = new Date(+now - 86400000);
   if (command === "help" || command === "start")
-    return "Ла Ви | Безопасность\nМониторинг SlotGuard · только чтение\n/status — компоненты\n/security — безопасность\n/incidents [1–20] — журнал\n/check — проверить\n/uptime — время работы\n/backup — копии\n/server /firewall /waf /integrity /database /bots /localization /updates\n/help — помощь";
+    return ["Ла Ви | Безопасность", ...menu.flat().map(([cmd,title]) =>
+      "/" + cmd + (cmd === "incidents" ? " [1–20]" : "") + " — " + title),
+      "Техническая справка · Сводка охватывает подключённые проверки приложения. Без отчёта VPS состояние сервера неизвестно."
+    ].join("\n");
   if (command === "backup") return backupText(await backup(now), now);
   if (command === "incidents") {
     const rows = await prisma.shieldIncident.findMany({
@@ -231,12 +235,17 @@ export async function formatReport(command: string, page = 1, now = new Date()) 
       rows.length === 5 && page < 20 ? "/incidents " + (page + 1) : rows.length ? "Конец списка" : "Нет записей",
     ].join("\n");
   }
-  const rows = await readings(now);
+  const rows = (await readings(now)).filter(r => r.state !== "unconfigured");
   if(command==="localization"){
     const p=policyReport();
     return [p.mode,...p.services.map(x=>x.name+" · "+(!x.allowed?"отключено":x.approved?"допуск владельца":"требуется подтверждение")),"Отказов · "+p.blocked].join("\n");
   }
-  if(command==="database"||command==="bots")return rows.filter(r=>command==="database"?r.source==="postgres":["vk","max","max-admin","admin","client"].includes(r.source)).map(r=>titles[r.source]+" · "+label(r.state)+" · "+moscow(r.checkedAt)).join("\n");
+  if (command==="database" || command==="bots") {
+    const list=rows.filter(r=>command==="database" ? r.source==="postgres" :
+      ["vk","max","max-admin","max-hook","admin","client"].includes(r.source));
+    return list.map(r=>titles[r.source]+" · "+label(r.state)+" · "+moscow(r.checkedAt)).join("\n")
+      || "Нет подключённых проверок";
+  }
   if(["server","firewall","waf","integrity","updates"].includes(command)){
     const host=await hostReport();
     if(host.state!=="ok")return "Проверка VPS · "+label(host.state);
@@ -262,7 +271,7 @@ export async function formatReport(command: string, page = 1, now = new Date()) 
   const last = rows.filter((r) => r.checkedAt).sort((a, b) => +b.checkedAt! - +a.checkedAt!)[0];
   const summary = [
     "Ла Ви · SlotGuard · МСК",
-    ...rows.map((r) => titles[r.source] + " — " + label(r.state)),
+    ...rows.filter(r=>command!=="daily" || r.source!=="backup").map((r) => titles[r.source] + " — " + label(r.state)),
     "Активные инциденты · " + open.length,
     "Последняя проверка · " + moscow(last?.checkedAt),
   ];
@@ -285,12 +294,11 @@ export async function formatReport(command: string, page = 1, now = new Date()) 
       "За 24 ч · новых " + created + ", восстановлено " + closed,
       "Последний успех · " +
         moscow(rows.filter((r) => r.successAt).sort((a, b) => +b.successAt! - +a.successAt!)[0]?.successAt),
-      backupText(await backup(now), now),
+      ...(process.env.SHIELD_BACKUP_STATUS_FILE ? [backupText(await backup(now), now)] : []),
     );
     if (open.length)
       summary.push(...open.slice(0, 8).map((i) => (titles[i.source] ?? "Компонент") + " · " + describe(i.kind)));
-    if (!open.length && (await hostReport()).state==="ok" && rows.every((r) => r.state === "ok"))
-      summary.push("На момент проверки активных проблем не обнаружено.");
+
   }
   return summary.join("\n");
 }

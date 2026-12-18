@@ -141,8 +141,8 @@ test("idempotent parallel retry, status scope and cancellation ownership", async
   const [a, b] = await Promise.all([booking.createClientBooking(input), booking.createClientBooking(input)]);
   assert.equal(a.id, b.id);
   await assert.rejects(booking.createClientBooking({ ...input, telegramId: "4" }), { status: 409 });
-  assert.equal((await call("/bookings/" + a.id + "/status?external_id=4", "telegram")).status, 404);
-  assert.equal((await call("/bookings/" + a.id + "/status?external_id=3", "telegram")).status, 200);
+  assert.equal((await call("/bookings/" + a.id + "/status", "telegram",{external_id:"4"})).status, 404);
+  assert.equal((await call("/bookings/" + a.id + "/status", "telegram",{external_id:"3"})).status, 200);
   assert.equal((await booking.listClientBookings({ channel: "telegram", externalId: "4" })).length, 0);
   await assert.rejects(
     booking.cancelBookingByExternalId({ bookingId: a.id, channel: "telegram", externalId: "4" }),
@@ -614,4 +614,115 @@ test("TOTP enrollment, emergency backup login, single use, disable and revocatio
   assert.equal((await factor("disable",{password,code:codes[1]})).status,200);
   assert.equal(await prisma.adminBackupCode.count({where:{adminId:a.id}}),0);
   assert.equal((await factor("setup",{password})).status,401);
+});
+
+test("immutable, byte-exact documents, separate events and consent version validation",async()=>{
+ const {readFileSync}=await import("node:fs");
+ const {createHash}=await import("node:crypto");
+ for(const doc of await prisma.legalVersion.findMany()){
+   const bytes=readFileSync("../site/"+doc.kind+".html");
+   assert.equal(doc.content,bytes.toString());
+   assert.equal(doc.sha256,createHash("sha256").update(bytes).digest("hex"));
+ }
+ const event=await prisma.consentEvent.findFirstOrThrow({where:{status:"given"}});
+ const d=await prisma.legalVersion.findUniqueOrThrow({where:{id:"consent-1"}});
+ assert.equal(d.sha256,event.hash);
+ await assert.rejects(prisma.legalVersion.update({where:{id:d.id},data:{revision:"bad"}}));
+ await assert.rejects(prisma.consentEvent.delete({where:{id:event.id}}));
+ const data={client_name:"fixture",client_phone:phone(76),start_at:time("10:30").toISOString(),
+   max_id:"76",service_id:serviceId,policy_accepted:true};
+ for(const more of [{},{consent_version:"old"},{consent_version:"consent-1",referrer_phone:phone(6)},
+    {consent_version:"consent-1",policy_accepted:false}]){
+   assert.equal((await call("/bookings","max",{...data,...more})).status,400);
+ }
+});
+
+test("invitations, no sharing profiles across chat owners, monthly grant and duplicate suppression",async t=>{
+ t.mock.method(globalThis,"fetch",async()=>Response.json({message:{body:{mid:"synthetic"}}}));
+ const {invite,chatPrivacy}=await import("../src/services/privacy");
+ const owner=await prisma.booking.findFirstOrThrow({where:{channel:"max",channelUserId:"6"}});
+ const [code,again]=await Promise.all([invite(owner.clientId),invite(owner.clientId)]);
+ assert.match(code!,/^LAVI-[A-F0-9]{16}$/);
+ assert.equal(again,code);
+ assert.ok((await chatPrivacy("max","6","code")).includes(code!));
+ assert.ok(!(await chatPrivacy("vk","6","code")).includes(code!));
+ assert.equal((await registerReferral(phone(6),phone(6))).ok,false);
+ assert.equal((await Promise.all([registerReferral(phone(6),phone(94)),registerReferral(phone(6),phone(94))])).filter(x=>x.ok).length,1);
+ const day=schedule.plus(date,14);
+ await prisma.timeSlot.create({data:{masterId,startAt:time("09:00",day),endAt:time("19:00",day),status:"free"}});
+ const make=(i:number,slot:string)=>booking.createClientBooking({...params(91,slot,day),telegramId:undefined,
+   channel:"max",maxId:String(i),referralCode:code!});
+ const row=await make(91,"10:00");
+ assert.equal((await prisma.referral.findUniqueOrThrow({where:{refereePhone:phone(91)}})).status,"pending");
+ await booking.cancelBookingByExternalId({bookingId:row.id,externalId:"91",channel:"max"});
+ const other=await make(92,"10:00");
+ assert.notEqual(other.clientId,row.clientId);
+ assert.equal((await booking.listClientBookings({channel:"max",externalId:"91"})).length,1);
+ await booking.confirmBooking({bookingId:other.id,adminId:null,actor});
+ await booking.markVisit({bookingId:other.id,actor,discount:"referee"});
+ assert.equal(await prisma.referral.count({where:{refereePhone:phone(91),status:"granted"}}),1);
+});
+
+test("privacy admin boundary, review publication and withdrawal, request and supervised redaction",async()=>{
+ const {dailyReview}=await import("../src/services/privacy");
+ await dailyReview();await dailyReview();
+ assert.equal(await prisma.privacyLog.count({where:{event:"preview"}}),1);
+ const a=await prisma.admin.findFirstOrThrow({where:{login:"factor-test"}});
+ const token=signAccessToken({login:a.login,sub:a.id,role:a.role,ver:a.tokenVersion});
+ const post=(path:string,data:object)=>local(base+"/api/admin/privacy/"+path,{
+ method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(data)});
+ assert.equal((await call("/admin/privacy/overview","site",{})).status,401);
+ const card=await prisma.client.create({data:{name:"fixture",phone:phone(93)}});
+ const clientId=card.id;
+ const view=await post("overview",{phone:phone(93)});
+ assert.equal(view.status,200);assert.ok(!(await view.text()).includes(phone(93)));
+ const review={date:new Date().toISOString(),text:"Синтетический текст",source:"VK",rank:1,status:"published",evidence:"doc-1"};
+ assert.equal((await post("review",{...review,authorized:false})).status,400);
+ assert.equal((await post("review",{...review,authorized:true})).status,200);
+ const published=await call("/reviews");
+ assert.deepEqual(Object.keys((await published.json() as any)[0]).sort(),["date","source","text"]);
+ const rid=(await prisma.studioReview.findFirstOrThrow()).id;
+ await post("review",{...review,review:rid,authorized:false,status:"withdrawn"});
+ assert.deepEqual(await (await call("/reviews")).json(),[]);
+ const dates={received:new Date().toISOString(),due:new Date(Date.now()+86400000).toISOString()};
+ const req=await (await post("case",{clientId,type:"delete",...dates})).json() as any;
+ const remove={clientId,request:req.id,verified:true,noHold:true,confirm:"СНЯТЬ "+clientId};
+ assert.equal((await post("redact",remove)).status,403);
+ assert.equal((await post("preview",{clientId})).status,200);
+ process.env.PRIVACY_REDACT="manual";
+ try{
+   assert.equal((await post("redact",{...remove,noHold:false})).status,400);
+   assert.equal((await post("redact",remove)).status,200);
+   assert.notEqual((await prisma.client.findUniqueOrThrow({where:{id:clientId}})).phone,card.phone);
+ }finally{delete process.env.PRIVACY_REDACT}
+ const event=await prisma.consentEvent.findFirstOrThrow({where:{status:"given"}});
+ const w=await (await post("case",{clientId:event.clientId,type:"withdraw",...dates})).json() as any;
+ assert.equal((await post("resolve",{request:w.id,due:dates.due,result:"withdrawn",verified:true})).status,200);
+ assert.equal(await prisma.consentEvent.count({where:{clientId:event.clientId,status:"withdrawn"}}),1);
+});
+
+test("reminders respect channel opt-out, concurrent workers, retries, moved time and cancellation",async t=>{
+ const {chatPrivacy}=await import("../src/services/privacy");
+ const {sendTodayReminders}=await import("../src/lib/clientNotifications");
+ const now=new Date("2036-10-10T07:00:00Z");
+ const startAt=new Date(+now+23.5*3600000);
+ const client=await prisma.client.create({data:{phone:phone(97),name:actor}});
+ const row=await prisma.booking.create({data:{serviceId,masterId,startAt,endAt:new Date(+startAt+3600000),
+   clientId:client.id,channel:"max",channelUserId:"97",status:"confirmed",confirmedAt:new Date(+now-3600000)}});
+ let calls=0;
+ t.mock.method(globalThis,"fetch",async(path:string,opts:any)=>{
+   calls++;assert.equal(new URL(path).hostname,new URL(config.max.apiBaseUrl).hostname);
+   assert.ok(!opts.body.includes(client.phone));
+   return calls===1?Response.json({success:false}):Response.json({message:{body:{mid:"1"}}});
+ });
+ await chatPrivacy("max","97","off");await sendTodayReminders(now);assert.equal(calls,0);
+ await chatPrivacy("max","97","on");
+ await Promise.all([sendTodayReminders(now),sendTodayReminders(now)]);
+ await sendTodayReminders(new Date(+now+600000));await sendTodayReminders(new Date(+now+700000));
+ assert.equal(calls,2);
+ await sendTodayReminders(new Date(+startAt-3600000));assert.equal(calls,3);
+ await prisma.booking.update({where:{id:row.id},data:{startAt:new Date(+startAt+60000)}});
+ await sendTodayReminders(new Date(+startAt-3600000));assert.equal(calls,4);
+ await prisma.booking.update({where:{id:row.id},data:{status:"cancelled",startAt}});
+ await sendTodayReminders(new Date(+startAt-3600000));assert.equal(calls,4);
 });

@@ -2468,3 +2468,8 @@ section{padding:76px 0;scroll-margin-top:84px}
 @keyframes sg-cabinet-enter{from{transform:scale(1)}to{transform:scale(1.13) translate(-1%, -1%)}}
 @media(max-width:760px){.hero-media{aspect-ratio:4/5}.hero-media .hero-media-img{object-position:50% 70%}}
 @media(prefers-reduced-motion:reduce){.hero-media .hero-media-img{animation:none;transform:none}}
+#reviews[hidden]{display:none}
+#reviews blockquote{margin:1rem 0;padding:1.4rem;background:var(--sg-surface);border-left:2px solid var(--sg-gold);overflow-wrap:anywhere}
+#reviews footer{margin-top:1rem;color:var(--sg-gold)}
+.cookie-banner{margin:110px auto 16px;width:min(720px,94%);box-sizing:border-box}.cookie-banner-actions{flex-wrap:wrap}
+[data-slotguard-widget] .sg-policy-note,[data-slotguard-widget] .sg-consent label{color:#ddcfbc}

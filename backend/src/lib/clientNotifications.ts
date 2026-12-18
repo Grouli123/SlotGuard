@@ -1,4 +1,4 @@
-import {safeError} from "../lib/processSafety";
+import { safeError } from "../lib/processSafety";
 import { prisma } from "../db";
 import { settings } from "../services/privacy";
 import { CONTACTS } from "../content/siteContent";
@@ -16,15 +16,9 @@ function bookingSummary(b: BookingWithRelations): string {
   return `${b.service.name}, ${start}`;
 }
 
-function timeLabel(iso: Date): string {
-  return iso.toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" });
-}
-
 async function notifyClient(b: BookingWithRelations, text: string): Promise<void> {
-  // Сначала чат, из которого создана запись: клиент с этим телефоном мог быть в базе раньше
-  // (записывался на сайте), и к нему ещё не привязан мессенджер
-  const vkId = b.channel === "vk" ? b.channelUserId ?? b.client.vkId : null;
-  const maxId = b.channel === "max" ? b.channelUserId ?? b.client.maxId : null;
+  const vkId = b.channel === "vk" ? b.channelUserId : null;
+  const maxId = b.channel === "max" ? b.channelUserId : null;
   if (vkId) {
     await vkSendMessage(Number(vkId), text);
   } else if (maxId) {
@@ -45,62 +39,86 @@ export function registerClientNotifications(): void {
     onBookingConfirmed: (b) =>
       notifyClient(b, `✅ Ваша запись №${b.id} подтверждена!\n\n${bookingSummary(b)}`),
     onBookingRejected: (b) =>
-      notifyClient(
-        b,
-        `❌ Ваша запись №${b.id} отклонена администратором.` +
-          (b.cancelReason ? `\nПричина: ${b.cancelReason}` : "") +
-          `\n\n${bookingSummary(b)}`
-      ),
+      notifyClient(b, `❌ Ваша запись №${b.id} отклонена администратором.` + `\n\n${bookingSummary(b)}`),
     onBookingCancelled: (b) =>
-      notifyClient(
-        b,
-        `❌ Ваша запись №${b.id} отменена администратором.` +
-          (b.cancelReason ? `\nПричина: ${b.cancelReason}` : "") +
-          `\n\n${bookingSummary(b)}`
-      ),
+      notifyClient(b, `❌ Ваша запись №${b.id} отменена администратором.` + `\n\n${bookingSummary(b)}`),
     onBookingAutoCancelled: (b) =>
       notifyClient(
         b,
         `⏱ Мастер не успел подтвердить вашу запись №${b.id} (${bookingSummary(b)}), поэтому она отменена.\n\n` +
-          `Позвоните нам: ${CONTACTS.phone} — возможно, это время ещё свободно.`
+          `Позвоните нам: ${CONTACTS.phone} — возможно, это время ещё свободно.`,
       ),
   });
 }
 
 // Claim before network IO. An interrupted or ambiguous send needs manual review.
-export async function sendTodayReminders(now=new Date()){
-  const cfg=await settings();
-  if(!cfg.reminders)return 0;
-  let sent=0;
-  const hour=3600000;
-  const rows=await prisma.booking.findMany({where:{status:"confirmed",visitedAt:null,reminderSentAt:null,
-    channel:{in:["vk","max"]},channelUserId:{not:null},
-    startAt:{gt:now,lte:new Date(+now+Math.max(...cfg.hours)*hour)}}});
-  for(const row of rows){
-    const hours=[...cfg.hours].sort((a,b)=>a-b).find(h=>+row.startAt-+now<=h*hour);
-    if(!hours || +(row.confirmedAt??row.createdAt)>+row.startAt-hours*hour)continue;
-    const key=row.channel+":"+row.channelUserId;
-    if(await prisma.reminderStop.findUnique({where:{key}})) continue;
-    const unique={bookingId:row.id,start:row.startAt,hours};
-    const notice=await prisma.visitNotice.upsert({where:{bookingId_start_hours:unique},
-      create:{...unique,status:"queued"},update:{}});
-    const lease=await prisma.visitNotice.updateMany({where:{id:notice.id,attempts:{lt:3},
-      OR:[{status:"queued"},{status:"failed",updated:{lte:new Date(+now-300000)}}]},
-      data:{status:"sending",attempts:{increment:1}}});
-    if(!lease.count) continue;
-    let status="skipped";
-    try{
-      if(await prisma.booking.count({where:{id:row.id,status:"confirmed",startAt:row.startAt,
-          channelUserId:row.channelUserId,visitedAt:null}}) && !await prisma.reminderStop.findUnique({where:{key}})){
-        const when=row.startAt.toLocaleString("ru-RU",{timeZone:"Europe/Moscow",dateStyle:"short",timeStyle:"short"});
-        const text="Ла Ви · напоминание о записи "+when+" МСК. Отмена — в активных записях. Отключение — в разделе «Мои данные».";
-        const delivered=row.channel==="vk"?await vkSendMessage(Number(row.channelUserId),text):
-          await maxSendMessage(row.channelUserId!,text);
-        status=delivered?"sent":"failed";
-        if(delivered)sent++;
+export async function sendTodayReminders(now = new Date()) {
+  const cfg = await settings();
+  if (!cfg.reminders) return 0;
+  let sent = 0;
+  const hour = 3600000;
+  const rows = await prisma.booking.findMany({
+    where: {
+      status: "confirmed",
+      visitedAt: null,
+      reminderSentAt: null,
+      channel: { in: ["vk", "max"] },
+      channelUserId: { not: null },
+      startAt: { gt: now, lte: new Date(+now + Math.max(...cfg.hours) * hour) },
+    },
+  });
+  for (const row of rows) {
+    const hours = [...cfg.hours].sort((a, b) => a - b).find((h) => +row.startAt - +now <= h * hour);
+    if (!hours || +(row.confirmedAt ?? row.createdAt) > +row.startAt - hours * hour) continue;
+    const key = row.channel + ":" + row.channelUserId;
+    if (await prisma.reminderStop.findUnique({ where: { key } })) continue;
+    const unique = { bookingId: row.id, start: row.startAt, hours };
+    await prisma.visitNotice.createMany({ data: [{ ...unique, status: "queued" }], skipDuplicates: true });
+    const notice = await prisma.visitNotice.findUniqueOrThrow({ where: { bookingId_start_hours: unique } });
+    const lease = await prisma.visitNotice.updateMany({
+      where: {
+        id: notice.id,
+        attempts: { lt: 3 },
+        OR: [{ status: "queued" }, { status: "failed", updated: { lte: new Date(+now - 300000) } }],
+      },
+      data: { status: "sending", attempts: { increment: 1 } },
+    });
+    if (!lease.count) continue;
+    let status = "skipped";
+    try {
+      if (
+        (await prisma.booking.count({
+          where: {
+            id: row.id,
+            status: "confirmed",
+            startAt: row.startAt,
+            channelUserId: row.channelUserId,
+            visitedAt: null,
+          },
+        })) &&
+        !(await prisma.reminderStop.findUnique({ where: { key } }))
+      ) {
+        const when = row.startAt.toLocaleString("ru-RU", {
+          timeZone: "Europe/Moscow",
+          dateStyle: "short",
+          timeStyle: "short",
+        });
+        const text =
+          "Ла Ви · напоминание о записи " +
+          when +
+          " МСК. Для отмены свяжитесь с мастером. Отключение — в разделе «Мои данные».";
+        const delivered =
+          row.channel === "vk"
+            ? await vkSendMessage(Number(row.channelUserId), text)
+            : await maxSendMessage(row.channelUserId!, text);
+        status = delivered ? "sent" : "failed";
+        if (delivered) sent++;
       }
-    }catch{status="unknown";safeError("reminder");}
-    await prisma.visitNotice.update({where:{id:notice.id},data:{status}});
+    } catch {
+      status = "unknown";
+      safeError("reminder");
+    }
+    await prisma.visitNotice.update({ where: { id: notice.id }, data: { status } });
   }
   return sent;
 }

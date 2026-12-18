@@ -924,16 +924,14 @@ export class BookingConversation {
       this.session.lastBookingPhone = undefined;
       return [{ text: `Заявка №${lastBookingId} отменена.` }];
     } catch (err) {
-      const message = err instanceof Error ? err.message : "неизвестная ошибка";
+      const message = "проверьте статус или свяжитесь с мастером";
       return [{ text: `Не удалось отменить заявку: ${message}` }];
     }
   }
 
   /** «История записей» — последние записи клиента, без действий. */
   async history(): Promise<ConversationReply[]> {
-    const bookings = await this.api.get<BookingWithDetails[]>(
-      `/bookings/mine?external_id=${encodeURIComponent(this.externalId)}`
-    );
+    const bookings = await this.api.post<BookingWithDetails[]>("/bookings/mine",{external_id:this.externalId});
     if (!bookings.length) return [{ text: "У вас пока нет записей." }];
     return [{ text: "Ваши последние записи:\n\n" + bookings.map(formatBookingLine).join("\n") }];
   }
@@ -943,10 +941,9 @@ export class BookingConversation {
    * остаток сеансов по купленным курсам.
    */
   async activeBookings(): Promise<ConversationReply[]> {
-    const query = `external_id=${encodeURIComponent(this.externalId)}`;
-    const [bookings, courses] = await Promise.all([
-      this.api.get<BookingWithDetails[]>(`/bookings/mine?${query}&active_only=true`),
-      this.api.get<ClientCourse[]>(`/courses/mine?${query}`),
+    const [bookings,courses]=await Promise.all([
+      this.api.post<BookingWithDetails[]>("/bookings/mine",{external_id:this.externalId,active_only:"true"}),
+      this.api.post<ClientCourse[]>("/courses/mine",{external_id:this.externalId})
     ]);
     const coursesReply: ConversationReply[] = courses.length
       ? [{ text: "Ваши курсы:\n" + courses.map(formatCourseLine).join("\n") }]
@@ -971,7 +968,7 @@ export class BookingConversation {
       await this.api.post(`/bookings/${bookingId}/cancel-mine`, { external_id: this.externalId });
       return [{ text: `Запись №${bookingId} отменена.`, edit: true }];
     } catch (err) {
-      const message = err instanceof Error ? err.message : "неизвестная ошибка";
+      const message = "проверьте статус или свяжитесь с мастером";
       return [{ text: `Не удалось отменить запись: ${message}`, edit: true }];
     }
   }

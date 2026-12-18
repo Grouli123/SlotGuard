@@ -432,7 +432,10 @@
     // Загрузка только при разрешении сервера.
     maybeRenderCaptcha() {
       if (!this.captchaSiteKey || this.captchaWidgetId !== null) return;
+      let attempts=0;
       const renderWhenReady = () => {
+        if(this.captchaWidgetId!==null)return;
+        if (++attempts>60) return this.showMessage("Проверка не загрузилась. Обновите страницу или позвоните мастеру.", "error");
         if (!window.smartCaptcha) return setTimeout(renderWhenReady, 200);
         this.captchaWidgetId = window.smartCaptcha.render(this.captchaContainer, {
           sitekey: this.captchaSiteKey,
@@ -490,14 +493,10 @@
         });
 
         // Для аналитики сайта (Яндекс Метрика и т.п.) — виджет сам ничего никуда не отправляет
-        const bookedService = this.selectedService();
         this.root.dispatchEvent(new CustomEvent("slotguard:booked", {
           bubbles: true,
           detail: {
-            bookingId: booking.id,
-            serviceName: bookedService ? bookedService.name : null,
             courseSessions: booking.courseSessions || 1,
-            price: Number(booking.coursePrice || (bookedService && bookedService.price) || 0),
           },
         }));
 

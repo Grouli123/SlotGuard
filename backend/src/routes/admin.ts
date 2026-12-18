@@ -1,3 +1,4 @@
+import {privacy as privacyRoutes} from "./privacy";
 import {browser,boundary,createSession,clearSession} from "../lib/session";
 import {observe} from "../lib/incidents";
 import {hostReport} from "../shield/host";
@@ -162,6 +163,7 @@ adminRouter.use((req,res,next)=>{
   }
   next();
 });
+adminRouter.use("/privacy",privacyRoutes);
 adminRouter.get("/shield/actions",asyncHandler(async(req,res)=>{
   const query=z.string().max(48).regex(/^[а-яёa-z0-9_ /:-]*$/i).default("").parse(req.query.q);
   const items=await prisma.auditLog.findMany({where:{entityType:{in:["security","admin","shield","consent"]},action:{contains:query,mode:"insensitive"}},select:{id:true,action:true,timestamp:true},take:50,orderBy:{id:"desc"}});

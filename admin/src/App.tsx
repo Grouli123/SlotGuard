@@ -1,3 +1,4 @@
+import { PrivacyPage } from "./pages/PrivacyPage";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, RequireAuth } from "./auth";
 import { Layout } from "./components/Layout";
@@ -28,6 +29,7 @@ export default function App() {
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/slots/generate" element={<GenerateSlotsPage />} />
           <Route path="/services" element={<ServicesPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/security" element={<SecurityPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/requests" replace />} />

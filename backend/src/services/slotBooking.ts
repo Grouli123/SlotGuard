@@ -539,14 +539,6 @@ export async function cancelBookingByExternalId(params: {
     });
     if (!existing) throw new HttpError(404, "Booking not found");
 
-    const ownerId =
-      params.channel === "telegram"
-        ? existing.client.telegramId
-        : params.channel === "vk"
-          ? existing.client.vkId
-          : params.channel === "max"
-            ? existing.client.maxId
-            : null;
     const createdFromThisChat = existing.channel === params.channel && existing.channelUserId === params.externalId;
     if (!createdFromThisChat) {
       throw new HttpError(403, "Not the owner of this booking");
@@ -572,38 +564,16 @@ export async function cancelBookingByExternalId(params: {
 }
 
 /** Записи клиента по идентификатору в канале — для «Истории записей» / «Активных записей» в боте. */
-/** Клиенты, привязанные к id пользователя в мессенджере (Telegram/VK/MAX). */
-async function clientsByExternalId(channel: Channel, externalId: string) {
-  // Явно по каждому мессенджеру: раньше любой другой канал (в т.ч. публичный «site») попадал
-  // в ветку MAX и мог читать записи MAX-пользователей по подобранному id.
-  const where =
-    channel === "telegram"
-      ? { telegramId: externalId }
-      : channel === "vk"
-        ? { vkId: externalId }
-        : channel === "max"
-          ? { maxId: externalId }
-          : null;
-  if (!where) return [];
-  return prisma.client.findMany({ where, select: { id: true, phone: true } });
-}
-
 export async function listClientBookings(params: {
   channel: Channel;
   externalId: string;
   activeOnly?: boolean;
 }) {
   if (!["telegram", "vk", "max"].includes(params.channel)) return [];
-  const clients = await clientsByExternalId(params.channel, params.externalId);
 
-  // Записи привязанных к чату клиентов + записи, созданные из этого чата (клиент с таким
-  // телефоном мог уже быть в базе — привязка к чату появится, когда мастер подтвердит запись)
   return prisma.booking.findMany({
     where: {
-      OR: [
-
-        { channel: params.channel, channelUserId: params.externalId },
-      ],
+      channel:params.channel,channelUserId:params.externalId,
       ...(params.activeOnly ? { status: { in: ["pending_confirmation", "confirmed"] } } : {}),
     },
     include: { service: true },
@@ -614,8 +584,7 @@ export async function listClientBookings(params: {
 
 /** Действующие курсы клиента (остались сеансы, срок не истёк) — «Активные записи» в боте. */
 export async function listClientCourses(params: { channel: Channel; externalId: string }) {
-  const clients = await clientsByExternalId(params.channel, params.externalId);
-  if (!clients.length) return [];
+  if (!["telegram","vk","max"].includes(params.channel)) return [];
   const courses = await prisma.courseSubscription.findMany({
     where: {
       sourceBookingId: { in:(await prisma.booking.findMany({where:{channel:params.channel,channelUserId:params.externalId},select:{id:true}})).map(b=>b.id) },
@@ -654,11 +623,7 @@ export async function manualBooking(params: {
     const endAt = new Date(startAt.getTime() + service.durationMinutes * 60_000);
     await assertSlotAvailable(tx, { masterId, startAt, endAt });
 
-    let client = await tx.client.findFirst({ where: { phone: params.clientPhone } });
-    if (!client) {
-      client = await tx.client.create({ data: { name: params.clientName, phone: params.clientPhone } });
-    }
-
+    const client=await tx.client.create({data:{name:params.clientName,phone:params.clientPhone}});
     const booking = await tx.booking.create({
       data: {
         masterId,
@@ -722,7 +687,7 @@ export async function rescheduleBooking(params: {
 
     const updated = await tx.booking.update({
       where: { id: booking.id },
-      data: { startAt: params.targetStartAt, endAt },
+      data: { startAt: params.targetStartAt, endAt, reminderSentAt:null },
       include: bookingInclude,
     });
 

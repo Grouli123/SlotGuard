@@ -16,6 +16,30 @@ export PGUSER=fixture_owner PGHOST=127.0.0.1 PGPORT=$((30000+RANDOM%20000)) TZ=E
 export PGPASSWORD=$(cat "$work/key")
 initdb --locale=C -E UTF8 -D "$work/db" -U "$PGUSER" --auth=scram-sha-256 --pwfile="$work/key" >/dev/null
 pg_ctl -D "$work/db" -l "$work/log" -o "-h 127.0.0.1 -p $PGPORT -c unix_socket_directories='' -c timezone=Europe/Moscow -c jit=off" start
+if [[ ${2:-} == --privacy-upgrade ]]; then
+  createdb shield_upgrade
+  export PGDATABASE=shield_upgrade
+  for migration in prisma/migrations/*/migration.sql; do
+    if [[ $migration == *20261218000100_privacy/* ]]; then
+      psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO clients(name,phone,policy_accepted_at) VALUES ('fixture','synthetic',TIMESTAMP '2026-01-01'),('no consent','fixture',NULL);
+INSERT INTO referrals(referrer_phone,referee_phone,status) VALUES ('fixture','synthetic','pending');
+SQL
+    fi
+    psql -Xq -v ON_ERROR_STOP=1 -f "$migration" >/dev/null
+  done
+  psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+BEGIN
+ IF (SELECT count(*) FROM clients)<>2 OR (SELECT count(*) FROM referrals)<>1 OR
+    (SELECT count(*) FROM "ConsentEvent")<>1 OR NOT EXISTS
+    (SELECT FROM "ConsentEvent" WHERE status='legacy' AND version IS NULL AND hash IS NULL AND at=TIMESTAMP '2026-01-01')
+ THEN RAISE EXCEPTION 'Legacy transition failed'; END IF;
+END $$;
+SQL
+  echo 'OK legacy consent and referral retained'
+  exit 0
+fi
 createdb shield_test
 export PGDATABASE=shield_test
 DATABASE_URL="postgresql://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/$PGDATABASE" ./node_modules/.bin/prisma migrate deploy >/dev/null

@@ -33,6 +33,10 @@ publicRouter.get("/browser-policy",(_req,res)=>{
   res.set("Cache-Control","no-store").json({captcha:allowed("captcha"),maps:!strict(),analytics:!strict()});
 });
 publicRouter.use(publicFailureRateLimit, apiKeyAuth, publicRateLimit);
+publicRouter.get("/reviews",asyncHandler(async(_req,res)=>{
+  res.set("Cache-Control","no-store").json(await prisma.studioReview.findMany({where:{status:"published"},
+    select:{text:true,date:true,source:true},orderBy:[{rank:"asc"},{date:"desc"}],take:30}));
+}));
 publicRouter.post("/bot-heartbeat", (req, res) => {
   if (req.channel !== "telegram") return res.sendStatus(403);
   return res.sendStatus(recordPoll("client", req.body?.state) ? 204 : 400);
@@ -272,13 +276,13 @@ publicRouter.post(
   })
 );
 
-publicRouter.get(
+publicRouter.post(
   "/bookings/:id/status",
   botChannelsOnly,
   asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
-    const owner = externalId.parse(req.query.external_id);
+    const owner = externalId.parse(req.body.external_id);
     const booking = await prisma.booking.findFirst({
       where: { id, channel:req.channel as "telegram"|"vk"|"max",channelUserId:owner },
       include: { service: true },
@@ -311,11 +315,11 @@ const mineQuerySchema = z.object({
 });
 
 // Список записей клиента по его id в канале (Telegram/VK/MAX) — «История»/«Активные записи» в боте.
-publicRouter.get(
+publicRouter.post(
   "/bookings/mine",
   botChannelsOnly,
   asyncHandler(async (req, res) => {
-    const { external_id, active_only } = mineQuerySchema.parse(req.query);
+    const { external_id, active_only } = mineQuerySchema.parse(req.body);
     const bookings = await listClientBookings({
       channel: req.channel as any,
       externalId: external_id,
@@ -326,11 +330,11 @@ publicRouter.get(
 );
 
 // Действующие курсы клиента — остаток сеансов в «Активных записях» бота.
-publicRouter.get(
+publicRouter.post(
   "/courses/mine",
   botChannelsOnly,
   asyncHandler(async (req, res) => {
-    const { external_id } = mineQuerySchema.parse(req.query);
+    const { external_id } = mineQuerySchema.parse(req.body);
     res.json(await listClientCourses({ channel: req.channel as any, externalId: external_id }));
   })
 );

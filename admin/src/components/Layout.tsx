@@ -9,6 +9,7 @@ const links = [
   { to: "/slots/generate", label: "Расписание" },
   { to: "/analytics", label: "Аналитика" },
   { to: "/security", label: "Безопасность" },
+  { to: "/privacy", label: "Персональные данные" },
 ];
 
 export function Layout() {

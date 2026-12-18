@@ -23,7 +23,10 @@ window.slotGuardPolicy.then(function (policy) {
   }
 
   function saveConsent(value) {
-    try { localStorage.setItem(STORAGE_KEY, value); } catch (e) { /* приватный режим — спросим снова */ }
+    try {
+      localStorage.setItem(STORAGE_KEY, value);
+      localStorage.setItem(STORAGE_KEY+"-at",new Date().toISOString());
+    } catch (e) { /* приватный режим — спросим снова */ }
   }
 
   // Официальный загрузчик Метрики, без inline-скрипта (CSP запрещает inline)
@@ -71,7 +74,7 @@ window.slotGuardPolicy.then(function (policy) {
       "</div>";
     banner.addEventListener("click", function (e) {
       var value = e.target && e.target.getAttribute && e.target.getAttribute("data-consent");
-      if (!value) return;
+      if (value!=="accepted" && value!=="declined") return;
       var wasLoaded = loaded;
       saveConsent(value);
       banner.remove();
@@ -97,7 +100,7 @@ window.slotGuardPolicy.then(function (policy) {
     });
     try { Object.keys(localStorage).filter(function(k){return /^_ym/.test(k)}).forEach(function(k){localStorage.removeItem(k)}); } catch(e){}
   }
-  if (!policy.analytics || !COUNTER_ID) {purge();return;}
+  if (!policy.analytics || !Number.isSafeInteger(COUNTER_ID) || COUNTER_ID<=0) {purge();return;}
   window.addEventListener("storage",function(e){
     if(e.key===STORAGE_KEY && e.newValue!=="accepted"){purge(); location.reload();}
   });

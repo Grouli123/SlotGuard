@@ -115,9 +115,10 @@ privacy.post(
 privacy.post(
   "/resolve",
   handle(async (req, res) => {
-    const { request, result, due } = z
+    const { request, result, due, name } = z
       .object({
         request: id,
+        name:z.string().trim().min(1).max(100).regex(/^[\p{L} '-]+$/u).optional(),
         verified: confirmed,
         due: date,
         result: z.enum(["review", "fulfilled", "legal_hold", "refused", "withdrawn"]),
@@ -144,6 +145,11 @@ privacy.post(
           },
         });
         if (!update.count) throw new HttpError(409, "Уже закрыто");
+        if (name) {
+          if(row.type!=="correct" || result!=="fulfilled")throw new HttpError(400,"Проверьте вид обращения");
+          const changed=await tx.client.updateMany({where:{id:row.clientId,erasedAt:null},data:{name}});
+          if(!changed.count)throw new HttpError(409,"Карточка недоступна");
+        }
         if (result === "withdrawn") {
           const clientId = row.clientId;
           const prev = await tx.consentEvent.findFirst({

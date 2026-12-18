@@ -1095,6 +1095,8 @@ export async function markVisit(params: {
   actor: string;
 }) {
   return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id=${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId }, include: bookingInclude });
     if (!existing) throw new HttpError(404, "Booking not found");
     if (existing.status !== "confirmed") {
@@ -1139,6 +1141,8 @@ export async function markVisit(params: {
 /** Снять отметку визита (ошиблись) — бонусы «Приведи друга» возвращаются как были. */
 export async function unmarkVisit(params: { bookingId: number; actor: string }) {
   return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id=${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId } });
     if (!existing) throw new HttpError(404, "Booking not found");
     if (!existing.visitedAt) throw new HttpError(409, "Визит не отмечен", "NOT_VISITED");

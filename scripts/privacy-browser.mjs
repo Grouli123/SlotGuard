@@ -38,7 +38,7 @@ const data = {
   reviews: [],
 };
 try {
-  for (const width of [1440, 390, 360]) {
+  for (const width of [320,375,430,768,1024,1440,390]) {
     const p = await browser.newPage({
       viewport: { width, height: width === 1440 ? 960 : 844 },
       timezoneId: "Europe/Moscow",
@@ -91,6 +91,14 @@ try {
           contentType: "text/javascript",
           body: 'const r=document.querySelector("[data-slotguard-widget]");r.dataset.apiKey="synthetic";r.dataset.apiBase="/api";window.SITE_CONFIG={metrikaId:123}',
         });
+      if (f.endsWith(".html") && fs.existsSync(f)) {
+        const html=fs.readFileSync(f,"utf8")
+          .replace(/Шорников Никита Евгеньевич/g,"Тестовый оператор")
+          .replace(/ИНН \d+/g,"ИНН —")
+          .replace(/grouli123@yandex.ru/gi,"demo@example.invalid")
+          .replace(/\+7 \(953\) 550-47-30/g,"+7 (000) 000-00-00");
+        return route.fulfill({contentType:"text/html; charset=utf-8",body:html});
+      }
       return fs.existsSync(f) ? route.fulfill({ path: f }) : route.abort();
     });
     async function shot(name, sel) {
@@ -100,10 +108,10 @@ try {
           .first()
           .evaluate((n) => n.scrollIntoView({ block: "center", behavior: "instant" }));
       await p.evaluate(() => document.fonts.ready);
-      await p.waitForTimeout(360);
+      await p.waitForTimeout(180);
       let w = await p.evaluate(() => document.documentElement.scrollWidth);
       assert.equal(w, width, name + " overflow " + w);
-      if (width !== 360) await p.screenshot({ path: "legal-shots/" + name + "-" + width + ".png" });
+      if ([390,1440].includes(width)) await p.screenshot({ path: "legal-shots/" + name + "-" + width + ".png" });
       assert.deepEqual(errors, []);
     }
     const site = "https://example.invalid/";
@@ -143,8 +151,11 @@ try {
     assert.deepEqual(external, ["mc.yandex.ru"]);
     await p.locator("[data-cookie-settings]").click();
     await p.locator("[data-consent=declined]").click();
-    await p.waitForTimeout(360);
+    await p.waitForTimeout(180);
     assert.deepEqual(external, ["mc.yandex.ru"]);
+    await p.locator("#mapLoadBtn").click();
+    await p.locator("iframe.map-frame").waitFor({state:"attached"});
+    assert.equal(external.at(-1),"yandex.ru");
     await p.goto("https://admin.invalid/privacy");
     await p.locator(".pd article").first().waitFor();
     for (const [i, n] of [

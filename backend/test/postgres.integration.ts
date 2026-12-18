@@ -685,6 +685,9 @@ test("privacy admin boundary, review publication and withdrawal, request and sup
  await post("review",{...review,review:rid,authorized:false,status:"withdrawn"});
  assert.deepEqual(await (await call("/reviews")).json(),[]);
  const dates={received:new Date().toISOString(),due:new Date(Date.now()+86400000).toISOString()};
+ const correction=await (await post("case",{clientId,type:"correct",...dates})).json() as any;
+ assert.equal((await post("resolve",{request:correction.id,name:"Тест",due:dates.due,result:"fulfilled",verified:true})).status,200);
+ assert.equal((await prisma.client.findUniqueOrThrow({where:{id:clientId}})).name,"Тест");
  const req=await (await post("case",{clientId,type:"delete",...dates})).json() as any;
  const remove={clientId,request:req.id,verified:true,noHold:true,confirm:"СНЯТЬ "+clientId};
  assert.equal((await post("redact",remove)).status,403);
@@ -725,4 +728,21 @@ test("reminders respect channel opt-out, concurrent workers, retries, moved time
  await sendTodayReminders(new Date(+startAt-3600000));assert.equal(calls,4);
  await prisma.booking.update({where:{id:row.id},data:{status:"cancelled",startAt}});
  await sendTodayReminders(new Date(+startAt-3600000));assert.equal(calls,4);
+});
+
+test("manual order, moving and returning a course session without exposing it through an unrelated chat",async()=>{
+ const a=await prisma.admin.findFirstOrThrow();
+ const d=schedule.plus(date,21);
+ await prisma.timeSlot.create({data:{masterId,startAt:time("09:00",d),endAt:time("19:00",d),status:"free"}});
+ const b=await booking.manualBooking({actor,adminId:a.id,masterId,serviceId,clientName:actor,clientPhone:phone(6),startAt:time("10:00",d)});
+ const moved=await booking.rescheduleBooking({bookingId:b.id,targetStartAt:time("13:00",d),actor});
+ assert.equal(+moved.startAt,+time("13:00",d));
+ const courses=()=>booking.listClientCourses({channel:"max",externalId:"6"});
+ const before=(await courses())[0].sessionsLeft;
+ const race=await Promise.allSettled([1,2].map(()=>booking.markVisit({bookingId:b.id,actor,discount:null,useCourse:true})));
+ assert.equal(race.filter(r=>r.status==="fulfilled").length,1);
+ assert.equal((await courses())[0].sessionsLeft,before-1);
+ await booking.unmarkVisit({bookingId:b.id,actor});
+ assert.equal((await courses())[0].sessionsLeft,before);
+ assert.ok(!(await booking.listClientBookings({channel:"max",externalId:"6"})).some(x=>x.id===b.id));
 });

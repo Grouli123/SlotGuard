@@ -415,6 +415,7 @@ export function PrivacyPage() {
                             defaultValue={q.due ? local(q.due) : ""}
                           />
                         </label>
+                        {q.type==="correct"&&<label>Исправленное имя для решения «Исполнено»<input name="name" autoComplete="off" maxLength={100}/></label>}
                         <label>
                           Решение
                           <select name="result">
@@ -430,7 +431,7 @@ export function PrivacyPage() {
                           <input required type="checkbox" /> Личность и основания проверены
                         </label>
                       </>,
-                      (v) => ({ request: q.id, verified: true, due: msk(v.due), result: v.result }),
+                      (v) => ({ request: q.id, name:v.name||undefined, verified: true, due: msk(v.due), result: v.result }),
                     )
                   )}
                 </article>

@@ -139,10 +139,8 @@ export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw
 export interface BookingDiscountInfo {
   /** Клиент ещё ни разу не приходил (не считая этой записи). */
   firstVisit: boolean;
-  /** Телефон пригласившего, если клиент пришёл по «Приведи друга» и это его первый визит. */
-  referredBy: string | null;
-  /** Имя пригласившего, если он есть в базе клиентов. */
-  referredByName: string | null;
+  /** Условия приглашения выполнены, без раскрытия личности пригласившего. */
+  hasReferral: boolean;
   /** Сколько неиспользованных бонусов «за друга» есть у клиента. */
   referrerBonuses: number;
   /**
@@ -182,16 +180,11 @@ export async function discountInfoForBookings(
       where: { visitedAt: { not: null }, client: { phone: { in: phones } } },
       select: { id: true, visitedAt: true, client: { select: { phone: true } } },
     }),
-    db.referral.findMany({ where: { refereePhone: { in: phones } } }),
+    db.referral.findMany({ where: { refereePhone: { in: phones } }, select: { refereePhone: true } }),
     db.referral.findMany({ where: { referrerPhone: { in: phones }, status: "granted", bonusUsedAt: null } }),
     usableCoursesByPhone(phones, db),
     linkedCourseIds.length ? db.courseSubscription.findMany({ where: { id: { in: linkedCourseIds } } }) : [],
   ]);
-  const referrerPhones = referralsAsReferee.map((r) => r.referrerPhone);
-  const referrers = referrerPhones.length
-    ? await db.client.findMany({ where: { phone: { in: referrerPhones } }, select: { phone: true, name: true } })
-    : [];
-
   const result = new Map<number, BookingDiscountInfo>();
   for (const b of bookings) {
     const phone = normalizePhone(b.client.phone);
@@ -216,8 +209,7 @@ export async function discountInfoForBookings(
     }
     result.set(b.id, {
       firstVisit,
-      referredBy: referral?.referrerPhone ?? null,
-      referredByName: referral ? referrers.find((c) => c.phone === referral.referrerPhone)?.name ?? null : null,
+      hasReferral: !!referral,
       referrerBonuses,
       options: kinds
         .map((kind) => ({ kind, percent: VISIT_DISCOUNT_PERCENT[kind], label: VISIT_DISCOUNT_LABEL[kind] }))

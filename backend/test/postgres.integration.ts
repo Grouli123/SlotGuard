@@ -12,7 +12,7 @@ import { signAccessToken, signRefreshToken } from "../src/lib/jwt";
 import { registerNotifyHandlers } from "../src/lib/notify";
 import * as booking from "../src/services/slotBooking";
 import * as schedule from "../src/services/schedule";
-import { registerReferral } from "../src/lib/discounts";
+import { discountInfoForBookings, registerReferral } from "../src/lib/discounts";
 import { verifyCaptcha } from "../src/lib/captcha";
 import { spawnSync } from "node:child_process";
 
@@ -653,6 +653,11 @@ test("invitations, no sharing profiles across chat owners, monthly grant and dup
  const make=(i:number,slot:string)=>booking.createClientBooking({...params(91,slot,day),telegramId:undefined,
    channel:"max",maxId:String(i),referralCode:code!});
  const row=await make(91,"10:00");
+ const detail=await prisma.booking.findUniqueOrThrow({where:{id:row.id},include:{client:true}});
+ const badge=(await discountInfoForBookings([detail])).get(row.id)!;
+ assert.equal(badge.hasReferral,true);
+ assert.ok(!("referredBy" in badge) && !("referredByName" in badge));
+ assert.ok(!JSON.stringify(badge).includes(phone(6)));
  assert.equal((await prisma.referral.findUniqueOrThrow({where:{refereePhone:phone(91)}})).status,"pending");
  await booking.cancelBookingByExternalId({bookingId:row.id,externalId:"91",channel:"max"});
  const other=await make(92,"10:00");

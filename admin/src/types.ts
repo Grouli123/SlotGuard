@@ -70,8 +70,7 @@ export const VISIT_DISCOUNT_LABELS: Record<VisitDiscountKind, string> = {
 
 export interface BookingDiscountInfo {
   firstVisit: boolean;
-  referredBy: string | null;
-  referredByName: string | null;
+  hasReferral: boolean;
   referrerBonuses: number;
   /** Доступные скидки, самая выгодная первой. Пусто для курса (он уже со скидкой) и сеанса по курсу. */
   options: { kind: VisitDiscountKind; percent: number; label: string }[];

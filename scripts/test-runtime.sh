@@ -44,6 +44,36 @@ createdb shield_test
 export PGDATABASE=shield_test
 DATABASE_URL="postgresql://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/$PGDATABASE" ./node_modules/.bin/prisma migrate deploy >/dev/null
 psql -Xq -v ON_ERROR_STOP=1 -v apply_reviewed=1 -f ../ops/postgres/roles.sql
+if [[ ${2:-} == --privacy-restore ]]; then
+  psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO "PrivacyConfig"(id,reminders) VALUES (1,false) ON CONFLICT DO NOTHING;
+DO $$
+BEGIN
+ IF (SELECT count(*) FROM "LegalVersion") <> 5
+    OR (SELECT reminders FROM "PrivacyConfig" WHERE id=1) IS DISTINCT FROM false
+    OR NOT has_table_privilege('sg_runtime','"ConsentEvent"','INSERT')
+    OR has_table_privilege('sg_runtime','"ConsentEvent"','DELETE')
+ THEN RAISE EXCEPTION 'Preflight failed'; END IF;
+END $$;
+INSERT INTO "LegalVersion" (id,kind,revision,content,sha256,previous)
+VALUES ('test-2','consent','2','fixture',encode(sha256(convert_to('fixture','UTF8')),'hex'),'consent-1');
+SQL
+  pg_dump -Fc -f "$work/privacy.dump"
+  bash ../scripts/restore-check.sh "$work/privacy.dump"
+  createdb restored
+  pg_restore --no-owner --no-acl --exit-on-error --single-transaction -d restored "$work/privacy.dump"
+  psql -Xq -v ON_ERROR_STOP=1 -d restored <<'SQL'
+DO $$
+BEGIN
+ IF NOT EXISTS (SELECT FROM "LegalVersion" v JOIN "LegalVersion" old ON old.id=v.previous
+   WHERE v.id='test-2' AND old.id='consent-1' AND old.sha256=encode(sha256(convert_to(old.content,'UTF8')),'hex'))
+   OR (SELECT reminders FROM "PrivacyConfig" WHERE id=1) IS DISTINCT FROM false
+ THEN RAISE EXCEPTION 'Restored history mismatch'; END IF;
+END $$;
+SQL
+  echo 'OK rollout pause and restored linked editions'
+  exit 0
+fi
 if [[ ${2:-} == --cleanup-only ]]; then
   python3 -B ../scripts/verify_cleanup.py
   exit 0

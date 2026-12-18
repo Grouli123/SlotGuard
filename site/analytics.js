@@ -12,10 +12,10 @@
 window.slotGuardPolicy.then(function (policy) {
   "use strict";
 
-  if (!policy.analytics) return;
+
   var cfg = window.SITE_CONFIG || {};
   var COUNTER_ID = Number(cfg.metrikaId) || 0;
-  var STORAGE_KEY = "lavie-cookie-consent"; // "accepted" | "declined"
+  var STORAGE_KEY = "lavie-cookie-consent-v1"; // "accepted" | "declined"
   var loaded = false;
 
   function readConsent() {
@@ -28,7 +28,8 @@ window.slotGuardPolicy.then(function (policy) {
 
   // Официальный загрузчик Метрики, без inline-скрипта (CSP запрещает inline)
   function loadMetrika() {
-    if (loaded || !COUNTER_ID) return;
+    if (loaded || !COUNTER_ID || !policy.analytics || location.search || location.hash ||
+        !["/","/index.html"].includes(location.pathname) || document.referrer || readConsent()!=="accepted") return;
     loaded = true;
     window.ym = window.ym || function () { (window.ym.a = window.ym.a || []).push(arguments); };
     window.ym.l = Date.now();
@@ -37,9 +38,9 @@ window.slotGuardPolicy.then(function (policy) {
     script.src = "https://mc.yandex.ru/metrika/tag.js";
     document.head.appendChild(script);
     window.ym(COUNTER_ID, "init", {
-      clickmap: true,
-      trackLinks: true,
-      accurateTrackBounce: true,
+      clickmap: false,
+      trackLinks: false,
+      accurateTrackBounce: false,
       // Вебвизор выключен намеренно: он записывает ввод в форму записи (имя, телефон).
       webvisor: false,
     });
@@ -47,8 +48,9 @@ window.slotGuardPolicy.then(function (policy) {
 
   /** Отправить цель. Без согласия или без счётчика — ничего не делает. */
   function goal(name, params) {
-    if (!loaded || !window.ym) return;
-    window.ym(COUNTER_ID, "reachGoal", name, params || {});
+    if (!loaded || !window.ym || readConsent()!=="accepted" || location.search || location.hash ||
+        !["booking_open","booking_sent","course_booking","phone_click","route_click","map_open"].includes(name)) return;
+    window.ym(COUNTER_ID, "reachGoal", name);
   }
   window.siteGoal = goal;
 
@@ -65,7 +67,7 @@ window.slotGuardPolicy.then(function (policy) {
       'Подробнее — в <a href="privacy.html#cookies">Политике обработки персональных данных</a>.</p>' +
       '<div class="cookie-banner-actions">' +
       '<button type="button" class="btn btn-primary btn-sm" data-consent="accepted">Принять</button>' +
-      '<button type="button" class="btn btn-ghost btn-sm" data-consent="declined">Отказаться</button>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-consent="declined">Отклонить</button>' +
       "</div>";
     banner.addEventListener("click", function (e) {
       var value = e.target && e.target.getAttribute && e.target.getAttribute("data-consent");
@@ -75,12 +77,30 @@ window.slotGuardPolicy.then(function (policy) {
       banner.remove();
       if (value === "accepted") loadMetrika();
       // Отказ после согласия: счётчик уже работает на странице — перезагрузка его выключит
-      else if (wasLoaded) location.reload();
+      else {
+        purge();
+        if (wasLoaded) location.reload();
+      }
     });
-    document.body.appendChild(banner);
+    document.body.insertBefore(banner,document.querySelector("main"));
+    if (readConsent()) banner.scrollIntoView({block:"center"});
   }
 
-  if (!COUNTER_ID) return;
+  function purge(){
+    loaded=false;
+    document.cookie.split(";").forEach(function(pair){
+      var name=pair.trim().split("=")[0];
+      if(/^_ym_[a-z0-9_]+$/i.test(name))
+        ["","; Domain="+location.hostname,"; Domain=lavie-massage.ru"].forEach(function(domain){
+          document.cookie=name+"=; Max-Age=0; Path=/"+domain;
+        });
+    });
+    try { Object.keys(localStorage).filter(function(k){return /^_ym/.test(k)}).forEach(function(k){localStorage.removeItem(k)}); } catch(e){}
+  }
+  if (!policy.analytics || !COUNTER_ID) {purge();return;}
+  window.addEventListener("storage",function(e){
+    if(e.key===STORAGE_KEY && e.newValue!=="accepted"){purge(); location.reload();}
+  });
 
   if (readConsent() === "accepted") loadMetrika();
   else if (readConsent() !== "declined") showBanner();

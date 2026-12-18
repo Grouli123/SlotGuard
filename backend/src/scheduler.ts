@@ -1,3 +1,4 @@
+import {dailyReview} from "./services/privacy";
 import {safeError} from "./lib/processSafety";
 import { extendSchedules } from "./services/schedule";
 import cron from "node-cron";
@@ -6,6 +7,8 @@ import { autoCancelExpired } from "./services/slotBooking";
 import { sendTodayReminders } from "./lib/clientNotifications";
 
 export function startScheduler() {
+  const review=()=>dailyReview().catch(()=>safeError("privacy review"));
+  void review(); cron.schedule("10 4 * * *",review,{timezone:"Europe/Moscow"});
   const extend = () => extendSchedules().catch(err => safeError("scheduler"));
   void extend();
   cron.schedule("5 * * * *", extend);
@@ -40,5 +43,5 @@ export function startScheduler() {
     }
   });
 
-  console.log(`Visit reminder scheduler started (${config.reminderHoursBefore} h before, every ${reminderMinutes} min)`);
+  console.log("Visit reminder scheduler started");
 }

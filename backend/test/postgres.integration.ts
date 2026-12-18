@@ -168,7 +168,7 @@ test("SmartCaptcha response, CSRF, site proof and invalid fields", async (t) => 
     client_name: actor,
     client_phone: phone(5),
     captcha_token: "synthetic",
-    policy_accepted: true,
+    consent_version:"consent-1",policy_accepted: true,
   };
   assert.equal((await call("/bookings", "site", body)).status, 403);
   assert.equal((await call("/bookings", "site", { ...body, start_at: "invalid" }, token)).status, 400);
@@ -187,7 +187,7 @@ test("SmartCaptcha response, CSRF, site proof and invalid fields", async (t) => 
 test("bot API requires its own sender and checks the idempotency header", async () => {
   const data = {
     client_name:actor,client_phone:phone(5),start_at:time("10:00").toISOString(),
-    service_id:serviceId,policy_accepted:true
+    service_id:serviceId,consent_version:"consent-1",policy_accepted:true
   };
   const n=await prisma.booking.count();
   for(const [channel,fields] of [["max",{vk_id:"42"}],["vk",{max_id:"42"}],["max",{max_id:"0"}]] as const) {
@@ -446,7 +446,7 @@ test("notification adapters route to the originating channel only", async (t) =>
     });
     await notify.bookingConfirmed(row);
   }
-  assert.deepEqual(hosts, ["api.telegram.org", "api.vk.com", new URL(config.max.apiBaseUrl).hostname]);
+  assert.deepEqual(hosts, ["api.vk.com", new URL(config.max.apiBaseUrl).hostname]);
 });
 
 test("site submission limit applies to invalid synthetic submissions", async () => {

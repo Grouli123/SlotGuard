@@ -157,8 +157,8 @@ export async function createClientBooking(params: {
   maxId?: string;
   idempotencyKey?: string;
   policyAccepted?: boolean;
-  /** Телефон пригласившего по программе «Приведи друга» — регистрируется только для нового клиента. */
-  referrerPhone?: string;
+  /** Код пригласившего по программе «Приведи друга» — регистрируется только для нового клиента. */
+  referralCode?: string;
   /** 1 — разовый сеанс (по умолчанию), 5 или 10 — заявка на курс; запись — его первый сеанс. */
   courseSessions?: CourseSessions;
 }) {
@@ -166,7 +166,7 @@ export async function createClientBooking(params: {
   params = {
     ...params,
     clientPhone: normalizePhone(params.clientPhone),
-    referrerPhone: params.referrerPhone ? normalizePhone(params.referrerPhone) : undefined,
+
   };
   // Повтор того же запроса (двойной клик, ретрай сети) возвращает уже созданную запись — но
   // только автору: ключ мог быть угадан (раньше виджет строил его из услуги и времени), и без
@@ -227,26 +227,10 @@ export async function createClientBooking(params: {
         );
       }
 
-      let client = await tx.client.findFirst({ where: { phone: params.clientPhone } });
-      if (!client) {
-        client = await tx.client.create({
-          data: {
-            name: params.clientName,
-            phone: params.clientPhone,
-            // Before confirmation, ownership is limited to this booking via channelUserId.
-            policyAcceptedAt: params.policyAccepted ? new Date() : null,
-          },
-        });
-      } else if (params.policyAccepted && !client.policyAcceptedAt) {
-        client = await tx.client.update({
-          where: { id: client.id },
-          data: { policyAcceptedAt: new Date() },
-        });
-      }
-
-      if(params.policyAccepted)await tx.auditLog.create({data:{
-        entityType:"consent",entityId:client.id,action:"consent_recorded",actor:params.channel,
-        details:{revision:process.env.CONSENT_REVISION||"unverified",channel:params.channel}
+      // Never attach an unverified submission to another person's profile.
+      const client = await tx.client.create({data:{
+        name:params.clientName,phone:params.clientPhone,
+        policyAcceptedAt:params.policyAccepted ? new Date() : null
       }});
       const expiresAt = pendingExpiresAt(startAt);
 
@@ -277,24 +261,23 @@ export async function createClientBooking(params: {
         entityId: created.id,
         action: "created_pending",
         actor: `client:${params.channel}`,
-        details: { masterId, startAt, serviceId: params.serviceId, phone: params.clientPhone, courseSessions },
+        details: { masterId, startAt, serviceId: params.serviceId, courseSessions },
       });
 
+      if (params.policyAccepted) {
+        const version=await tx.legalVersion.findUniqueOrThrow({where:{id:"consent-1"}});
+        await tx.consentEvent.create({data:{clientId:client.id,bookingId:created.id,kind:"processing",
+          version:version.id,hash:version.sha256,channel:params.channel,status:"given",
+          action:params.channel==="site"?"checkbox_submit":"button_submit"}});
+      }
+      if(params.referralCode) {
+        const owner=await tx.client.findUnique({where:{inviteCode:params.referralCode},
+          include:{bookings:{where:{OR:[{status:"confirmed"},{visitedAt:{not:null}}]},take:1}}});
+        if(owner?.bookings.length) await registerReferral(owner.phone,params.clientPhone,tx);
+      }
       return created;
     });
-
-    // «Новый» клиент для «Приведи друга» — ещё ни разу не приходил; это проверяет registerReferral.
-    // Не «нет в базе»: у клиента могла быть отменённая заявка, а первого визита ещё не было.
-    let referral: ReferralResult | null = null;
-    if (params.referrerPhone) {
-      // Лучшее-старание: сама заявка уже создана, отказ в регистрации приглашения (лимит,
-      // клиент уже приходил) не должен откатывать бронирование — клиенту просто скажем почему.
-      referral = await registerReferral(params.referrerPhone, params.clientPhone).catch((err) => {
-        safeError("slotBooking");
-        return null;
-      });
-    }
-
+    const referral: ReferralResult | null = null;
     await notify.newPendingBooking(booking);
     return Object.assign(booking, { referral });
   } catch (err) {
@@ -532,7 +515,7 @@ export async function cancelBookingByClient(params: { bookingId: number; phone: 
       entityType: "booking",
       entityId: existing.id,
       action: "cancelled_by_client",
-      actor: `client:${params.phone}`,
+      actor: "client:site",
     });
 
     return updated;
@@ -565,7 +548,7 @@ export async function cancelBookingByExternalId(params: {
             ? existing.client.maxId
             : null;
     const createdFromThisChat = existing.channel === params.channel && existing.channelUserId === params.externalId;
-    if (!createdFromThisChat && (!ownerId || ownerId !== params.externalId)) {
+    if (!createdFromThisChat) {
       throw new HttpError(403, "Not the owner of this booking");
     }
     if (existing.status !== "pending_confirmation") {
@@ -581,7 +564,7 @@ export async function cancelBookingByExternalId(params: {
       entityType: "booking",
       entityId: existing.id,
       action: "cancelled_by_client",
-      actor: `client:${params.channel}:${params.externalId}`,
+      actor: `client:${params.channel}`,
     });
 
     return updated;
@@ -618,7 +601,7 @@ export async function listClientBookings(params: {
   return prisma.booking.findMany({
     where: {
       OR: [
-        ...(clients.length ? [{ clientId: { in: clients.map((c) => c.id) } }] : []),
+
         { channel: params.channel, channelUserId: params.externalId },
       ],
       ...(params.activeOnly ? { status: { in: ["pending_confirmation", "confirmed"] } } : {}),
@@ -635,7 +618,7 @@ export async function listClientCourses(params: { channel: Channel; externalId: 
   if (!clients.length) return [];
   const courses = await prisma.courseSubscription.findMany({
     where: {
-      clientPhone: { in: Array.from(new Set(clients.map((c) => normalizePhone(c.phone)))) },
+      sourceBookingId: { in:(await prisma.booking.findMany({where:{channel:params.channel,channelUserId:params.externalId},select:{id:true}})).map(b=>b.id) },
       status: "active",
       validUntil: { gte: new Date() },
     },
@@ -696,7 +679,7 @@ export async function manualBooking(params: {
       entityId: booking.id,
       action: "manual_booking",
       actor: params.actor,
-      details: { masterId, startAt, phone: params.clientPhone },
+      details: { masterId, startAt },
     });
 
     return booking;

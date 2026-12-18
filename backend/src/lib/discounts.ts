@@ -101,14 +101,16 @@ export const REFERRAL_RESULT_MESSAGES: Record<"ok" | Exclude<ReferralResult, { o
   ALREADY_REGISTERED: "Приглашение для вашего номера уже засчитано ранее.",
 };
 
-export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw: string): Promise<ReferralResult> {
+export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw: string, db?: Prisma.TransactionClient): Promise<ReferralResult> {
+  if (!db) return prisma.$transaction(tx=>registerReferral(referrerPhoneRaw,refereePhoneRaw,tx));
+  await db.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
   const referrerPhone = normalizePhone(referrerPhoneRaw);
   const refereePhone = normalizePhone(refereePhoneRaw);
   if (referrerPhone === refereePhone) return { ok: false, reason: "SELF" };
 
   // Пригласить может только настоящий клиент: есть подтверждённая запись или состоявшийся визит.
   // Иначе новичок впишет любой номер (выдуманный, свой второй) и получит 15% вместо 10%.
-  const referrerIsClient = await prisma.booking.count({
+  const referrerIsClient = await db.booking.count({
     where: {
       client: { phone: referrerPhone },
       OR: [{ visitedAt: { not: null } }, { status: "confirmed" }],
@@ -116,20 +118,20 @@ export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw
   });
   if (!referrerIsClient) return { ok: false, reason: "REFERRER_NOT_CLIENT" };
 
-  const visited = await prisma.booking.count({ where: { visitedAt: { not: null }, client: { phone: refereePhone } } });
+  const visited = await db.booking.count({ where: { visitedAt: { not: null }, client: { phone: refereePhone } } });
   if (visited > 0) return { ok: false, reason: "ALREADY_VISITED" };
 
-  const existingReferral = await prisma.referral.findUnique({ where: { refereePhone } });
+  const existingReferral = await db.referral.findUnique({ where: { refereePhone } });
   if (existingReferral) return { ok: false, reason: "ALREADY_REGISTERED" };
 
   const monthAgo = new Date();
   monthAgo.setMonth(monthAgo.getMonth() - 1);
-  const grantedThisMonth = await prisma.referral.count({
+  const grantedThisMonth = await db.referral.count({
     where: { referrerPhone, status: "granted", firstVisitAt: { gte: monthAgo } },
   });
   if (grantedThisMonth >= REFERRAL_MONTHLY_LIMIT) return { ok: false, reason: "LIMIT_REACHED" };
 
-  await prisma.referral.create({ data: { referrerPhone, refereePhone, status: "pending" } });
+  await db.referral.create({ data: { referrerPhone, refereePhone, status: "pending" } });
   return { ok: true };
 }
 
@@ -239,8 +241,14 @@ export async function applyVisitToReferrals(
   wasFirstVisit: boolean
 ): Promise<void> {
   const phone = normalizePhone(booking.client.phone);
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
   if (wasFirstVisit) {
-    await tx.referral.updateMany({
+    const pending=await tx.referral.findFirst({where:{refereePhone:phone,status:"pending"}});
+    const since=new Date(booking.visitedAt); since.setMonth(since.getMonth()-1);
+    if (pending && await tx.referral.count({where:{referrerPhone:pending.referrerPhone,status:"granted",
+        firstVisitAt:{gte:since}}})>=REFERRAL_MONTHLY_LIMIT)
+      await tx.privacyLog.create({data:{event:"invite_limit",counts:{booking:booking.id}}});
+    else await tx.referral.updateMany({
       where: { refereePhone: phone, status: "pending" },
       data: { status: "granted", firstVisitAt: booking.visitedAt, grantedByBookingId: booking.id },
     });

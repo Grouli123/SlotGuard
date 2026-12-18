@@ -74,6 +74,7 @@ interface ClientCourse {
 
 /** Кнопки постоянного меню — разделы сайта + записи клиента. Общие для Telegram, VK и MAX. */
 export const MENU = {
+  privacy:"🔐 Мои данные",
   book: "📅 Записаться",
   prices: "💆 Услуги и цены",
   promos: "🎁 Скидки и абонементы",
@@ -90,7 +91,7 @@ export const MENU_ROWS: MenuKey[][] = [
   ["book"],
   ["prices", "promos"],
   ["about", "faq"],
-  ["contacts"],
+  ["contacts","privacy"],
   ["active", "history"],
 ];
 
@@ -159,7 +160,7 @@ interface Session {
   consentGiven?: boolean;
   name?: string;
   phone?: string;
-  referrerPhone?: string;
+  referralCode?: string;
   lastBookingId?: number;
   lastBookingPhone?: string;
 }
@@ -312,6 +313,9 @@ export class BookingConversation {
 
   /** Один из справочных разделов меню. */
   async menuSection(key: MenuKey): Promise<ConversationReply[]> {
+    if (key === "privacy") return [{text:"Напоминания и данные этого диалога. Отзыв согласия — через мастера. Не присылайте диагнозы. https://lavie-massage.ru/privacy.html",
+      options:[{label:"Мой код",value:"privacy:code"},{label:"Отключить напоминания",value:"privacy:off"},
+        {label:"Разрешить напоминания",value:"privacy:on"},{label:"Запросить удаление",value:"privacy:delete"}],columns:1}];
     if (key === "book") return this.start();
     if (key === "active") return this.activeBookings();
     if (key === "history") return this.history();
@@ -729,13 +733,13 @@ export class BookingConversation {
    * (152-ФЗ: согласие оформляется отдельно от других документов, конкретно и информированно).
    */
   private consentReply(): ConversationReply {
-    const site = config.sitePublicUrl;
+    const site = config.sitePublicUrl || "https://lavie-massage.ru";
     const links = site
       ? `Текст согласия: ${site}/consent.html\nПолитика обработки персональных данных: ${site}/privacy.html\n\n`
       : "Тексты Согласия и Политики обработки персональных данных размещены на нашем сайте.\n\n";
     return {
       text:
-        "🔒 Для записи нам нужны ваше имя и номер телефона — только чтобы подтвердить запись и связаться с вами.\n\n" +
+        "Запись 18+. Не отправляйте медицинские сведения. Имя и телефон нужны для заявки и связи. Код приглашения необязателен. Правила: https://lavie-massage.ru/rules.html\n\n" +
         links +
         "Нажимая «Даю согласие», вы даёте согласие на обработку персональных данных на условиях, указанных в Согласии.",
       options: [
@@ -783,7 +787,7 @@ export class BookingConversation {
     this.session.step = "enter_referrer";
     return [
       {
-        text: `👯 Вас пригласил друг? Отправьте его телефон (необязательно) или «-», чтобы пропустить.\n${REFERRER_FIELD_HINT}`,
+        text: `👯 Вас пригласил друг? Введите код приглашения (необязательно) или «-», чтобы пропустить.\n${REFERRER_FIELD_HINT}`,
       },
     ];
   }
@@ -792,11 +796,11 @@ export class BookingConversation {
   async provideReferrerPhone(text: string): Promise<ConversationReply[]> {
     const trimmed = text.trim();
     if (!SKIP_WORDS.includes(trimmed.toLowerCase())) {
-      if (!isRussianPhone(trimmed)) {
+      if (!/^LAVI-[A-F0-9]{16}$/i.test(trimmed)) {
         return [{ text: `${BOOKING_MESSAGES.referrerIncomplete} Чтобы пропустить, отправьте «-».` }];
       }
-      if (normalizePhone(trimmed) === this.session.phone) return [{ text: BOOKING_MESSAGES.referrerIsSelf }];
-      this.session.referrerPhone = normalizePhone(trimmed);
+
+      this.session.referralCode = trimmed.toUpperCase();
     }
 
     this.session.step = "confirm";
@@ -817,7 +821,7 @@ export class BookingConversation {
         `🕒 Время: ${dateLabel(s.date!)} ${timeLabel(s.slot!.startAt)}\n` +
         `👤 Имя: ${s.name}\n` +
         `📱 Телефон: ${formatPhone(s.phone!)}\n` +
-        (s.referrerPhone ? `👯 Пригласил(а): ${formatPhone(s.referrerPhone)}\n` : "") +
+        (s.referralCode ? `👯 Пригласил(а): ${s.referralCode}\n` : "") +
         `\nОплата на месте, без предоплаты. Подтверждаете?`,
       options: [
         { label: "✅ Подтвердить", value: "yes" },
@@ -850,7 +854,7 @@ export class BookingConversation {
         start_at: s.slot!.startAt,
         client_name: s.name,
         client_phone: s.phone,
-        referrer_phone: s.referrerPhone,
+        consent_version:"consent-1",referral_code: s.referralCode,
         course_sessions: s.courseSessions && s.courseSessions > 1 ? s.courseSessions : undefined,
         policy_accepted: s.consentGiven === true,
         idempotency_key: (s.submissionId ??= randomUUID()),
@@ -977,6 +981,10 @@ export class BookingConversation {
    * клавиатуры остаются нажимаемыми и после того, как диалог ушёл дальше (особенно в VK).
    */
   async handleButton(value: string): Promise<ConversationReply[]> {
+    if(/^privacy:(code|on|off|delete)$/.test(value)){
+      const {chatPrivacy}=await import("./privacy");
+      return [{text:await chatPrivacy(this.channel,this.externalId,value.slice(8))}];
+    }
     if (value.startsWith("menu:")) return this.menuSection(value.slice(5) as MenuKey);
     if (value.startsWith("cancelb:")) return this.cancelBooking(Number(value.slice(8)));
     if (value.startsWith("abon:")) return this.buyAbonement(value);

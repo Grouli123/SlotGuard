@@ -2319,7 +2319,7 @@ body.modal-open {
 
 /* Плашка согласия на cookie (Яндекс Метрика) */
 .cookie-banner {
-  position: fixed;
+  position: static;
   left: 16px;
   right: 16px;
   bottom: 16px;

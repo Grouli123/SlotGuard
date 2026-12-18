@@ -195,12 +195,11 @@
 
       this.nameInput = el("input", { type: "text", placeholder: "Ваше имя", maxlength: "200" });
       this.phoneInput = el("input", { type: "tel", placeholder: "+7 (900) 000-00-00" });
-      // «Приведи друга» — как в ботах: необязательный телефон того, кто пригласил
-      this.referrerInput = el("input", { type: "tel", placeholder: "+7 (900) 000-00-00" });
+      this.referrerInput = el("input", { type:"text", maxlength:"21", placeholder:"Введите код приглашения", autocomplete:"off" });
       // Ловушка для ботов: поле невидимо и недоступно с клавиатуры, люди его не заполняют
       this.honeypotInput = el("input", { type: "text", name: "website", tabindex: "-1", autocomplete: "off", "aria-hidden": "true" });
       attachPhoneMask(this.phoneInput);
-      attachPhoneMask(this.referrerInput);
+
 
       // Согласие на обработку персональных данных — отдельным документом и отдельной
       // галочкой, которая не стоит заранее (152-ФЗ). Политика — ссылкой для ознакомления.
@@ -210,7 +209,7 @@
         el("a", { href: this.consentUrl, target: "_blank", rel: "noopener", text: "согласие на обработку персональных данных" }),
       ]);
       const policyNote = el("p", { class: "sg-policy-note" }, [
-        document.createTextNode("Как мы обрабатываем и защищаем данные — в "),
+        document.createTextNode("Запись для взрослых 18+. Не передавайте медицинские сведения. Как мы обрабатываем и защищаем данные — в "),
         el("a", { href: this.privacyUrl, target: "_blank", rel: "noopener", text: "Политике обработки персональных данных" }),
         document.createTextNode("."),
       ]);
@@ -227,11 +226,11 @@
           el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Имя")]), this.nameInput]),
           el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Телефон")]), this.phoneInput]),
           el("div", { class: "sg-field" }, [
-            el("label", {}, [document.createTextNode("Вас пригласил друг? Его телефон (необязательно)")]),
+            el("label", {}, [document.createTextNode("Вас пригласил друг? Код приглашения (необязательно)")]),
             this.referrerInput,
             el("p", {
               class: "sg-field-hint",
-              text: "Для новых клиентов: скидка 15% на первый визит вместо 10%, а другу — бонус 15%.",
+              text: "Свой код после подтверждения записи можно узнать у мастера или в VK и MAX. Для новых клиентов: скидка 15% на первый визит вместо 10%, а другу — бонус 15%.",
             }),
           ]),
           el("div", { class: "sg-hp", "aria-hidden": "true" }, [this.honeypotInput]),
@@ -346,7 +345,7 @@
           `Сейчас выберите время первого сеанса — остальные ${this.courseSessions - 1} мастер согласует с вами. ` +
           `Курс действует ${course.validityMonths} мес., оплата на месте при первом визите. ` +
           "Курс уже со скидкой, поэтому скидки первого визита и «Приведи друга» к нему не добавляются " +
-          "(если вас пригласил друг — укажите его телефон, свой бонус он получит).";
+          "(если вас пригласил друг — укажите его код, свой бонус он получит).";
         this.courseNote.classList.remove("sg-hidden");
       } else {
         this.courseNote.classList.add("sg-hidden");
@@ -459,14 +458,9 @@
       if (!this.nameInput.value.trim()) return this.showMessage("Укажите имя.", "error");
       const clientPhone = fullPhone(this.phoneInput);
       if (!clientPhone) return this.showMessage("Укажите номер телефона полностью: +7 и 10 цифр.", "error");
-      const referrerTyped = phoneDigits(this.referrerInput.value).length > 0;
-      const referrer = fullPhone(this.referrerInput);
-      if (referrerTyped && !referrer) {
-        return this.showMessage("Номер друга введён не полностью — допишите его или очистите поле.", "error");
-      }
-      if (referrer && referrer === clientPhone) {
-        return this.showMessage("В поле «Вас пригласил друг?» нужен номер друга, а не ваш.", "error");
-      }
+      const referrer = this.referrerInput.value.trim().toUpperCase();
+      if (referrer && !/^LAVI-[A-F0-9]{16}$/.test(referrer))
+        return this.showMessage("Проверьте код приглашения. Можно оставить поле пустым.", "error");
       if (!this.consentCheckbox.checked) {
         return this.showMessage("Необходимо согласие на обработку персональных данных.", "error");
       }
@@ -486,7 +480,7 @@
             start_at: this.selectedSlot.startAt,
             client_name: this.nameInput.value.trim(),
             client_phone: clientPhone,
-            referrer_phone: referrer || undefined,
+            consent_version:"consent-1", referral_code: referrer || undefined,
             policy_accepted: true,
             captcha_token: this.captchaToken || undefined,
             idempotency_key: this.idempotencyKey || newIdempotencyKey(),

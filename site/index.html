@@ -11,7 +11,7 @@
     frame-ancestors (запрет встраивать сайт в чужие фреймы) задаётся заголовком веб-сервера — см. docs/SECURITY.md.
   -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://smartcaptcha.yandexcloud.net https://mc.yandex.ru https://mc.yandex.com https://yastatic.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://mc.yandex.ru https://mc.yandex.com; connect-src 'self' http://localhost:3000 https://smartcaptcha.yandexcloud.net https://mc.yandex.ru https://mc.yandex.com; frame-src https://yandex.ru https://smartcaptcha.yandexcloud.net blob: https://mc.yandex.ru https://mc.yandex.com; child-src blob: https://mc.yandex.ru https://mc.yandex.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
-  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta name="referrer" content="no-referrer" />
   <title>Массаж в Арзамасе — Ла Ви | классический, антицеллюлитный, лимфодренажный и LPG-массаж</title>
   <meta name="description" content="Массаж в Арзамасе: массаж спины, общий массаж, антицеллюлитный и лимфодренажный массаж, LPG-массаж. Онлайн-запись, честные цены, абонементы со скидкой до 15%." />
   <meta property="og:title" content="Массаж в Арзамасе — Ла Ви" />
@@ -153,7 +153,7 @@
           <div class="promo-card reveal">
             <div class="promo-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="9" cy="8" r="3.5" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M17 4.5a3.5 3.5 0 0 1 0 7M18.5 14.3c2 .7 3 2.6 3 5.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></div>
             <h3>«Приведи друга»</h3>
-            <p>Вам — 15% на следующий визит, другу — 15% на первый визит (вместо обычных 10% для новых клиентов). Другу достаточно при записи указать ваш номер телефона; ваш бонус начисляется, когда друг придёт.</p>
+            <p>Вам — 15% на следующий визит, другу — 15% на первый визит (вместо обычных 10% для новых клиентов). Другу достаточно при записи ввести ваш код из VK, MAX или от мастера; ваш бонус начисляется, когда друг придёт.</p>
           </div>
           <div class="promo-card reveal">
             <div class="promo-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3ZM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></div>
@@ -198,7 +198,7 @@
           <div class="benefit-card reveal">
             <div class="benefit-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-3.5 7-9V6l-7-3-7 3v6c0 5.5 7 9 7 9Z"/><path d="m9 12 2.1 2.1L15.2 10"/></svg></div>
             <h3>Конфиденциальность</h3>
-            <p>Ваши данные защищены и используются только для подтверждения записи.</p>
+            <p>Как мы работаем с данными, описано в политике конфиденциальности.</p>
           </div>
         </div>
 
@@ -384,6 +384,7 @@
         </div>
       </div>
     </section>
+  <section id="reviews" class="section container" hidden><h2>Отзывы</h2></section>
   </main>
 
   <footer class="site-footer">
@@ -431,6 +432,7 @@
         <span>© 2026 Массажный кабинет «Ла Ви»</span>
         <span class="footer-docs">
           <a href="privacy.html">Политика обработки персональных данных</a>
+          <a href="rules.html">Правила записи · 18+</a> <a href="memo.html">Памятка перед визитом</a> <a href="cookies.html">Cookie</a>
           <a href="consent.html">Согласие на обработку персональных данных</a>
           <a href="#" data-cookie-settings hidden>Настройки cookie</a>
         </span>

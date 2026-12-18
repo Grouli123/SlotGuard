@@ -4,7 +4,7 @@ import http from "http";
 import { createApp } from "./app";
 import { assertSecureConfig, config } from "./config";
 import { installProcessSafetyNet } from "./lib/processSafety";
-import { startAdminBot } from "./bots/adminBot";
+
 import { registerClientNotifications } from "./lib/clientNotifications";
 import { startScheduler } from "./scheduler";
 
@@ -26,10 +26,7 @@ server.listen(config.port, config.host, () => {
   console.log(`SlotGuard backend listening on ${config.host}:${config.port}`);
 });
 
-// Служебный Telegram-бот (админ-панель) остаётся в процессе ядра: он вызывает сервисный
-// слой напрямую (без HTTP) и подписан на внутренние notify-события о новых заявках.
-// Клиентский Telegram-бот вынесен в отдельный процесс — см. clientBotRunner.ts.
-startAdminBot();
+// Telegram is a separate, information-only process.
 startGuard();
 startWebhookWorker();
 // Проактивные уведомления клиенту (подтверждено/отклонено/авто-отменено) — отдельная

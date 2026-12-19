@@ -651,3 +651,7 @@ input[type=checkbox],input[type=radio] {accent-color:var(--primary)}
 .pd button:disabled{background:#473e33;color:#d4c6b1;cursor:default}
 .pd-tabs button{flex:1 1 auto}
 .pd summary{min-height:36px}
+
+.pd-invite{margin-top:16px;padding:18px;border:1px solid #987248;border-radius:16px;color:#ffe1a0;overflow-wrap:anywhere}
+.pd-invite strong,.pd-invite b{user-select:all;letter-spacing:.03em}
+.pd-invite button,.pd .pd-tabs button{max-width:100%;white-space:normal;overflow-wrap:anywhere}

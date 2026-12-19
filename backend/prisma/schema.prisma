@@ -167,6 +167,7 @@ model Booking {
   cancelReason    String?     @map("cancel_reason")
   expiresAt       DateTime?   @map("expires_at")
   idempotencyKey  String?     @unique @map("idempotency_key")
+  inviteResult String?
   reminderSentAt  DateTime?   @map("reminder_sent_at")
   // Заявка на курс: 1 — разовый сеанс, 5 или 10 — курс со скидкой (см. lib/discounts.ts).
   // Время записи — первый сеанс курса, остальные мастер согласует с клиентом.
@@ -193,6 +194,8 @@ model Booking {
 
 model Client {
   inviteCode String? @unique
+  access ReferralAccess? @relation("access")
+  linked ReferralAccess[] @relation("linked")
   erasedAt DateTime?
   id         Int      @id @default(autoincrement())
   name       String
@@ -459,4 +462,15 @@ model VisitNotice {
 
 model ReminderStop {
   key String @id
+}
+
+model ReferralAccess {
+  clientId Int @id
+  ownerId Int
+  ticketHash String? @unique
+  expires DateTime?
+  verifiedAt DateTime @default(now())
+  client Client @relation("access",fields:[clientId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+  owner Client @relation("linked",fields:[ownerId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  @@index([ownerId])
 }

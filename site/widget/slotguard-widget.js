@@ -178,6 +178,7 @@
 
       this.serviceSelect = el("select", {}, []);
       this.serviceSelect.addEventListener("change", () => {
+        document.dispatchEvent(new Event("site:service"));
         this.renderCourseOptions();
         this.loadSlots();
       });
@@ -418,6 +419,7 @@
 
     selectSlot(slot, btn) {
       this.selectedSlot = slot;
+      document.dispatchEvent(new Event("site:slot"));
       this.idempotencyKey = newIdempotencyKey();
       Array.from(this.slotsContainer.children).forEach((c) => c.classList.remove("sg-selected"));
       btn.classList.add("sg-selected");
@@ -432,26 +434,32 @@
     // Загрузка только при разрешении сервера.
     maybeRenderCaptcha() {
       if (!this.captchaSiteKey || this.captchaWidgetId !== null) return;
-      let attempts=0;
-      const renderWhenReady = () => {
-        if(this.captchaWidgetId!==null)return;
-        if (++attempts>60) return this.showMessage("Проверка не загрузилась. Обновите страницу или позвоните мастеру.", "error");
-        if (!window.smartCaptcha) return setTimeout(renderWhenReady, 200);
-        this.captchaWidgetId = window.smartCaptcha.render(this.captchaContainer, {
-          sitekey: this.captchaSiteKey,
-          hl: "ru",
-          callback: (token) => { this.captchaToken = token; },
-        });
+      const frame=document.createElement("iframe");
+      this.captchaWidgetId=frame;
+      frame.title="Проверка SmartCaptcha";
+      frame.sandbox="allow-scripts allow-forms";
+      frame.referrerPolicy="no-referrer";
+      frame.style.cssText="width:100%;height:110px;border:0";
+      const listen=(e)=>{
+        if(this.captchaWidgetId!==frame || e.source!==frame.contentWindow || e.origin!=="null")return;
+        if(e.data==="ready"){
+          this.captchaToken="";
+          frame.contentWindow.postMessage({sitekey:this.captchaSiteKey},"*");
+        }
+        if(e.data==="challenge")frame.style.height="480px";
+        if(e.data==="compact")frame.style.height="110px";
+        if(typeof e.data?.token==="string")this.captchaToken=e.data.token;
+        if(e.data==="failed")this.showMessage("Проверка не загрузилась. Обновите страницу или позвоните мастеру.", "error");
       };
-      if (!document.getElementById("sg-captcha-script")) {
-        const script = document.createElement("script");
-        script.id = "sg-captcha-script";
-        script.src = "https://smartcaptcha.yandexcloud.net/captcha.js";
-        script.async = true;
-        script.defer = true;
-        document.head.appendChild(script);
-      }
-      renderWhenReady();
+      this.resetCaptcha=()=>{
+        window.removeEventListener("message",listen);
+        frame.remove();
+        this.captchaWidgetId=null;
+        this.captchaToken="";
+      };
+      window.addEventListener("message",listen);
+      frame.src="/captcha-frame.html";
+      this.captchaContainer.replaceChildren(frame);
     }
 
     async submit() {
@@ -492,6 +500,10 @@
           },
         });
 
+        if (!Number.isInteger(booking.id) || booking.id<=0) throw new Error("Invalid booking response");
+        this.resetCaptcha?.();
+        this.referrerInput.value="";
+        this.root.querySelector(".invite-prefill")?.remove();
         // Для аналитики сайта (Яндекс Метрика и т.п.) — виджет сам ничего никуда не отправляет
         this.root.dispatchEvent(new CustomEvent("slotguard:booked", {
           bubbles: true,
@@ -513,6 +525,7 @@
         this.idempotencyKey = null;
         this.loadSlots();
       } catch (err) {
+        if(this.captchaWidgetId){this.resetCaptcha();this.maybeRenderCaptcha();}
         if (err.code === "SLOT_TAKEN" || err.code === "OUTSIDE_AVAILABILITY") {
           this.showMessage("Это время только что заняли. Выберите другое.", "error");
           this.loadSlots();
@@ -521,7 +534,7 @@
           this.loadSlots();
         } else if (err.code === "TOO_MANY_PENDING") {
           this.showMessage("У вас уже есть неподтверждённые заявки. Дождитесь звонка мастера.", "error");
-        } else if (["INVALID_PHONE", "INVALID_REFERRER_PHONE", "BLOCKED", "TOO_MANY_BOOKINGS", "BOT_DETECTED"].includes(err.code)) {
+        } else if (["INVALID_PHONE", "BLOCKED", "TOO_MANY_BOOKINGS", "BOT_DETECTED"].includes(err.code)) {
           this.showMessage(err.message, "error");
         } else if (err.code === "CAPTCHA_FAILED") {
           this.showMessage("Подтвердите, что вы не робот, и отправьте заявку ещё раз.", "error");

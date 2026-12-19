@@ -26,12 +26,20 @@ INSERT INTO clients(name,phone,policy_accepted_at) VALUES ('fixture','synthetic'
 INSERT INTO referrals(referrer_phone,referee_phone,status) VALUES ('fixture','synthetic','pending');
 SQL
     fi
+    if [[ $migration == *20261219000100_invites/* ]]; then
+      psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
+UPDATE clients SET "inviteCode"='LAVI-0011223344556677' WHERE phone='fixture';
+UPDATE referrals SET status='granted', first_visit_at=NOW() WHERE referrer_phone='fixture';
+SQL
+    fi
     psql -Xq -v ON_ERROR_STOP=1 -f "$migration" >/dev/null
   done
   psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 BEGIN
- IF (SELECT count(*) FROM clients)<>2 OR (SELECT count(*) FROM referrals)<>1 OR
+ IF NOT EXISTS (SELECT FROM clients WHERE "inviteCode"='LAVI-0011223344556677') OR
+    NOT EXISTS (SELECT FROM referrals WHERE status='granted' AND bonus_used_at IS NULL) OR
+    (SELECT count(*) FROM clients)<>2 OR (SELECT count(*) FROM referrals)<>1 OR
     (SELECT count(*) FROM "ConsentEvent")<>1 OR NOT EXISTS
     (SELECT FROM "ConsentEvent" WHERE status='legacy' AND version IS NULL AND hash IS NULL AND at=TIMESTAMP '2026-01-01')
  THEN RAISE EXCEPTION 'Legacy transition failed'; END IF;
@@ -49,12 +57,15 @@ if [[ ${2:-} == --privacy-restore ]]; then
 INSERT INTO "PrivacyConfig"(id,reminders) VALUES (1,false) ON CONFLICT DO NOTHING;
 DO $$
 BEGIN
- IF (SELECT count(*) FROM "LegalVersion") <> 5
+ IF (SELECT count(*) FROM "LegalVersion") <> 8
     OR (SELECT reminders FROM "PrivacyConfig" WHERE id=1) IS DISTINCT FROM false
     OR NOT has_table_privilege('sg_runtime','"ConsentEvent"','INSERT')
     OR has_table_privilege('sg_runtime','"ConsentEvent"','DELETE')
  THEN RAISE EXCEPTION 'Preflight failed'; END IF;
 END $$;
+INSERT INTO clients(name,phone,"inviteCode") VALUES ('Demo','demo','LAVI-AABBCCDDEEFF0011');
+INSERT INTO "ReferralAccess"("ownerId","clientId") SELECT id,id FROM clients WHERE phone='demo';
+INSERT INTO referrals(referrer_phone,referee_phone,status,first_visit_at) VALUES ('demo','second','granted',NOW());
 INSERT INTO "LegalVersion" (id,kind,revision,content,sha256,previous)
 VALUES ('test-2','consent','2','fixture',encode(sha256(convert_to('fixture','UTF8')),'hex'),'consent-1');
 SQL
@@ -65,7 +76,9 @@ SQL
   psql -Xq -v ON_ERROR_STOP=1 -d restored <<'SQL'
 DO $$
 BEGIN
- IF NOT EXISTS (SELECT FROM "LegalVersion" v JOIN "LegalVersion" old ON old.id=v.previous
+ IF NOT EXISTS (SELECT FROM "ReferralAccess" a JOIN clients c ON c.id=a."ownerId" JOIN referrals r ON r.referrer_phone=c.phone
+   WHERE c."inviteCode"='LAVI-AABBCCDDEEFF0011' AND r.status='granted' AND r.bonus_used_at IS NULL)
+ OR NOT EXISTS (SELECT FROM "LegalVersion" v JOIN "LegalVersion" old ON old.id=v.previous
    WHERE v.id='test-2' AND old.id='consent-1' AND old.sha256=encode(sha256(convert_to(old.content,'UTF8')),'hex'))
    OR (SELECT reminders FROM "PrivacyConfig" WHERE id=1) IS DISTINCT FROM false
  THEN RAISE EXCEPTION 'Restored history mismatch'; END IF;

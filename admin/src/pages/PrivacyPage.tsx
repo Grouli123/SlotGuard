@@ -10,7 +10,10 @@ type Review = Item & {
   status: string;
   evidence: string;
 };
+type Totals = { invited:number; visits:number; granted:number; used:number; available:number; pending:number };
+type Invitation = Totals & { code:string; ticket?:string; invitationPending:boolean; clientId:number };
 type Data = {
+  referrals?:Totals;
   total: number;
   given: number;
   withdrawn: number;
@@ -20,7 +23,7 @@ type Data = {
   captcha: boolean;
   vk: boolean;
   max: boolean;
-  policy: { browserRestricted: boolean };
+  policy: { browserRestricted: boolean; metrikaApproved?:boolean };
   backup: { state: string };
   clients: (Item & { phone: string; createdAt: string })[];
   history: (Item & {
@@ -127,8 +130,20 @@ export function PrivacyPage() {
   const [preview, show] = useState<Record<string, unknown>>(),
     [edit, select] = useState<Review>();
   const clientId = Number(client);
+  const [invitation,setInvitation]=useState<Invitation>();
+  useEffect(()=>{
+    if(!invitation)return;
+    const timeout=setTimeout(()=>setInvitation(undefined),120000);
+    return ()=>clearTimeout(timeout);
+  },[invitation]);
+  function issue(action:string){
+    const confirmText=action==="revoke"?"Отозвать доступ карточки и разовый ключ?":
+    "Проверены личность, принадлежность номера, всех бонусов по нему и выбранного диалога? Доступ к коду и суммарным бонусам получит этот клиент. Если номер общий или передан другому человеку, отмените действие.";
+    if(confirm("Карточка №"+clientId+". "+confirmText))void run("code",{clientId,verified:true,action});
+  }
   async function run(action = "overview", body: object = {}) {
     if (busy) return;
+    setInvitation(undefined);
     lock(true);
     say("");
     show(undefined);
@@ -140,7 +155,9 @@ export function PrivacyPage() {
           return;
         }
         if (action === "code") {
-          say(String(r.code || "Нужна подтверждённая запись или визит"));
+          if(r.revoked)say("Доступ карточки отозван");
+          else if(!r.code)say("Нужна подтверждённая запись или визит");
+          else setInvitation({...r,clientId} as Invitation);
           return;
         }
         say("Сохранено");
@@ -173,7 +190,7 @@ export function PrivacyPage() {
         min="1"
         value={client}
         onChange={(e) => {
-          setClient(e.target.value);
+          setInvitation(undefined);setClient(e.target.value);
           show(undefined);
           say("");
         }}
@@ -209,7 +226,7 @@ export function PrivacyPage() {
             key={t}
             aria-pressed={i === tab}
             onClick={() => {
-              setTab(i);
+              setInvitation(undefined);setTab(i);
               say("");
               show(undefined);
             }}
@@ -279,17 +296,22 @@ export function PrivacyPage() {
                 </p>
               </article>
               <article>
-                <h2>Приглашение</h2>
-                <p>Выдавайте код только владельцу подтверждённой заявки.</p>
-                <button
-                  disabled={!clientId || busy}
-                  onClick={() =>
-                    confirm("Личность владельца карточки №" + clientId + " проверена?") &&
-                    run("code", { clientId, verified: true })
-                  }
-                >
-                  Получить код
-                </button>
+                <h2>Приведи друга</h2>
+                {d.referrals && <p>По всей студии · приглашений {d.referrals.invited} · первых визитов {d.referrals.visits} · начислено {d.referrals.granted} · использовано {d.referrals.used}</p>}
+                <p>Выберите проверенную карточку. Разовый ключ выдавайте лично. Ссылка для друга содержит только код приглашения.</p>
+                <div className="pd-tabs">
+                  <button disabled={!clientId||busy} onClick={()=>issue("show")}>Получить код</button>
+                  <button disabled={!clientId||busy} onClick={()=>issue("ticket")}>Выдать ключ для сайта</button>
+                  <button disabled={!clientId||busy} onClick={()=>issue("revoke")}>Отозвать доступ</button>
+                </div>
+                {invitation&&invitation.clientId===clientId&&<div className="pd-invite">
+                  <b>Карточка №{clientId} · {invitation.code}</b>
+                  {invitation.invitationPending&&<p>Принято приглашение на первый визит. Проверьте ограничения курса.</p>}
+                  <p>Доступно {invitation.available} · ждут визита {invitation.pending} · начислено {invitation.granted} · использовано {invitation.used}</p>
+                  <button onClick={async()=>{try{await navigator.clipboard.writeText("Приглашаю в студию массажа «Ла Ви»! Скидка 15% на первый визит по условиям программы. https://lavie-massage.ru/#invite="+invitation.code);say("Приглашение скопировано");}catch{say("Скопируйте код вручную");}}}>Копировать приглашение</button>
+                  {invitation.ticket&&<p>Ключ на 10 минут, только для клиента<br/><strong>{invitation.ticket}</strong></p>}
+                  <button onClick={()=>setInvitation(undefined)}>Скрыть</button>
+                </div>}
               </article>
               <article>
                 <h2>Напомнить вручную · ближайшие сутки</h2>
@@ -516,7 +538,7 @@ export function PrivacyPage() {
               <article>
                 <h2>Интеграции</h2>
                 <p>
-                  Метрика · {d.policy.browserRestricted ? "заблокирована" : "определяется на сайте"} · Реклама
+                  Метрика · {d.policy.metrikaApproved ? "разрешена сервером, проверьте счётчик и согласие" : "выключена сервером"} · Реклама
                   выключена · Telegram только справочный, административная отправка отключена.
                 </p>
                 <p>

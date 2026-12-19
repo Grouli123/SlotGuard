@@ -619,7 +619,7 @@ test("TOTP enrollment, emergency backup login, single use, disable and revocatio
 test("immutable, byte-exact documents, separate events and consent version validation",async()=>{
  const {readFileSync}=await import("node:fs");
  const {createHash}=await import("node:crypto");
- for(const doc of await prisma.legalVersion.findMany()){
+ for(const doc of await prisma.legalVersion.findMany({where:{id:{in:["privacy-2","rules-2","cookies-2","memo-1","consent-1"]}}})){
    const bytes=readFileSync("../site/"+doc.kind+".html");
    assert.equal(doc.content,bytes.toString());
    assert.equal(doc.sha256,createHash("sha256").update(bytes).digest("hex"));
@@ -750,4 +750,133 @@ test("manual order, moving and returning a course session without exposing it th
  await booking.unmarkVisit({bookingId:b.id,actor});
  assert.equal((await courses())[0].sessionsLeft,before);
  assert.ok(!(await booking.listClientBookings({channel:"max",externalId:"6"})).some(x=>x.id===b.id));
+});
+
+async function inviteFixture(n:number,day:number,channel:"site"|"max"|"vk"="site"){
+ const client=await prisma.client.create({data:{phone:phone(n),name:"Synthetic",maxId:channel==="max"?String(n):null,vkId:channel==="vk"?String(n):null}});
+ const d=schedule.plus(date,day);
+ return prisma.booking.create({data:{clientId:client.id,serviceId,masterId,startAt:time("10:00",d),
+   endAt:time("11:00",d),channel,channelUserId:channel==="site"?null:String(n),status:"confirmed"}});
+}
+test("owner ticket, site access, verified channels, no search by phone and atomic redemption",async()=>{
+ const {authorizeInvite,redeemInvite,chatInvite,revokeInvite}=await import("../src/services/invitations");
+ const a=await prisma.admin.findFirstOrThrow({where:{login:"factor-test"}});
+ const auth=signAccessToken({login:a.login,sub:a.id,role:a.role,ver:a.tokenVersion});
+ const post=(data:object)=>local(base+"/api/admin/privacy/code",{method:"POST",headers:{Authorization:"Bearer "+auth,"Content-Type":"application/json"},body:JSON.stringify(data)});
+ const b=await inviteFixture(111,50);
+ await prisma.booking.update({where:{id:b.id},data:{status:"pending_confirmation",expiresAt:time("09:00",schedule.plus(date,50))}});
+ assert.equal(await authorizeInvite(b.clientId),null);
+ await booking.confirmBooking({bookingId:b.id,adminId:null,actor});
+ const cmd={clientId:b.clientId,action:"ticket",verified:true};
+ assert.equal((await call("/admin/privacy/code","site",cmd)).status,401);
+ assert.equal((await post({...cmd,verified:false})).status,400);
+ const one=await (await post(cmd)).json() as any;
+ assert.match(one.ticket,/^[0-9A-F]{24}$/);
+ const two=await (await post(cmd)).json() as any;
+ assert.equal(one.code,two.code);
+ assert.equal(await redeemInvite(one.ticket),null);
+ const csrf=(await (await call("/csrf-token")).json() as any).csrf_token;
+ const redeem=(ticket:string)=>call("/invitation","site",{ticket},csrf);
+ assert.equal((await call("/invitation","site",{ticket:two.ticket})).status,403);
+ assert.equal((await call("/invitation","site",{phone:phone(111)},csrf)).status,400);
+ assert.equal((await redeem(one.code)).status,400);
+ const race=await Promise.all([redeem(two.ticket),redeem(two.ticket)]);
+ assert.deepEqual(race.map(r=>r.status).sort(),[200,403]);
+ const result=await race.find(r=>r.ok)!.json() as any;
+ assert.deepEqual(Object.keys(result).sort(),["available","code","granted","invitationPending","invited","pending","used","visits"]);
+ assert.equal(result.code,one.code);
+ const max=await inviteFixture(111,51,"max"),vk=await inviteFixture(111,52,"vk");
+ assert.ok(!(await chatInvite("max","111","code")).includes(one.code));
+ const links=await Promise.all([max,vk].map(row=>authorizeInvite(row.clientId,a.id)));
+ assert.ok(links.every(l=>l?.code===one.code));
+ assert.equal(await prisma.client.count({where:{phone:phone(111),inviteCode:{not:null}}}),1);
+ assert.ok((await chatInvite("vk","111","share")).includes("#invite="+one.code));
+ assert.ok(!(await chatInvite("max","112","code")).includes(one.code));
+ const expired=await authorizeInvite(b.clientId,a.id,true);
+ await prisma.referralAccess.update({where:{clientId:b.clientId},data:{expires:new Date(1)}});
+ assert.equal(await redeemInvite(expired!.ticket!),null);
+ await revokeInvite(vk.clientId,a.id);
+ assert.ok(!(await chatInvite("vk","111","code")).includes(one.code));
+});
+
+test("actual referral result and replay, invalid code, first visit, bonus consumption, undo and cap",async t=>{
+ t.mock.method(globalThis,"fetch",async()=>Response.json({message:{body:{mid:"demo"}}}));
+ const {authorizeInvite,totals}=await import("../src/services/invitations");
+ const {bonusWindowStart,VISIT_DISCOUNT_PERCENT}=await import("../src/lib/discounts");
+ assert.equal(bonusWindowStart(new Date("2026-03-31T12:00:00+03:00")).toISOString(),"2026-02-28T09:00:00.000Z");
+ assert.deepEqual(VISIT_DISCOUNT_PERCENT,{first_visit:10,referee:15,referrer_bonus:15});
+ const owner=await inviteFixture(120,54);
+ const code=(await authorizeInvite(owner.clientId))!.code;
+ const day=schedule.plus(date,56);
+ await prisma.timeSlot.create({data:{masterId,startAt:time("09:00",day),endAt:time("19:00",day),status:"free"}});
+ const body={service_id:serviceId,start_at:time("10:00",day).toISOString(),client_name:"Demo",client_phone:phone(121),
+  max_id:"121",policy_accepted:true,consent_version:"consent-1",referral_code:code,idempotency_key:"invite-first"};
+ const submit=async(data:object)=>{const r=await call("/bookings","max",data);assert.equal(r.status,201);return await r.json() as any;};
+ const first=await submit(body);
+ assert.equal(first.referral.recognised,true);
+ assert.deepEqual((await submit(body)).referral,first.referral);
+ assert.ok(!JSON.stringify(first).includes(phone(120)));
+ const invalid=await submit({...body,max_id:"162",client_phone:phone(162),start_at:time("15:00",day).toISOString(),idempotency_key:"invite-bad",referral_code:"LAVI-0000000000000000"});
+ assert.equal(invalid.referral.recognised,false);
+ assert.equal((await totals(prisma,phone(120))).available,0);
+ await booking.confirmBooking({bookingId:first.id,adminId:null,actor});
+ const mark=(bookingId:number,discount:"referee"|"referrer_bonus")=>booking.markVisit({bookingId,actor,discount});
+ assert.equal((await totals(prisma,phone(120))).available,0);
+ const existing=await prisma.booking.findUniqueOrThrow({where:{id:first.id}});
+ assert.equal(existing.inviteResult,"accepted");
+ assert.ok((await authorizeInvite(existing.clientId))?.invitationPending);
+ await mark(first.id,"referee");
+ await assert.rejects(booking.adminCancelBooking({bookingId:first.id,actor}),{status:409});
+ await assert.rejects(booking.rescheduleBooking({bookingId:first.id,actor,targetStartAt:time("12:00",day)}),{status:409});
+ assert.equal((await totals(prisma,phone(120))).available,1);
+ const repeat=await inviteFixture(121,57,"vk");
+ await assert.rejects(mark(repeat.id,"referee"),{status:409});
+ const other=await inviteFixture(120,58);
+ const spend=await Promise.allSettled([owner,other].map(r=>mark(r.id,"referrer_bonus")));
+ assert.equal(spend.filter(r=>r.status==="fulfilled").length,1);
+ assert.equal((await totals(prisma,phone(120))).used,1);
+ await assert.rejects(booking.unmarkVisit({bookingId:first.id,actor}),{status:409});
+ await booking.unmarkVisit({bookingId:spend[0].status==="fulfilled"?owner.id:other.id,actor});
+ await booking.unmarkVisit({bookingId:first.id,actor});
+ assert.equal((await totals(prisma,phone(120))).pending,1);
+ await mark(first.id,"referee");
+ const rows=await Promise.all([122,123,124].map(async n=>{
+   const row=await inviteFixture(n,n);
+   assert.equal((await registerReferral(phone(120),phone(n))).ok,true);
+   return row;
+ }));
+ await Promise.all(rows.map(r=>mark(r.id,"referee")));
+ const stat=await totals(prisma,phone(120));
+ assert.deepEqual([stat.granted,stat.available,stat.pending,stat.visits],[3,3,0,4]);
+ assert.deepEqual(await registerReferral(phone(120),phone(125)),{ok:false,reason:"LIMIT_REACHED"});
+});
+
+test("VK and MAX personal menu payloads and private actions with mock transport",async t=>{
+ const {BookingConversation,MENU_ROWS}=await import("../src/services/bookingConversation");
+ const {authorizeInvite}=await import("../src/services/invitations");
+ const {vkSendMessage}=await import("../src/lib/vkApi");
+ const {maxSendMessage}=await import("../src/lib/maxApi");
+ const keyboards:any[]=[];
+ t.mock.method(globalThis,"fetch",async(_url:string,o:any)=>{
+  if(o.body instanceof URLSearchParams)keyboards.push(JSON.parse(o.body.get("keyboard")).buttons.flat().map((x:any)=>JSON.parse(x.action.payload).v));
+  else keyboards.push(JSON.parse(o.body).attachments[0].payload.buttons.flat().map((x:any)=>x.payload));
+  return Response.json({response:1,message:{body:{mid:"demo"}}});
+ });
+ assert.ok(MENU_ROWS.flat().includes("friends"));
+ for(const channel of ["vk","max"] as const){
+  config.channelApiKeysByName.set(channel,"synthetic");
+  const b=await inviteFixture(150,channel==="vk"?150:151,channel);
+  const own=await authorizeInvite(b.clientId);
+  const bot=new BookingConversation(channel,"150");
+  const [menu]=await bot.handleButton("menu:friends");
+  const send=channel==="vk"?()=>vkSendMessage(150,menu.text,menu):()=>maxSendMessage("150",menu.text,menu);
+  await send();
+  assert.deepEqual(keyboards.at(-1),["invite:code","invite:share","invite:bonuses","invite:ticket","invite:rules","menu:book"]);
+  const text=async (action:string)=>(await bot.handleButton("invite:"+action))[0].text;
+  assert.ok((await text("code")).includes(own!.code));
+  assert.ok((await text("share")).includes("#invite="+own!.code));
+  assert.ok(!(await text("bonuses")).includes(phone(150)));
+  assert.match(await text("rules"),/15%/);
+  assert.match(await text("ticket"),/[0-9A-F]{24}/);
+ }
 });

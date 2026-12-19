@@ -34,7 +34,7 @@ test("info: /start clears legacy keyboard and uses a plain site link with no par
   assert.deepEqual(result[1].body.reply_markup.inline_keyboard.flat(), [
     { text: "Услуги и цены", callback_data: "info:prices" },
     { text: "Адрес и контакты", callback_data: "info:contacts" },
-    { text: "Записаться", url: "https://lavie-massage.ru" },
+    { text: "Записаться", url: "https://lavie-massage.ru/#booking" },
   ]);
   assert.ok(result.every((c) => c.method === "sendMessage" && c.body.chat_id === chat.id));
 });
@@ -59,13 +59,16 @@ test("info: public price list, contacts and previous text shortcuts", async () =
   assert.ok(priceList.length <= 4096);
 });
 test("info: ignore personal input, groups, foreign identifiers and cancellation", async () => {
+  for(const other of [{text:"PRIVATE_MARKER"},{text:"+00000000000"},{contact:{phone_number:"PRIVATE_MARKER"}}]){
+    const calls=await responses({message:{...message,...other}});
+    assert.equal(calls.length,1);
+    assert.match(calls[0].body.text,/формой на нашем сайте/);
+  }
   for (const other of [
-    { text: "PRIVATE_MARKER" },
-    { text: "+00000000000" },
     { text: "/cancel" },
     { text: "/book" },
     { text: "/start PRIVATE_MARKER" },
-    { contact: { phone_number: "PRIVATE_MARKER" } },
+
     { from: { ...from, is_bot: true } },
     { from: { ...from, id: 2 } },
     { chat: { ...chat, type: "group" } },

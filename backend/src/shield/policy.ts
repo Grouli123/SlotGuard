@@ -27,8 +27,12 @@ const hosts: Record<string, string[]> = {
 };
 let blocked = 0;
 export const deniedCount=()=>blocked;
+export const analyticsAllowed=()=>process.env.METRIKA_ENABLED==="true" &&
+  (process.env.RU_APPROVED||"").split(",").some(x=>x.trim()==="metrika") &&
+  (!strict() || process.env.DATA_POLICY==="RU_STRICT");
 export const policyReport = () => ({
   browserRestricted: strict(),
+  metrikaApproved: analyticsAllowed(),
   mode: strict() ? (process.env.DATA_POLICY === "RU_STRICT" ? "RU_STRICT" : "Ошибка режима") : "COMPAT",
   blocked,
   services: services.map((name) => ({

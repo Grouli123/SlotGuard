@@ -7,7 +7,6 @@ import { writeAudit } from "../lib/audit";
 import { notify } from "../lib/notify";
 import {
   CourseSessions,
-  ReferralResult,
   VisitDiscountKind,
   applyVisitToReferrals,
   coursePrice,
@@ -157,8 +156,8 @@ export async function createClientBooking(params: {
   maxId?: string;
   idempotencyKey?: string;
   policyAccepted?: boolean;
-  /** Телефон пригласившего по программе «Приведи друга» — регистрируется только для нового клиента. */
-  referrerPhone?: string;
+  /** Код пригласившего по программе «Приведи друга» — регистрируется только для нового клиента. */
+  referralCode?: string;
   /** 1 — разовый сеанс (по умолчанию), 5 или 10 — заявка на курс; запись — его первый сеанс. */
   courseSessions?: CourseSessions;
 }) {
@@ -166,7 +165,7 @@ export async function createClientBooking(params: {
   params = {
     ...params,
     clientPhone: normalizePhone(params.clientPhone),
-    referrerPhone: params.referrerPhone ? normalizePhone(params.referrerPhone) : undefined,
+
   };
   // Повтор того же запроса (двойной клик, ретрай сети) возвращает уже созданную запись — но
   // только автору: ключ мог быть угадан (раньше виджет строил его из услуги и времени), и без
@@ -178,7 +177,7 @@ export async function createClientBooking(params: {
         existing.startAt.getTime() !== params.startAt.getTime()) {
       throw new HttpError(409, "Idempotency key already used", "IDEMPOTENCY_KEY_REUSED");
     }
-    return existing;
+    return { ...existing, referral: existing.inviteResult };
   };
 
   if (params.idempotencyKey) {
@@ -227,26 +226,10 @@ export async function createClientBooking(params: {
         );
       }
 
-      let client = await tx.client.findFirst({ where: { phone: params.clientPhone } });
-      if (!client) {
-        client = await tx.client.create({
-          data: {
-            name: params.clientName,
-            phone: params.clientPhone,
-            // Before confirmation, ownership is limited to this booking via channelUserId.
-            policyAcceptedAt: params.policyAccepted ? new Date() : null,
-          },
-        });
-      } else if (params.policyAccepted && !client.policyAcceptedAt) {
-        client = await tx.client.update({
-          where: { id: client.id },
-          data: { policyAcceptedAt: new Date() },
-        });
-      }
-
-      if(params.policyAccepted)await tx.auditLog.create({data:{
-        entityType:"consent",entityId:client.id,action:"consent_recorded",actor:params.channel,
-        details:{revision:process.env.CONSENT_REVISION||"unverified",channel:params.channel}
+      // Never attach an unverified submission to another person's profile.
+      const client = await tx.client.create({data:{
+        name:params.clientName,phone:params.clientPhone,
+        policyAcceptedAt:params.policyAccepted ? new Date() : null
       }});
       const expiresAt = pendingExpiresAt(startAt);
 
@@ -277,26 +260,34 @@ export async function createClientBooking(params: {
         entityId: created.id,
         action: "created_pending",
         actor: `client:${params.channel}`,
-        details: { masterId, startAt, serviceId: params.serviceId, phone: params.clientPhone, courseSessions },
+        details: { masterId, startAt, serviceId: params.serviceId, courseSessions },
       });
 
-      return created;
+      if (params.policyAccepted) {
+        const version=await tx.legalVersion.findUniqueOrThrow({where:{id:"consent-1"}});
+        await tx.consentEvent.create({data:{clientId:client.id,bookingId:created.id,kind:"processing",
+          version:version.id,hash:version.sha256,channel:params.channel,status:"given",
+          action:params.channel==="site"?"checkbox_submit":"button_submit"}});
+      }
+      let result: string|null=null;
+      if(params.referralCode) {
+        const owner=await tx.client.findFirst({where:{inviteCode:params.referralCode,erasedAt:null},
+          select:{phone:true}});
+        if(!owner)result="REFERRER_NOT_CLIENT";
+        else {
+          const outcome=await registerReferral(owner.phone,params.clientPhone,tx);
+          result=outcome.ok?"accepted":outcome.reason;
+          if(!outcome.ok && outcome.reason==="ALREADY_REGISTERED"){
+            const prior=await tx.referral.findUnique({where:{refereePhone:params.clientPhone}});
+            if(prior?.status==="pending" && prior.referrerPhone===owner.phone)result="accepted";
+          }
+        }
+        await tx.booking.update({where:{id:created.id},data:{inviteResult:result}});
+      }
+      return {...created,inviteResult:result,referral:result};
     });
-
-    // «Новый» клиент для «Приведи друга» — ещё ни разу не приходил; это проверяет registerReferral.
-    // Не «нет в базе»: у клиента могла быть отменённая заявка, а первого визита ещё не было.
-    let referral: ReferralResult | null = null;
-    if (params.referrerPhone) {
-      // Лучшее-старание: сама заявка уже создана, отказ в регистрации приглашения (лимит,
-      // клиент уже приходил) не должен откатывать бронирование — клиенту просто скажем почему.
-      referral = await registerReferral(params.referrerPhone, params.clientPhone).catch((err) => {
-        safeError("slotBooking");
-        return null;
-      });
-    }
-
     await notify.newPendingBooking(booking);
-    return Object.assign(booking, { referral });
+    return booking;
   } catch (err) {
     if ((err instanceof HttpError && err.code==="BOOKING_REPLAY") || (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002")) {
       // Гонка по idempotencyKey — вторая параллельная попытка того же запроса.
@@ -377,8 +368,10 @@ export async function updateBookingService(params: {
   actor: string;
 }) {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id=${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId } });
     if (!existing) throw new HttpError(404, "Booking not found");
+    if (existing.visitedAt) throw new HttpError(409,"Сначала снимите отметку визита","ALREADY_VISITED");
     if (existing.status !== "pending_confirmation" && existing.status !== "confirmed") {
       throw new HttpError(409, `Booking is in status ${existing.status}, cannot edit`);
     }
@@ -457,8 +450,10 @@ export async function adminCancelBooking(params: {
   reason?: string;
 }) {
   const booking = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id=${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId } });
     if (!existing) throw new HttpError(404, "Booking not found");
+    if (existing.visitedAt) throw new HttpError(409,"Сначала снимите отметку визита","ALREADY_VISITED");
     if (existing.status !== "pending_confirmation" && existing.status !== "confirmed") {
       throw new HttpError(409, `Booking is in status ${existing.status}, cannot cancel`);
     }
@@ -532,7 +527,7 @@ export async function cancelBookingByClient(params: { bookingId: number; phone: 
       entityType: "booking",
       entityId: existing.id,
       action: "cancelled_by_client",
-      actor: `client:${params.phone}`,
+      actor: "client:site",
     });
 
     return updated;
@@ -556,16 +551,8 @@ export async function cancelBookingByExternalId(params: {
     });
     if (!existing) throw new HttpError(404, "Booking not found");
 
-    const ownerId =
-      params.channel === "telegram"
-        ? existing.client.telegramId
-        : params.channel === "vk"
-          ? existing.client.vkId
-          : params.channel === "max"
-            ? existing.client.maxId
-            : null;
     const createdFromThisChat = existing.channel === params.channel && existing.channelUserId === params.externalId;
-    if (!createdFromThisChat && (!ownerId || ownerId !== params.externalId)) {
+    if (!createdFromThisChat) {
       throw new HttpError(403, "Not the owner of this booking");
     }
     if (existing.status !== "pending_confirmation") {
@@ -581,7 +568,7 @@ export async function cancelBookingByExternalId(params: {
       entityType: "booking",
       entityId: existing.id,
       action: "cancelled_by_client",
-      actor: `client:${params.channel}:${params.externalId}`,
+      actor: `client:${params.channel}`,
     });
 
     return updated;
@@ -589,38 +576,16 @@ export async function cancelBookingByExternalId(params: {
 }
 
 /** Записи клиента по идентификатору в канале — для «Истории записей» / «Активных записей» в боте. */
-/** Клиенты, привязанные к id пользователя в мессенджере (Telegram/VK/MAX). */
-async function clientsByExternalId(channel: Channel, externalId: string) {
-  // Явно по каждому мессенджеру: раньше любой другой канал (в т.ч. публичный «site») попадал
-  // в ветку MAX и мог читать записи MAX-пользователей по подобранному id.
-  const where =
-    channel === "telegram"
-      ? { telegramId: externalId }
-      : channel === "vk"
-        ? { vkId: externalId }
-        : channel === "max"
-          ? { maxId: externalId }
-          : null;
-  if (!where) return [];
-  return prisma.client.findMany({ where, select: { id: true, phone: true } });
-}
-
 export async function listClientBookings(params: {
   channel: Channel;
   externalId: string;
   activeOnly?: boolean;
 }) {
   if (!["telegram", "vk", "max"].includes(params.channel)) return [];
-  const clients = await clientsByExternalId(params.channel, params.externalId);
 
-  // Записи привязанных к чату клиентов + записи, созданные из этого чата (клиент с таким
-  // телефоном мог уже быть в базе — привязка к чату появится, когда мастер подтвердит запись)
   return prisma.booking.findMany({
     where: {
-      OR: [
-        ...(clients.length ? [{ clientId: { in: clients.map((c) => c.id) } }] : []),
-        { channel: params.channel, channelUserId: params.externalId },
-      ],
+      channel:params.channel,channelUserId:params.externalId,
       ...(params.activeOnly ? { status: { in: ["pending_confirmation", "confirmed"] } } : {}),
     },
     include: { service: true },
@@ -631,11 +596,10 @@ export async function listClientBookings(params: {
 
 /** Действующие курсы клиента (остались сеансы, срок не истёк) — «Активные записи» в боте. */
 export async function listClientCourses(params: { channel: Channel; externalId: string }) {
-  const clients = await clientsByExternalId(params.channel, params.externalId);
-  if (!clients.length) return [];
+  if (!["telegram","vk","max"].includes(params.channel)) return [];
   const courses = await prisma.courseSubscription.findMany({
     where: {
-      clientPhone: { in: Array.from(new Set(clients.map((c) => normalizePhone(c.phone)))) },
+      sourceBookingId: { in:(await prisma.booking.findMany({where:{channel:params.channel,channelUserId:params.externalId},select:{id:true}})).map(b=>b.id) },
       status: "active",
       validUntil: { gte: new Date() },
     },
@@ -671,11 +635,7 @@ export async function manualBooking(params: {
     const endAt = new Date(startAt.getTime() + service.durationMinutes * 60_000);
     await assertSlotAvailable(tx, { masterId, startAt, endAt });
 
-    let client = await tx.client.findFirst({ where: { phone: params.clientPhone } });
-    if (!client) {
-      client = await tx.client.create({ data: { name: params.clientName, phone: params.clientPhone } });
-    }
-
+    const client=await tx.client.create({data:{name:params.clientName,phone:params.clientPhone}});
     const booking = await tx.booking.create({
       data: {
         masterId,
@@ -696,7 +656,7 @@ export async function manualBooking(params: {
       entityId: booking.id,
       action: "manual_booking",
       actor: params.actor,
-      details: { masterId, startAt, phone: params.clientPhone },
+      details: { masterId, startAt },
     });
 
     return booking;
@@ -714,8 +674,10 @@ export async function rescheduleBooking(params: {
   actor: string;
 }) {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id=${params.bookingId} FOR UPDATE`;
     const booking = await tx.booking.findUnique({ where: { id: params.bookingId } });
     if (!booking) throw new HttpError(404, "Booking not found");
+    if (booking.visitedAt) throw new HttpError(409,"Сначала снимите отметку визита","ALREADY_VISITED");
     if (booking.status !== "pending_confirmation" && booking.status !== "confirmed") {
       throw new HttpError(409, `Booking is in status ${booking.status}, cannot reschedule`);
     }
@@ -739,7 +701,7 @@ export async function rescheduleBooking(params: {
 
     const updated = await tx.booking.update({
       where: { id: booking.id },
-      data: { startAt: params.targetStartAt, endAt },
+      data: { startAt: params.targetStartAt, endAt, reminderSentAt:null },
       include: bookingInclude,
     });
 
@@ -1147,6 +1109,8 @@ export async function markVisit(params: {
   actor: string;
 }) {
   return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id=${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId }, include: bookingInclude });
     if (!existing) throw new HttpError(404, "Booking not found");
     if (existing.status !== "confirmed") {
@@ -1191,6 +1155,8 @@ export async function markVisit(params: {
 /** Снять отметку визита (ошиблись) — бонусы «Приведи друга» возвращаются как были. */
 export async function unmarkVisit(params: { bookingId: number; actor: string }) {
   return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id=${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId } });
     if (!existing) throw new HttpError(404, "Booking not found");
     if (!existing.visitedAt) throw new HttpError(409, "Визит не отмечен", "NOT_VISITED");

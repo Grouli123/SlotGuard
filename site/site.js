@@ -558,6 +558,7 @@
         });
         if (hasOption) {
           instance.serviceSelect.value = String(serviceId);
+          document.dispatchEvent(new Event("site:service"));
           instance.setCourse(sessions || 1);
           instance.loadSlots();
         } else {
@@ -677,3 +678,23 @@
   });
 })();
 
+
+// Only owner-approved excerpts. Do not copy profiles or embed a social network.
+(function(){
+  const section=document.getElementById("reviews");
+  if(!section)return;
+  const root=document.querySelector("[data-slotguard-widget]");
+  if(!root?.dataset.apiKey)return;
+  fetch("/api/reviews",{headers:{"X-Api-Key":root.dataset.apiKey},credentials:"omit",redirect:"error",cache:"no-store"})
+    .then(r=>r.ok?r.json():[]).then(rows=>{
+      for(const item of rows){
+        const card=document.createElement("blockquote");
+        const label=document.createElement("footer");
+        label.textContent=(item.source==="VK"?"ВКонтакте":"В кабинете")+" · "+new Date(item.date).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"});
+        card.textContent=item.text;
+        card.append(label);
+        section.append(card);
+      }
+      section.hidden=!rows.length;
+    }).catch(()=>{section.hidden=true});
+})();

@@ -89,26 +89,27 @@ export type ReferralResult =
   | { ok: true }
   | { ok: false; reason: "SELF" | "REFERRER_NOT_CLIENT" | "ALREADY_VISITED" | "LIMIT_REACHED" | "ALREADY_REGISTERED" };
 
-/** Что сказать клиенту про указанного пригласившего (сайт и боты). */
-export const REFERRAL_RESULT_MESSAGES: Record<"ok" | Exclude<ReferralResult, { ok: true }>["reason"], string> = {
-  ok: `Приглашение засчитано: на первый визит скидка ${REFERRAL_REFEREE_DISCOUNT_PERCENT}%.`,
-  SELF: "Свой номер нельзя указать как номер пригласившего друга.",
-  REFERRER_NOT_CLIENT:
-    "Номер пригласившего не найден среди клиентов кабинета, поэтому скидка по приглашению не применится. " +
-    `Скидка ${FIRST_VISIT_DISCOUNT_PERCENT}% на первый визит остаётся.`,
-  ALREADY_VISITED: "Скидка по приглашению действует только на первый визит, а вы у нас уже были.",
-  LIMIT_REACHED: "Пригласивший уже использовал лимит приглашений в этом месяце, скидка по приглашению не применится.",
-  ALREADY_REGISTERED: "Приглашение для вашего номера уже засчитано ранее.",
-};
+// Keep the existing rolling month, clamping the last day rather than overflowing into March.
+export function bonusWindowStart(now:Date) {
+  const local=new Date(+now+3*3600000);
+  const day=local.getUTCDate();
+  local.setUTCDate(1);
+  local.setUTCMonth(local.getUTCMonth()-1);
+  const last=new Date(Date.UTC(local.getUTCFullYear(),local.getUTCMonth()+1,0)).getUTCDate();
+  local.setUTCDate(Math.min(day,last));
+  return new Date(+local-3*3600000);
+}
 
-export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw: string): Promise<ReferralResult> {
+export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw: string, db?: Prisma.TransactionClient): Promise<ReferralResult> {
+  if (!db) return prisma.$transaction(tx=>registerReferral(referrerPhoneRaw,refereePhoneRaw,tx));
+  await db.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
   const referrerPhone = normalizePhone(referrerPhoneRaw);
   const refereePhone = normalizePhone(refereePhoneRaw);
   if (referrerPhone === refereePhone) return { ok: false, reason: "SELF" };
 
   // Пригласить может только настоящий клиент: есть подтверждённая запись или состоявшийся визит.
   // Иначе новичок впишет любой номер (выдуманный, свой второй) и получит 15% вместо 10%.
-  const referrerIsClient = await prisma.booking.count({
+  const referrerIsClient = await db.booking.count({
     where: {
       client: { phone: referrerPhone },
       OR: [{ visitedAt: { not: null } }, { status: "confirmed" }],
@@ -116,20 +117,19 @@ export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw
   });
   if (!referrerIsClient) return { ok: false, reason: "REFERRER_NOT_CLIENT" };
 
-  const visited = await prisma.booking.count({ where: { visitedAt: { not: null }, client: { phone: refereePhone } } });
+  const visited = await db.booking.count({ where: { visitedAt: { not: null }, client: { phone: refereePhone } } });
   if (visited > 0) return { ok: false, reason: "ALREADY_VISITED" };
 
-  const existingReferral = await prisma.referral.findUnique({ where: { refereePhone } });
+  const existingReferral = await db.referral.findUnique({ where: { refereePhone } });
   if (existingReferral) return { ok: false, reason: "ALREADY_REGISTERED" };
 
-  const monthAgo = new Date();
-  monthAgo.setMonth(monthAgo.getMonth() - 1);
-  const grantedThisMonth = await prisma.referral.count({
+  const monthAgo = bonusWindowStart(new Date());
+  const grantedThisMonth = await db.referral.count({
     where: { referrerPhone, status: "granted", firstVisitAt: { gte: monthAgo } },
   });
   if (grantedThisMonth >= REFERRAL_MONTHLY_LIMIT) return { ok: false, reason: "LIMIT_REACHED" };
 
-  await prisma.referral.create({ data: { referrerPhone, refereePhone, status: "pending" } });
+  await db.referral.create({ data: { referrerPhone, refereePhone, status: "pending" } });
   return { ok: true };
 }
 
@@ -137,10 +137,8 @@ export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw
 export interface BookingDiscountInfo {
   /** Клиент ещё ни разу не приходил (не считая этой записи). */
   firstVisit: boolean;
-  /** Телефон пригласившего, если клиент пришёл по «Приведи друга» и это его первый визит. */
-  referredBy: string | null;
-  /** Имя пригласившего, если он есть в базе клиентов. */
-  referredByName: string | null;
+  /** Условия приглашения выполнены, без раскрытия личности пригласившего. */
+  hasReferral: boolean;
   /** Сколько неиспользованных бонусов «за друга» есть у клиента. */
   referrerBonuses: number;
   /**
@@ -180,16 +178,11 @@ export async function discountInfoForBookings(
       where: { visitedAt: { not: null }, client: { phone: { in: phones } } },
       select: { id: true, visitedAt: true, client: { select: { phone: true } } },
     }),
-    db.referral.findMany({ where: { refereePhone: { in: phones } } }),
+    db.referral.findMany({ where: { refereePhone: { in: phones },status:"pending" }, select: { refereePhone: true } }),
     db.referral.findMany({ where: { referrerPhone: { in: phones }, status: "granted", bonusUsedAt: null } }),
     usableCoursesByPhone(phones, db),
     linkedCourseIds.length ? db.courseSubscription.findMany({ where: { id: { in: linkedCourseIds } } }) : [],
   ]);
-  const referrerPhones = referralsAsReferee.map((r) => r.referrerPhone);
-  const referrers = referrerPhones.length
-    ? await db.client.findMany({ where: { phone: { in: referrerPhones } }, select: { phone: true, name: true } })
-    : [];
-
   const result = new Map<number, BookingDiscountInfo>();
   for (const b of bookings) {
     const phone = normalizePhone(b.client.phone);
@@ -210,12 +203,11 @@ export async function discountInfoForBookings(
     if (b.courseSessions <= 1 && !upcomingCourse) {
       if (referrerBonuses > 0) kinds.push("referrer_bonus");
       if (referral) kinds.push("referee");
-      if (firstVisit) kinds.push("first_visit");
+      if (firstVisit && !referral) kinds.push("first_visit");
     }
     result.set(b.id, {
       firstVisit,
-      referredBy: referral?.referrerPhone ?? null,
-      referredByName: referral ? referrers.find((c) => c.phone === referral.referrerPhone)?.name ?? null : null,
+      hasReferral: kinds.includes("referee"),
       referrerBonuses,
       options: kinds
         .map((kind) => ({ kind, percent: VISIT_DISCOUNT_PERCENT[kind], label: VISIT_DISCOUNT_LABEL[kind] }))
@@ -239,11 +231,17 @@ export async function applyVisitToReferrals(
   wasFirstVisit: boolean
 ): Promise<void> {
   const phone = normalizePhone(booking.client.phone);
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
   if (wasFirstVisit) {
-    await tx.referral.updateMany({
-      where: { refereePhone: phone, status: "pending" },
-      data: { status: "granted", firstVisitAt: booking.visitedAt, grantedByBookingId: booking.id },
-    });
+    const pending=await tx.referral.findFirst({where:{refereePhone:phone,status:"pending"}});
+    const since=bonusWindowStart(booking.visitedAt);
+    if(pending){
+      const full=await tx.referral.count({where:{referrerPhone:pending.referrerPhone,status:"granted",
+        firstVisitAt:{gte:since}}})>=REFERRAL_MONTHLY_LIMIT;
+      await tx.referral.update({where:{id:pending.id},data:{status:full?"denied":"granted",
+        firstVisitAt:booking.visitedAt,grantedByBookingId:booking.id}});
+      if(full)await tx.privacyLog.create({data:{event:"invite_limit",counts:{booking:booking.id}}});
+    }
   }
   if (discount === "referrer_bonus") {
     const bonus = await tx.referral.findFirst({
@@ -260,6 +258,8 @@ export async function applyVisitToReferrals(
 
 /** Отмена отметки визита (ошиблись кнопкой): возвращаем бонусы как было до неё. */
 export async function revertVisitInReferrals(tx: Prisma.TransactionClient, bookingId: number): Promise<void> {
+  if(await tx.referral.count({where:{grantedByBookingId:bookingId,bonusUsedAt:{not:null}}}))
+    throw new HttpError(409,"Сначала отмените списание использованного бонуса","BONUS_ALREADY_USED");
   await tx.referral.updateMany({
     where: { bonusUsedBookingId: bookingId },
     data: { bonusUsedAt: null, bonusUsedBookingId: null },

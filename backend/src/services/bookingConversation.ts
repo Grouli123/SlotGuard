@@ -74,6 +74,8 @@ interface ClientCourse {
 
 /** Кнопки постоянного меню — разделы сайта + записи клиента. Общие для Telegram, VK и MAX. */
 export const MENU = {
+  friends:"🎁 Приведи друга",
+  privacy:"🔐 Мои данные",
   book: "📅 Записаться",
   prices: "💆 Услуги и цены",
   promos: "🎁 Скидки и абонементы",
@@ -87,10 +89,10 @@ export type MenuKey = keyof typeof MENU;
 
 /** Раскладка постоянного меню по рядам (ключи MENU). */
 export const MENU_ROWS: MenuKey[][] = [
-  ["book"],
+  ["book","friends"],
   ["prices", "promos"],
   ["about", "faq"],
-  ["contacts"],
+  ["contacts","privacy"],
   ["active", "history"],
 ];
 
@@ -101,6 +103,7 @@ export function menuKeyFromText(text: string): MenuKey | null {
     if (MENU[key].toLowerCase() === t) return key;
   }
   const words: Record<string, MenuKey> = {
+    "приведи друга": "friends",
     записаться: "book",
     начать: "book",
     start: "book",
@@ -159,7 +162,7 @@ interface Session {
   consentGiven?: boolean;
   name?: string;
   phone?: string;
-  referrerPhone?: string;
+  referralCode?: string;
   lastBookingId?: number;
   lastBookingPhone?: string;
 }
@@ -312,6 +315,13 @@ export class BookingConversation {
 
   /** Один из справочных разделов меню. */
   async menuSection(key: MenuKey): Promise<ConversationReply[]> {
+    if (key === "friends") return [{text:"Приведи друга · Ла Ви\nДругу — 15% вместо 10% на первый визит. Вам — 15% после его посещения.",columns:1,
+      options:[{label:"Мой код",value:"invite:code"},{label:"Поделиться приглашением",value:"invite:share"},
+      {label:"Мои бонусы",value:"invite:bonuses"},{label:"Ключ для сайта",value:"invite:ticket"},
+      {label:"Условия программы",value:"invite:rules"},{label:"Записаться на массаж",value:"menu:book"}]}];
+    if (key === "privacy") return [{text:"Напоминания и данные этого диалога. Отзыв согласия — через мастера. Не присылайте диагнозы. https://lavie-massage.ru/privacy.html",
+      options:[{label:"Мой код",value:"privacy:code"},{label:"Отключить напоминания",value:"privacy:off"},
+        {label:"Разрешить напоминания",value:"privacy:on"},{label:"Запросить удаление",value:"privacy:delete"}],columns:1}];
     if (key === "book") return this.start();
     if (key === "active") return this.activeBookings();
     if (key === "history") return this.history();
@@ -729,13 +739,13 @@ export class BookingConversation {
    * (152-ФЗ: согласие оформляется отдельно от других документов, конкретно и информированно).
    */
   private consentReply(): ConversationReply {
-    const site = config.sitePublicUrl;
+    const site = config.sitePublicUrl || "https://lavie-massage.ru";
     const links = site
       ? `Текст согласия: ${site}/consent.html\nПолитика обработки персональных данных: ${site}/privacy.html\n\n`
       : "Тексты Согласия и Политики обработки персональных данных размещены на нашем сайте.\n\n";
     return {
       text:
-        "🔒 Для записи нам нужны ваше имя и номер телефона — только чтобы подтвердить запись и связаться с вами.\n\n" +
+        "Запись 18+. Не отправляйте медицинские сведения. Имя и телефон нужны для заявки и связи. Код приглашения необязателен. Правила: https://lavie-massage.ru/rules.html\n\n" +
         links +
         "Нажимая «Даю согласие», вы даёте согласие на обработку персональных данных на условиях, указанных в Согласии.",
       options: [
@@ -783,20 +793,20 @@ export class BookingConversation {
     this.session.step = "enter_referrer";
     return [
       {
-        text: `👯 Вас пригласил друг? Отправьте его телефон (необязательно) или «-», чтобы пропустить.\n${REFERRER_FIELD_HINT}`,
+        text: `👯 Вас пригласил друг? Введите код приглашения (необязательно) или «-», чтобы пропустить.\n${REFERRER_FIELD_HINT}`,
       },
     ];
   }
 
-  /** Необязательный шаг «Приведи друга» — телефон пригласившего или «-» для пропуска. */
-  async provideReferrerPhone(text: string): Promise<ConversationReply[]> {
+  /** Необязательный шаг «Приведи друга» — код приглашения или «-» для пропуска. */
+  async provideReferralCode(text: string): Promise<ConversationReply[]> {
     const trimmed = text.trim();
     if (!SKIP_WORDS.includes(trimmed.toLowerCase())) {
-      if (!isRussianPhone(trimmed)) {
+      if (!/^LAVI-[A-F0-9]{16}$/i.test(trimmed)) {
         return [{ text: `${BOOKING_MESSAGES.referrerIncomplete} Чтобы пропустить, отправьте «-».` }];
       }
-      if (normalizePhone(trimmed) === this.session.phone) return [{ text: BOOKING_MESSAGES.referrerIsSelf }];
-      this.session.referrerPhone = normalizePhone(trimmed);
+
+      this.session.referralCode = trimmed.toUpperCase();
     }
 
     this.session.step = "confirm";
@@ -817,7 +827,7 @@ export class BookingConversation {
         `🕒 Время: ${dateLabel(s.date!)} ${timeLabel(s.slot!.startAt)}\n` +
         `👤 Имя: ${s.name}\n` +
         `📱 Телефон: ${formatPhone(s.phone!)}\n` +
-        (s.referrerPhone ? `👯 Пригласил(а): ${formatPhone(s.referrerPhone)}\n` : "") +
+        (s.referralCode ? `👯 Пригласил(а): ${s.referralCode}\n` : "") +
         `\nОплата на месте, без предоплаты. Подтверждаете?`,
       options: [
         { label: "✅ Подтвердить", value: "yes" },
@@ -850,7 +860,7 @@ export class BookingConversation {
         start_at: s.slot!.startAt,
         client_name: s.name,
         client_phone: s.phone,
-        referrer_phone: s.referrerPhone,
+        consent_version:"consent-1",referral_code: s.referralCode,
         course_sessions: s.courseSessions && s.courseSessions > 1 ? s.courseSessions : undefined,
         policy_accepted: s.consentGiven === true,
         idempotency_key: (s.submissionId ??= randomUUID()),
@@ -899,8 +909,8 @@ export class BookingConversation {
         this.session = { step: "idle" };
         return [{ text: err.message, edit: true }, this.restoreKeyboardReply()];
       }
-      if (err instanceof ApiClientError && (err.code === "INVALID_PHONE" || err.code === "INVALID_REFERRER_PHONE")) {
-        this.session.step = err.code === "INVALID_PHONE" ? "enter_phone" : "enter_referrer";
+      if (err instanceof ApiClientError && err.code === "INVALID_PHONE") {
+        this.session.step = "enter_phone";
         return [{ text: err.message, edit: true }];
       }
       safeError("bookingConversation");
@@ -920,16 +930,14 @@ export class BookingConversation {
       this.session.lastBookingPhone = undefined;
       return [{ text: `Заявка №${lastBookingId} отменена.` }];
     } catch (err) {
-      const message = err instanceof Error ? err.message : "неизвестная ошибка";
+      const message = "проверьте статус или свяжитесь с мастером";
       return [{ text: `Не удалось отменить заявку: ${message}` }];
     }
   }
 
   /** «История записей» — последние записи клиента, без действий. */
   async history(): Promise<ConversationReply[]> {
-    const bookings = await this.api.get<BookingWithDetails[]>(
-      `/bookings/mine?external_id=${encodeURIComponent(this.externalId)}`
-    );
+    const bookings = await this.api.post<BookingWithDetails[]>("/bookings/mine",{external_id:this.externalId});
     if (!bookings.length) return [{ text: "У вас пока нет записей." }];
     return [{ text: "Ваши последние записи:\n\n" + bookings.map(formatBookingLine).join("\n") }];
   }
@@ -939,10 +947,9 @@ export class BookingConversation {
    * остаток сеансов по купленным курсам.
    */
   async activeBookings(): Promise<ConversationReply[]> {
-    const query = `external_id=${encodeURIComponent(this.externalId)}`;
-    const [bookings, courses] = await Promise.all([
-      this.api.get<BookingWithDetails[]>(`/bookings/mine?${query}&active_only=true`),
-      this.api.get<ClientCourse[]>(`/courses/mine?${query}`),
+    const [bookings,courses]=await Promise.all([
+      this.api.post<BookingWithDetails[]>("/bookings/mine",{external_id:this.externalId,active_only:"true"}),
+      this.api.post<ClientCourse[]>("/courses/mine",{external_id:this.externalId})
     ]);
     const coursesReply: ConversationReply[] = courses.length
       ? [{ text: "Ваши курсы:\n" + courses.map(formatCourseLine).join("\n") }]
@@ -967,7 +974,7 @@ export class BookingConversation {
       await this.api.post(`/bookings/${bookingId}/cancel-mine`, { external_id: this.externalId });
       return [{ text: `Запись №${bookingId} отменена.`, edit: true }];
     } catch (err) {
-      const message = err instanceof Error ? err.message : "неизвестная ошибка";
+      const message = "проверьте статус или свяжитесь с мастером";
       return [{ text: `Не удалось отменить запись: ${message}`, edit: true }];
     }
   }
@@ -977,6 +984,15 @@ export class BookingConversation {
    * клавиатуры остаются нажимаемыми и после того, как диалог ушёл дальше (особенно в VK).
    */
   async handleButton(value: string): Promise<ConversationReply[]> {
+    if(value==="invite:rules")return [{text:"Код доступен после подтверждения записи и проверки мастером. Бонус 15% на следующий визит начисляем после первого посещения друга. До трёх начислений за месяц. Скидки не складываются. https://lavie-massage.ru/rules.html"}];
+    if(/^invite:(code|bonuses|share|ticket)$/.test(value)){
+      const {chatInvite}=await import("./invitations");
+      return [{text:await chatInvite(this.channel,this.externalId,value.slice(7))}];
+    }
+    if(/^privacy:(code|on|off|delete)$/.test(value)){
+      const {chatPrivacy}=await import("./privacy");
+      return [{text:await chatPrivacy(this.channel,this.externalId,value.slice(8))}];
+    }
     if (value.startsWith("menu:")) return this.menuSection(value.slice(5) as MenuKey);
     if (value.startsWith("cancelb:")) return this.cancelBooking(Number(value.slice(8)));
     if (value.startsWith("abon:")) return this.buyAbonement(value);
@@ -1005,7 +1021,7 @@ export class BookingConversation {
     if (this.session.step === "consent") return [this.consentReply()];
     if (this.session.step === "enter_name") return this.provideName(text);
     if (this.session.step === "enter_phone") return this.providePhone(text);
-    if (this.session.step === "enter_referrer") return this.provideReferrerPhone(text);
+    if (this.session.step === "enter_referrer") return this.provideReferralCode(text);
     return null;
   }
 }

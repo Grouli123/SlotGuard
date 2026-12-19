@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
-const website = "https://lavie-massage.ru";
+const website = "https://lavie-massage.ru/#booking";
 const menu = {
   inline_keyboard: [
     [{ text: "Услуги и цены", callback_data: "info:prices" }],
@@ -9,7 +9,7 @@ const menu = {
   ],
 };
 const welcome = "Массажный кабинет «Ла Ви»\nВыберите раздел. Запись доступна только на сайте.";
-const privacy = "Это справочный бот. Не отправляйте сюда имя, телефон или другие личные данные.";
+const privacy = "Это справочный бот. Не отправляйте сюда имя, телефон или другие личные данные. Для записи и передачи контактных данных, пожалуйста, воспользуйтесь формой на нашем сайте.";
 
 export function publicPages(
   services: readonly { name: string; durationMinutes: number; price: number }[],
@@ -71,7 +71,10 @@ export async function reply(update: unknown, pages: Pages, call: Call) {
     else await send(welcome); // Old buttons can never operate on a booking.
     return;
   }
-  if (message.contact || typeof message.text !== "string" || message.text.length > 80) return;
+  if (message.contact || typeof message.text==="string" && !message.text.startsWith("/") && message.text.length>80) {
+    await send(privacy);return;
+  }
+  if(typeof message.text!=="string")return;
   switch (message.text.trim().toLowerCase()) {
     case "/start":
       // Remove any persistent contact-sharing keyboard left by the former booking flow.
@@ -94,6 +97,8 @@ export async function reply(update: unknown, pages: Pages, call: Call) {
     case "📅 записаться":
       await send(welcome);
       break;
+    default:
+      if(!message.text.startsWith("/")) await send(privacy);
   }
 }
 

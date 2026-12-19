@@ -74,3 +74,4 @@ uploads/
 # === Misc ===
 *.bak
 *.orig
+/legal-shots/

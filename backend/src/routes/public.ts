@@ -1,4 +1,6 @@
-import {allowed,strict} from "../shield/policy";
+import { redeemInvite } from "../services/invitations";
+import { rateLimit } from "express-rate-limit";
+import {allowed,strict,analyticsAllowed} from "../shield/policy";
 import { createHmac } from "node:crypto";
 import { config } from "../config";
 import { safeEqual } from "../lib/secureCompare";
@@ -13,7 +15,7 @@ import { createBookingDailyRateLimit, createBookingRateLimit, publicFailureRateL
 import { HttpError } from "../lib/httpError";
 import { issueCsrfToken } from "../lib/csrf";
 import { verifyCaptcha } from "../lib/captcha";
-import { REFERRAL_RESULT_MESSAGES, ReferralResult, courseOptions } from "../lib/discounts";
+import { courseOptions } from "../lib/discounts";
 import { isPhone, isRussianPhone } from "../lib/phone";
 import { FEATURED, NOT_BOOKABLE, catalogLayout } from "../content/siteContent";
 import {
@@ -30,9 +32,22 @@ import {
 export const publicRouter = Router();
 
 publicRouter.get("/browser-policy",(_req,res)=>{
-  res.set("Cache-Control","no-store").json({captcha:allowed("captcha"),maps:!strict(),analytics:!strict()});
+  res.set("Cache-Control","no-store").json({captcha:allowed("captcha"),maps:!strict(),analytics:analyticsAllowed()});
 });
 publicRouter.use(publicFailureRateLimit, apiKeyAuth, publicRateLimit);
+publicRouter.post("/invitation",csrfProtection,rateLimit({windowMs:600000,limit:10,standardHeaders:true,legacyHeaders:false}),
+  asyncHandler(async(req,res)=>{
+    res.set("Cache-Control","no-store");
+    if(req.channel!=="site")throw new HttpError(403,"Только для сайта");
+    const {ticket}=z.object({ticket:z.string().regex(/^[A-F0-9]{24}$/)}).strict().parse(req.body);
+    const view=await redeemInvite(ticket);
+    if(!view)throw new HttpError(403,"Получите новый ключ у мастера или в личном чате");
+    res.json(view);
+  }));
+publicRouter.get("/reviews",asyncHandler(async(_req,res)=>{
+  res.set("Cache-Control","no-store").json(await prisma.studioReview.findMany({where:{status:"published"},
+    select:{text:true,date:true,source:true},orderBy:[{rank:"asc"},{date:"desc"}],take:30}));
+}));
 publicRouter.post("/bot-heartbeat", (req, res) => {
   if (req.channel !== "telegram") return res.sendStatus(403);
   return res.sendStatus(recordPoll("client", req.body?.state) ? 204 : 400);
@@ -194,7 +209,9 @@ const createBookingSchema = z.object({
   telegram_id: externalId.optional(),
   vk_id: externalId.optional(),
   max_id: externalId.optional(),
-  referrer_phone: z.string().max(30).refine(isPhone, "Invalid phone").transform(s => s.trim()).optional(),
+  referrer_phone: z.never().optional(),
+  referral_code: z.string().regex(/^LAVI-[A-F0-9]{16}$/).optional(),
+  consent_version: z.literal("consent-1"),
   course_sessions: z.union([z.literal(1), z.literal(5), z.literal(10)]).optional(),
   idempotency_key: z.string().max(100).optional(),
   captcha_token: z.string().max(4096).optional(),
@@ -222,9 +239,6 @@ publicRouter.post(
     if (req.channel === "site") {
       if (!isRussianPhone(body.client_phone)) {
         throw new HttpError(400, "Укажите российский номер телефона: +7 и 10 цифр.", "INVALID_PHONE");
-      }
-      if (body.referrer_phone && !isRussianPhone(body.referrer_phone)) {
-        throw new HttpError(400, "Номер пригласившего друга должен быть российским: +7 и 10 цифр.", "INVALID_REFERRER_PHONE");
       }
     }
     const idempotencyKey = z.string().trim().min(1).max(100).optional()
@@ -259,33 +273,33 @@ publicRouter.post(
       telegramId: req.channel === "telegram" ? body.telegram_id : undefined,
       vkId: req.channel === "vk" ? body.vk_id : undefined,
       maxId: req.channel === "max" ? body.max_id : undefined,
-      referrerPhone: body.referrer_phone,
+      referralCode: body.referral_code,
       courseSessions: body.course_sessions,
       idempotencyKey,
       policyAccepted: body.policy_accepted,
     });
 
-    // Итог приглашения «Приведи друга» — чтобы сайт и бот сразу сказали клиенту, засчитано ли оно
-    // (у повторного запроса с тем же ключом идемпотентности итога нет — приглашение уже обработано)
-    const result = (booking as { referral?: ReferralResult | null }).referral ?? null;
-    const referral = result
-      ? {
-          ok: result.ok,
-          code: result.ok ? "OK" : result.reason,
-          message: REFERRAL_RESULT_MESSAGES[result.ok ? "ok" : result.reason],
-        }
-      : null;
+    // A valid shared code must not become a public phone-history lookup.
+    // The operator and verified client can see eligibility after confirmation.
+    const recognised=!!booking.referral && booking.referral!=="REFERRER_NOT_CLIENT";
+    const referral = !booking.referral ? null : {
+      recognised,
+      message: !recognised ? "Код не распознан. Запись сохранена. Проверьте код с мастером."
+        : booking.courseSessions>1 ? "Код распознан. Скидки не складываются со стоимостью курса."
+        : "Код распознан. Мастер проверит право на 15% при подтверждении первого визита. Проверьте результат в разделе «Приведи друга»."
+    };
+    res.set("Cache-Control","no-store");
     res.status(201).json({ ...toPublicBooking(booking), referral, cancel_token:req.channel==="site" ? cancellationProof(booking.id) : undefined });
   })
 );
 
-publicRouter.get(
+publicRouter.post(
   "/bookings/:id/status",
   botChannelsOnly,
   asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
-    const owner = externalId.parse(req.query.external_id);
+    const owner = externalId.parse(req.body.external_id);
     const booking = await prisma.booking.findFirst({
       where: { id, channel:req.channel as "telegram"|"vk"|"max",channelUserId:owner },
       include: { service: true },
@@ -318,11 +332,11 @@ const mineQuerySchema = z.object({
 });
 
 // Список записей клиента по его id в канале (Telegram/VK/MAX) — «История»/«Активные записи» в боте.
-publicRouter.get(
+publicRouter.post(
   "/bookings/mine",
   botChannelsOnly,
   asyncHandler(async (req, res) => {
-    const { external_id, active_only } = mineQuerySchema.parse(req.query);
+    const { external_id, active_only } = mineQuerySchema.parse(req.body);
     const bookings = await listClientBookings({
       channel: req.channel as any,
       externalId: external_id,
@@ -333,11 +347,11 @@ publicRouter.get(
 );
 
 // Действующие курсы клиента — остаток сеансов в «Активных записях» бота.
-publicRouter.get(
+publicRouter.post(
   "/courses/mine",
   botChannelsOnly,
   asyncHandler(async (req, res) => {
-    const { external_id } = mineQuerySchema.parse(req.query);
+    const { external_id } = mineQuerySchema.parse(req.body);
     res.json(await listClientCourses({ channel: req.channel as any, externalId: external_id }));
   })
 );

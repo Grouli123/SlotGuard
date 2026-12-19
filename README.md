@@ -1,5 +1,8 @@
 # SlotGuard
 
+**Ветка подготовки к обработке персональных данных.** Начните с [комплекта для владельца](docs/legal/README.md), [приёмки](docs/legal/TEST_REPORT.md) и [обновления](docs/legal/DEPLOYMENT_GUIDE.md). Ниже сохранена история разработки и примеры для локального стенда. Для этой версии используйте комплект в docs/legal. Обновляйте сайт и API вместе. Номер друга в заявке заменён необязательным referral_code. Публичный ключ сайта не подтверждает личность.
+
+
 Для установленной версии a41f4b4 используйте [единый выпуск, проверку и откат](docs/FINAL.md).
 
 Для обновления с d26fe52 используйте [короткую инструкцию с runtime.yml и откатом](docs/RUNTIME-UPDATE.md) и [протокол проверок](docs/SECURITY-TESTING.md). Доступ к отдельному MAX Security Shield теперь есть только у владельца.
@@ -26,7 +29,7 @@
 - Node.js + TypeScript, Express
 - PostgreSQL (через Prisma ORM)
 - node-cron — планировщик авто-отмены
-- node-telegram-bot-api — служебный бот администратора (long polling, без публичного домена)
+- Отдельный информационный Telegram без доступа к базе и backend
 - JWT + Argon2id + TOTP (2FA) — авторизация администратора
 - React + TypeScript + Vite — веб-админка (`admin/`)
 
@@ -116,21 +119,14 @@ npm run dev
 - Все операции с изменением статуса слота выполняются в транзакции с блокировкой строки
   (`SELECT ... FOR UPDATE`), что исключает двойное бронирование при гонке запросов.
 
-## Служебный Telegram-бот администратора
+## Администрирование
 
-В RU_STRICT отключён. Следующее описание относится к прежней реализации. Не передавайте его настройки справочнику.
-
-Это временная админ-панель Этапа 1: уведомляет о новых заявках инлайн-кнопками
-«Подтвердить»/«Отклонить» и об авто-отменах.
-
-1. Создайте бота через `@BotFather`, получите токен → `ADMIN_BOT_TOKEN` в `.env`.
-2. Запустите backend, напишите боту `/start` — он пришлёт ваш `chat_id`.
-3. Впишите его в `ADMIN_BOT_CHAT_ID`, перезапустите backend.
+Административный Telegram выведен из эксплуатации. Используйте защищённую веб-панель. Служебные инциденты отправляются по настроенным каналам Shield. Для личных сообщений клиентов предусмотрены VK и MAX.
 
 ## API
 
 Публичные эндпоинты (`/api/*`) требуют заголовок `X-Api-Key` со значением из
-`CHANNEL_API_KEYS` — свой ключ на каждый канал (сайт/telegram/vk/max).
+`CHANNEL_API_KEYS` — свой ключ на каждый канал (сайт/vk/max).
 
 | Метод | Путь | Описание |
 |---|---|---|
@@ -138,12 +134,12 @@ npm run dev
 | GET | `/api/slots?date=YYYY-MM-DD&service_id=` | свободные слоты на дату |
 | GET | `/api/csrf-token` | получить CSRF-токен перед отправкой формы (нужен для канала `site`) |
 | POST | `/api/bookings` | создать заявку (клиент сам) → `pending_confirmation` |
-| GET | `/api/bookings/:id/status?external_id=…` | статус для бота того же канала и чата |
+| POST | `/api/bookings/:id/status` | external_id в теле, статус для бота того же канала и чата |
 | POST | `/api/bookings/:id/cancel` | для сайта нужны телефон и cancel_token из ответа создания. Боты используют cancel-mine с external_id |
 
 Для канала `site` `POST /api/bookings` и `POST /api/bookings/:id/cancel` дополнительно требуют
 заголовок `X-Csrf-Token` (значение из `/api/csrf-token`, живёт 5 минут). Для создания заявки в теле запроса требуется
-`policy_accepted: true` (согласие на обработку персональных данных). Если задан
+`policy_accepted: true` и `consent_version: "consent-1"` (согласие на обработку персональных данных). Если задан
 `SMARTCAPTCHA_SERVER_KEY`, также требуется `captcha_token` — результат прохождения капчи
 Яндекс SmartCaptcha на клиенте.
 
@@ -241,7 +237,7 @@ SmartCaptcha → запрашивает CSRF-токен → отправляет
 Капча (Яндекс SmartCaptcha) включается только если в backend `.env` задан `SMARTCAPTCHA_SERVER_KEY`;
 без него проверка на сервере пропускается (удобно для локальной разработки).
 
-Заглушка политики конфиденциальности — [`site/privacy.html`](site/privacy.html);
+Проект политики обработки данных — [`site/privacy.html`](site/privacy.html);
 перед боевым запуском текст должен быть согласован под требования 152-ФЗ конкретной
 организации.
 
@@ -338,7 +334,7 @@ backend/
   src/routes/public.ts      — клиентское API
   src/routes/admin.ts       — админское API
   src/services/slotBooking.ts — вся бизнес-логика бронирования/статусов
-  src/bots/adminBot.ts      — служебный Telegram-бот (админ-панель)
+  src/bots/adminBot.ts      — отключённый модуль
   src/bots/clientBot.ts     — справочный Telegram-бот
   src/routes/webhook.ts     — вебхуки VK и MAX (POST /webhook/vk, POST /webhook/max)
   src/services/bookingConversation.ts — общий сценарий диалога записи (VK/MAX)
@@ -349,7 +345,7 @@ backend/
 site/
   widget/slotguard-widget.js — встраиваемый виджет записи (vanilla JS)
   demo.html                  — демо-страница с виджетом
-  privacy.html                — заглушка политики конфиденциальности
+  privacy.html                — проект политики обработки данных
 admin/
   src/pages/RequestsPage.tsx    — очередь заявок на подтверждение
   src/pages/CalendarPage.tsx    — календарь со статусами и drag&drop переносом записей
@@ -380,3 +376,7 @@ Roadmap из ТЗ (раздел 11) пройден полностью — Эта
   но UI показывает сразу всех) — расширить `CalendarPage.tsx` фильтром при необходимости.
 
 [Security Shield · административный MAX, проверка и запуск](docs/MAX-ADMIN.md)
+
+## Приглашения и добровольная аналитика
+
+[Выдача кода и 14 целей](docs/legal/REFERRALS_METRIKA.md) · [Результаты](docs/legal/REFERRALS_TEST_REPORT.md) · [Выпуск и откат](docs/legal/DEPLOYMENT_GUIDE.md). Счётчик 115210334 по умолчанию выключен.

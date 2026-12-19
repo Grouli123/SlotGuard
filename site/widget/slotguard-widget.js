@@ -178,6 +178,7 @@
 
       this.serviceSelect = el("select", {}, []);
       this.serviceSelect.addEventListener("change", () => {
+        document.dispatchEvent(new Event("site:service"));
         this.renderCourseOptions();
         this.loadSlots();
       });
@@ -195,12 +196,11 @@
 
       this.nameInput = el("input", { type: "text", placeholder: "Ваше имя", maxlength: "200" });
       this.phoneInput = el("input", { type: "tel", placeholder: "+7 (900) 000-00-00" });
-      // «Приведи друга» — как в ботах: необязательный телефон того, кто пригласил
-      this.referrerInput = el("input", { type: "tel", placeholder: "+7 (900) 000-00-00" });
+      this.referrerInput = el("input", { type:"text", maxlength:"21", placeholder:"Введите код приглашения", autocomplete:"off" });
       // Ловушка для ботов: поле невидимо и недоступно с клавиатуры, люди его не заполняют
       this.honeypotInput = el("input", { type: "text", name: "website", tabindex: "-1", autocomplete: "off", "aria-hidden": "true" });
       attachPhoneMask(this.phoneInput);
-      attachPhoneMask(this.referrerInput);
+
 
       // Согласие на обработку персональных данных — отдельным документом и отдельной
       // галочкой, которая не стоит заранее (152-ФЗ). Политика — ссылкой для ознакомления.
@@ -210,7 +210,7 @@
         el("a", { href: this.consentUrl, target: "_blank", rel: "noopener", text: "согласие на обработку персональных данных" }),
       ]);
       const policyNote = el("p", { class: "sg-policy-note" }, [
-        document.createTextNode("Как мы обрабатываем и защищаем данные — в "),
+        document.createTextNode("Запись для взрослых 18+. Не передавайте медицинские сведения. Как мы обрабатываем и защищаем данные — в "),
         el("a", { href: this.privacyUrl, target: "_blank", rel: "noopener", text: "Политике обработки персональных данных" }),
         document.createTextNode("."),
       ]);
@@ -227,11 +227,11 @@
           el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Имя")]), this.nameInput]),
           el("div", { class: "sg-field" }, [el("label", {}, [document.createTextNode("Телефон")]), this.phoneInput]),
           el("div", { class: "sg-field" }, [
-            el("label", {}, [document.createTextNode("Вас пригласил друг? Его телефон (необязательно)")]),
+            el("label", {}, [document.createTextNode("Вас пригласил друг? Код приглашения (необязательно)")]),
             this.referrerInput,
             el("p", {
               class: "sg-field-hint",
-              text: "Для новых клиентов: скидка 15% на первый визит вместо 10%, а другу — бонус 15%.",
+              text: "Свой код после подтверждения записи можно узнать у мастера или в VK и MAX. Для новых клиентов: скидка 15% на первый визит вместо 10%, а другу — бонус 15%.",
             }),
           ]),
           el("div", { class: "sg-hp", "aria-hidden": "true" }, [this.honeypotInput]),
@@ -346,7 +346,7 @@
           `Сейчас выберите время первого сеанса — остальные ${this.courseSessions - 1} мастер согласует с вами. ` +
           `Курс действует ${course.validityMonths} мес., оплата на месте при первом визите. ` +
           "Курс уже со скидкой, поэтому скидки первого визита и «Приведи друга» к нему не добавляются " +
-          "(если вас пригласил друг — укажите его телефон, свой бонус он получит).";
+          "(если вас пригласил друг — укажите его код, свой бонус он получит).";
         this.courseNote.classList.remove("sg-hidden");
       } else {
         this.courseNote.classList.add("sg-hidden");
@@ -419,6 +419,7 @@
 
     selectSlot(slot, btn) {
       this.selectedSlot = slot;
+      document.dispatchEvent(new Event("site:slot"));
       this.idempotencyKey = newIdempotencyKey();
       Array.from(this.slotsContainer.children).forEach((c) => c.classList.remove("sg-selected"));
       btn.classList.add("sg-selected");
@@ -433,23 +434,32 @@
     // Загрузка только при разрешении сервера.
     maybeRenderCaptcha() {
       if (!this.captchaSiteKey || this.captchaWidgetId !== null) return;
-      const renderWhenReady = () => {
-        if (!window.smartCaptcha) return setTimeout(renderWhenReady, 200);
-        this.captchaWidgetId = window.smartCaptcha.render(this.captchaContainer, {
-          sitekey: this.captchaSiteKey,
-          hl: "ru",
-          callback: (token) => { this.captchaToken = token; },
-        });
+      const frame=document.createElement("iframe");
+      this.captchaWidgetId=frame;
+      frame.title="Проверка SmartCaptcha";
+      frame.sandbox="allow-scripts allow-forms";
+      frame.referrerPolicy="no-referrer";
+      frame.style.cssText="width:100%;height:110px;border:0";
+      const listen=(e)=>{
+        if(this.captchaWidgetId!==frame || e.source!==frame.contentWindow || e.origin!=="null")return;
+        if(e.data==="ready"){
+          this.captchaToken="";
+          frame.contentWindow.postMessage({sitekey:this.captchaSiteKey},"*");
+        }
+        if(e.data==="challenge")frame.style.height="480px";
+        if(e.data==="compact")frame.style.height="110px";
+        if(typeof e.data?.token==="string")this.captchaToken=e.data.token;
+        if(e.data==="failed")this.showMessage("Проверка не загрузилась. Обновите страницу или позвоните мастеру.", "error");
       };
-      if (!document.getElementById("sg-captcha-script")) {
-        const script = document.createElement("script");
-        script.id = "sg-captcha-script";
-        script.src = "https://smartcaptcha.yandexcloud.net/captcha.js";
-        script.async = true;
-        script.defer = true;
-        document.head.appendChild(script);
-      }
-      renderWhenReady();
+      this.resetCaptcha=()=>{
+        window.removeEventListener("message",listen);
+        frame.remove();
+        this.captchaWidgetId=null;
+        this.captchaToken="";
+      };
+      window.addEventListener("message",listen);
+      frame.src="/captcha-frame.html";
+      this.captchaContainer.replaceChildren(frame);
     }
 
     async submit() {
@@ -459,14 +469,9 @@
       if (!this.nameInput.value.trim()) return this.showMessage("Укажите имя.", "error");
       const clientPhone = fullPhone(this.phoneInput);
       if (!clientPhone) return this.showMessage("Укажите номер телефона полностью: +7 и 10 цифр.", "error");
-      const referrerTyped = phoneDigits(this.referrerInput.value).length > 0;
-      const referrer = fullPhone(this.referrerInput);
-      if (referrerTyped && !referrer) {
-        return this.showMessage("Номер друга введён не полностью — допишите его или очистите поле.", "error");
-      }
-      if (referrer && referrer === clientPhone) {
-        return this.showMessage("В поле «Вас пригласил друг?» нужен номер друга, а не ваш.", "error");
-      }
+      const referrer = this.referrerInput.value.trim().toUpperCase();
+      if (referrer && !/^LAVI-[A-F0-9]{16}$/.test(referrer))
+        return this.showMessage("Проверьте код приглашения. Можно оставить поле пустым.", "error");
       if (!this.consentCheckbox.checked) {
         return this.showMessage("Необходимо согласие на обработку персональных данных.", "error");
       }
@@ -486,7 +491,7 @@
             start_at: this.selectedSlot.startAt,
             client_name: this.nameInput.value.trim(),
             client_phone: clientPhone,
-            referrer_phone: referrer || undefined,
+            consent_version:"consent-1", referral_code: referrer || undefined,
             policy_accepted: true,
             captcha_token: this.captchaToken || undefined,
             idempotency_key: this.idempotencyKey || newIdempotencyKey(),
@@ -495,15 +500,15 @@
           },
         });
 
+        if (!Number.isInteger(booking.id) || booking.id<=0) throw new Error("Invalid booking response");
+        this.resetCaptcha?.();
+        this.referrerInput.value="";
+        this.root.querySelector(".invite-prefill")?.remove();
         // Для аналитики сайта (Яндекс Метрика и т.п.) — виджет сам ничего никуда не отправляет
-        const bookedService = this.selectedService();
         this.root.dispatchEvent(new CustomEvent("slotguard:booked", {
           bubbles: true,
           detail: {
-            bookingId: booking.id,
-            serviceName: bookedService ? bookedService.name : null,
             courseSessions: booking.courseSessions || 1,
-            price: Number(booking.coursePrice || (bookedService && bookedService.price) || 0),
           },
         }));
 
@@ -520,6 +525,7 @@
         this.idempotencyKey = null;
         this.loadSlots();
       } catch (err) {
+        if(this.captchaWidgetId){this.resetCaptcha();this.maybeRenderCaptcha();}
         if (err.code === "SLOT_TAKEN" || err.code === "OUTSIDE_AVAILABILITY") {
           this.showMessage("Это время только что заняли. Выберите другое.", "error");
           this.loadSlots();
@@ -528,7 +534,7 @@
           this.loadSlots();
         } else if (err.code === "TOO_MANY_PENDING") {
           this.showMessage("У вас уже есть неподтверждённые заявки. Дождитесь звонка мастера.", "error");
-        } else if (["INVALID_PHONE", "INVALID_REFERRER_PHONE", "BLOCKED", "TOO_MANY_BOOKINGS", "BOT_DETECTED"].includes(err.code)) {
+        } else if (["INVALID_PHONE", "BLOCKED", "TOO_MANY_BOOKINGS", "BOT_DETECTED"].includes(err.code)) {
           this.showMessage(err.message, "error");
         } else if (err.code === "CAPTCHA_FAILED") {
           this.showMessage("Подтвердите, что вы не робот, и отправьте заявку ещё раз.", "error");

@@ -22,12 +22,20 @@ webhookRouter.post("/shield-max",asyncHandler(accept));
 // Диалоги живут в памяти процесса. Ограничиваем их число, чтобы поток событий от множества
 // пользователей не съел всю память: при переполнении вытесняем самый давний диалог.
 const MAX_CONVERSATIONS = 5000;
+const expiry = new Map<Map<any,any>,Map<any,number>>();
+setInterval(()=>{
+  for(const [map,dates] of expiry) for(const [id,until] of dates)
+    if(until<=Date.now()){map.delete(id);dates.delete(id)}
+},60000).unref();
 function remember<K, V>(map: Map<K, V>, key: K, value: V): void {
   map.delete(key);
   map.set(key, value);
+  const dates=expiry.get(map) ?? new Map();
+  expiry.set(map,dates);
+  dates.set(key,Date.now()+15*60000);
   if (map.size > MAX_CONVERSATIONS) {
     const oldest = map.keys().next().value as K;
-    map.delete(oldest);
+    map.delete(oldest); dates.delete(oldest);
   }
 }
 
@@ -161,10 +169,11 @@ webhookRouter.post("/vk", asyncHandler(async (req, res) => {
 async function processVk(body: any) {
   if (body.type === "message_new") {
     const message = body.object?.message;
-    if (message?.from_id > 0) await handleVkMessage(message.from_id,message.text ?? "",message.payload);
+    if (message?.from_id > 0 && message.peer_id === message.from_id) await handleVkMessage(message.from_id,message.text ?? "",message.payload);
   } else {
     const event = body.object;
     if (!event?.user_id || !event.event_id || !event.peer_id) throw new Error("Missing callback fields");
+    if (event.peer_id !== event.user_id) return;
     await vkAnswerMessageEvent(event.event_id,event.user_id,event.peer_id).catch(() => undefined);
     const payload = typeof event.payload === "string" ? event.payload : JSON.stringify(event.payload ?? {});
     await handleVkMessage(event.user_id,"",payload);
@@ -286,6 +295,7 @@ async function processMax(update: any) {
     getMaxConversation(userId); // новый диалог
     await sendMaxIntro(userId);
   } else if (update.update_type === "message_callback" && update.callback?.user?.user_id) {
+    if (update.message?.recipient?.chat_type !== "dialog") return;
     await handleMaxCallback(
       String(update.callback.user.user_id),
       String(update.callback.payload ?? ""),
@@ -294,7 +304,7 @@ async function processMax(update: any) {
     );
   } else if (update.update_type === "message_created" && update.message?.sender && !update.message.sender.is_bot) {
     // Только личный диалог с ботом (в групповых чатах бот не записывает)
-    if (update.message.recipient?.chat_type && update.message.recipient.chat_type !== "dialog") return;
+    if (update.message.recipient?.chat_type !== "dialog") return;
     const attachments: unknown[] = update.message.body?.attachments ?? [];
     const contactPhone = attachments.map(phoneFromContactAttachment).find(Boolean) ?? null;
     await handleMaxMessage(String(update.message.sender.user_id), update.message.body?.text ?? "", contactPhone);

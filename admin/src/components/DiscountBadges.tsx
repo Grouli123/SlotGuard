@@ -19,10 +19,10 @@ export function DiscountBadges({ booking }: { booking: Booking }) {
         : "без скидки";
     badges.push({ text: `✅ Пришёл · ${paid}`, tone: "done" });
   } else if (d) {
-    if (d.firstVisit) badges.push({ text: "🎁 Первый визит", tone: "gift" });
-    if (d.referredBy) {
+    if (d.firstVisit && !d.hasReferral) badges.push({ text: "🎁 Первый визит", tone: "gift" });
+    if (d.hasReferral) {
       badges.push({
-        text: `👥 По приглашению от ${d.referredByName ? `${d.referredByName}, ` : ""}${d.referredBy}`,
+        text: "👥 По приглашению · 15%",
         tone: "friend",
       });
     }

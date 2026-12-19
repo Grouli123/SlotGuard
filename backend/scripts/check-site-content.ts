@@ -65,8 +65,7 @@ const pageTexts: [string, string][] = [
 const widgetTexts: [string, string][] = [
   ["Форма: подсказка «Приведи друга»", REFERRER_FIELD_HINT],
   ["Форма: неполный номер", BOOKING_MESSAGES.phoneIncomplete],
-  ["Форма: неполный номер друга", BOOKING_MESSAGES.referrerIncomplete],
-  ["Форма: свой номер в поле друга", BOOKING_MESSAGES.referrerIsSelf],
+  ["Форма: неверный код приглашения", BOOKING_MESSAGES.referrerIncomplete],
   ["Форма: время заняли", BOOKING_MESSAGES.slotTaken],
   ["Форма: неподтверждённые заявки", BOOKING_MESSAGES.tooManyPending],
   ["Форма: ошибка отправки", BOOKING_MESSAGES.sendFailed],

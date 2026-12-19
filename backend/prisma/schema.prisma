@@ -167,6 +167,7 @@ model Booking {
   cancelReason    String?     @map("cancel_reason")
   expiresAt       DateTime?   @map("expires_at")
   idempotencyKey  String?     @unique @map("idempotency_key")
+  inviteResult String?
   reminderSentAt  DateTime?   @map("reminder_sent_at")
   // Заявка на курс: 1 — разовый сеанс, 5 или 10 — курс со скидкой (см. lib/discounts.ts).
   // Время записи — первый сеанс курса, остальные мастер согласует с клиентом.
@@ -192,6 +193,10 @@ model Booking {
 }
 
 model Client {
+  inviteCode String? @unique
+  access ReferralAccess? @relation("access")
+  linked ReferralAccess[] @relation("linked")
+  erasedAt DateTime?
   id         Int      @id @default(autoincrement())
   name       String
   phone      String
@@ -373,4 +378,99 @@ model ShieldWindow {
   key     String   @id
   until   DateTime @db.Timestamptz(3)
   count   Int      @default(1)
+}
+
+model LegalVersion {
+  id String @id
+  kind String
+  revision String
+  content String
+  sha256 String
+  previous String?
+  status String @default("published")
+  created DateTime @default(now())
+  published DateTime @default(now())
+  effective DateTime @default(now())
+  @@unique([kind,revision])
+}
+
+model ConsentEvent {
+  id Int @id @default(autoincrement())
+  clientId Int
+  bookingId Int?
+  kind String
+  version String?
+  hash String?
+  channel String
+  action String
+  status String
+  at DateTime @default(now())
+  @@index([clientId,kind,id])
+}
+
+model PrivacyRequest {
+  id Int @id @default(autoincrement())
+  clientId Int
+  type String
+  received DateTime @default(now())
+  due DateTime?
+  owner Int?
+  result String?
+  status String @default("new")
+  completed DateTime?
+}
+
+model PrivacyLog {
+  id Int @id @default(autoincrement())
+  at DateTime @default(now())
+  event String
+  subject Int?
+  actor Int?
+  counts Json
+  batch String? @unique
+}
+
+model StudioReview {
+  id Int @id @default(autoincrement())
+  text String
+  date DateTime
+  source String
+  rank Int @default(0)
+  status String @default("draft")
+  evidence String?
+  updated DateTime @updatedAt
+}
+
+model PrivacyConfig {
+  id Int @id @default(1)
+  reminders Boolean @default(true)
+  hours Int[] @default([24,2])
+  historyDays Int @default(1095)
+  cancelledDays Int @default(365)
+}
+
+model VisitNotice {
+  id Int @id @default(autoincrement())
+  bookingId Int
+  start DateTime
+  hours Int
+  status String
+  attempts Int @default(0)
+  updated DateTime @updatedAt
+  @@unique([bookingId,start,hours])
+}
+
+model ReminderStop {
+  key String @id
+}
+
+model ReferralAccess {
+  clientId Int @id
+  ownerId Int
+  ticketHash String? @unique
+  expires DateTime?
+  verifiedAt DateTime @default(now())
+  client Client @relation("access",fields:[clientId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+  owner Client @relation("linked",fields:[ownerId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  @@index([ownerId])
 }

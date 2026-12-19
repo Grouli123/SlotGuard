@@ -633,3 +633,25 @@ input[type=checkbox],input[type=radio] {accent-color:var(--primary)}
   .topbar button {padding:8px 12px}
   .shield-grid article:last-child:nth-child(odd) {grid-column:1/-1}
 }
+.pd{max-width:1060px;margin:auto;overflow-wrap:anywhere}
+.pd article{border:1px solid #634e37;border-radius:20px;padding:clamp(16px,3vw,30px);margin:18px 0;background:#211c18}
+.pd form,.pd-tabs{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+.pd label{display:grid;gap:8px;min-width:0;font-size:14px}
+.pd label:has(input[type=checkbox]){display:flex;align-items:center}
+.pd input[type=checkbox]{width:18px}
+.pd button[aria-pressed=false]{background:#302721;color:#f4e8d5}
+.pd pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.pd details{padding:16px 0;border-bottom:1px solid #564431}
+.pd summary{cursor:pointer;color:#eed0a2}
+.pd textarea{width:100%;min-height:120px}
+.pd input,.pd select,.pd textarea{max-width:100%;min-width:0}
+@media(min-width:960px){.topbar nav{flex-wrap:wrap}}
+.pd button{font:inherit;font-size:.92rem;line-height:1.35;min-height:44px;padding:.65rem .95rem;border-radius:16px;border:1px solid #916d44;cursor:pointer;background:#e6c28e;color:#21170f}
+.pd button:hover,.pd button:focus-visible{outline:2px solid #f5d6a5;outline-offset:2px}
+.pd button:disabled{background:#473e33;color:#d4c6b1;cursor:default}
+.pd-tabs button{flex:1 1 auto}
+.pd summary{min-height:36px}
+
+.pd-invite{margin-top:16px;padding:18px;border:1px solid #987248;border-radius:16px;color:#ffe1a0;overflow-wrap:anywhere}
+.pd-invite strong,.pd-invite b{user-select:all;letter-spacing:.03em}
+.pd-invite button,.pd .pd-tabs button{max-width:100%;white-space:normal;overflow-wrap:anywhere}

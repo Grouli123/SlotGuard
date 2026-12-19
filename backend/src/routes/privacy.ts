@@ -1,0 +1,271 @@
+import { Router } from "express";
+import { z } from "zod";
+import { asyncHandler as handle } from "../middleware/asyncHandler";
+import { prisma as db } from "../db";
+import { authorizeInvite,totals,revokeInvite } from "../services/invitations";
+import { preview, redact, retention, settings } from "../services/privacy";
+import { policyReport } from "../shield/policy";
+import { backup } from "../shield/health";
+import { config } from "../config";
+import { HttpError } from "../lib/httpError";
+
+export const privacy = Router();
+const id = z.number().int().positive().max(2147483647);
+const date = z
+  .string()
+  .datetime()
+  .transform((s) => new Date(s));
+const types = z.enum(["access", "correct", "withdraw", "stop", "delete", "other"]);
+const confirmed = z.literal(true);
+const recent = { orderBy: { id: "desc" as const }, take: 50 };
+privacy.use((_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
+privacy.post(
+  "/overview",
+  handle(async (req, res) => {
+    const { clientId, phone, channel, status, before } = z
+      .object({
+        clientId: id.optional(),
+        phone: z
+          .string()
+          .regex(/^\+7\d{10}$/)
+          .optional(),
+        channel: z.enum(["vk", "max", "site", "unknown", "admin"]).optional(),
+        status: z.enum(["given", "withdrawn", "legacy"]).optional(),
+        before: id.optional(),
+      })
+      .parse(req.body);
+    const clients = await db.client.findMany({
+      ...recent,
+      where: { id: clientId, phone, erasedAt: null },
+      select: { id: true, phone: true, createdAt: true },
+    });
+    const filter = { clientId: phone ? { in: clients.map((c) => c.id) } : clientId };
+    const [total, given, withdrawn, requests, waiting, history, queue, docs, logs, reviews, notices, manual] =
+      await Promise.all([
+        db.client.count({ where: { erasedAt: null } }),
+        db.consentEvent.count({ where: { status: "given" } }),
+        db.consentEvent.count({ where: { status: "withdrawn" } }),
+        db.privacyRequest.count(),
+        db.privacyRequest.count({ where: { completed: null } }),
+        db.consentEvent.findMany({
+          ...recent,
+          where: { ...filter, channel, status, id: before ? { lt: before } : undefined },
+        }),
+        db.privacyRequest.findMany({
+          ...recent,
+          where: filter,
+          orderBy: [{ completed: { sort: "asc", nulls: "first" } }, { id: "desc" }],
+        }),
+        db.legalVersion.findMany({ orderBy: { published: "desc" } }),
+        db.privacyLog.findMany(recent),
+        db.studioReview.findMany(recent),
+        db.visitNotice.findMany(recent),
+        db.booking.findMany({
+          where: {
+            channel: { in: ["phone", "site"] },
+            status: "confirmed",
+            visitedAt: null,
+            startAt: { gt: new Date(), lt: new Date(Date.now() + 86400000) },
+          },
+          select: { id: true, startAt: true },
+          orderBy: { startAt: "asc" },
+          take: 50,
+        }),
+      ]);
+    res.json({
+      referrals: await totals(db),
+      total,
+      given,
+      withdrawn,
+      requests,
+      waiting,
+      history,
+      queue,
+      docs,
+      logs,
+      reviews,
+      notices,
+      manual,
+      clients: clients.map((c) => ({ ...c, phone: "•••" + c.phone.slice(-4) })),
+      limits: await settings(),
+      expired: await retention(),
+      manualMode: process.env.PRIVACY_REDACT === "manual",
+      policy: policyReport(),
+      backup: await backup(),
+      captcha: !!config.smartCaptchaServerKey,
+      vk: !!config.vk.groupToken,
+      max: !!config.max.botToken,
+    });
+  }),
+);
+privacy.post(
+  "/case",
+  handle(async (req, res) => {
+    const { clientId, type, due, received } = z
+      .object({ clientId: id, type: types, due: date, received: date })
+      .parse(req.body);
+    if (+received > Date.now() || due < received) throw new HttpError(400, "Проверьте даты");
+    await db.client.findUniqueOrThrow({ where: { id: clientId } });
+    res.json(
+      await db.privacyRequest.create({ data: { clientId, type, due, received, owner: req.admin!.id } }),
+    );
+  }),
+);
+privacy.post(
+  "/resolve",
+  handle(async (req, res) => {
+    const { request, result, due, name } = z
+      .object({
+        request: id,
+        name:z.string().trim().min(1).max(100).regex(/^[\p{L} '-]+$/u).optional(),
+        verified: confirmed,
+        due: date,
+        result: z.enum(["review", "fulfilled", "legal_hold", "refused", "withdrawn"]),
+      })
+      .parse(req.body);
+    await db.$transaction(
+      async (tx) => {
+        const row = await tx.privacyRequest.findUniqueOrThrow({ where: { id: request } });
+        if (
+          due < row.received ||
+          (result === "withdrawn" && row.type !== "withdraw") ||
+          (row.type === "withdraw" && result === "fulfilled")
+        )
+          throw new HttpError(400, "Проверьте результат отзыва и срок");
+        const now = new Date();
+        const update = await tx.privacyRequest.updateMany({
+          where: { id: request, completed: null },
+          data: {
+            due,
+            owner: req.admin!.id,
+            status: result === "review" ? "review" : "closed",
+            result,
+            completed: result === "review" ? null : now,
+          },
+        });
+        if (!update.count) throw new HttpError(409, "Уже закрыто");
+        if (name) {
+          if(row.type!=="correct" || result!=="fulfilled")throw new HttpError(400,"Проверьте вид обращения");
+          const changed=await tx.client.updateMany({where:{id:row.clientId,erasedAt:null},data:{name}});
+          if(!changed.count)throw new HttpError(409,"Карточка недоступна");
+        }
+        if (result === "withdrawn") {
+          const clientId = row.clientId;
+          await tx.referralAccess.deleteMany({where:{clientId}});
+          const prev = await tx.consentEvent.findFirst({
+            where: { clientId, kind: "processing" },
+            orderBy: { id: "desc" },
+          });
+          if (!prev || prev.status === "withdrawn") throw new HttpError(409, "Нет активного согласия");
+          await tx.consentEvent.create({
+            data: {
+              clientId,
+              version: prev.version,
+              hash: prev.hash,
+              kind: prev.kind,
+              channel: "admin",
+              status: "withdrawn",
+              action: "case-" + request,
+            },
+          });
+          const rows = await tx.booking.findMany({
+            where: { clientId, channel: { in: ["max", "vk"] }, channelUserId: { not: null } },
+          });
+          for (const b of rows) {
+            const key = b.channel + ":" + b.channelUserId;
+            await tx.reminderStop.upsert({ where: { key }, create: { key }, update: {} });
+          }
+        }
+        await tx.privacyLog.create({
+          data: { event: "case_" + result, subject: row.clientId, actor: req.admin!.id, counts: { request } },
+        });
+      },
+      { isolationLevel: "Serializable" },
+    );
+    res.json({ ok: true });
+  }),
+);
+privacy.post(
+  "/preview",
+  handle(async (req, res) => {
+    res.json(await db.$transaction((tx) => preview(tx, id.parse(req.body.clientId))));
+  }),
+);
+privacy.post(
+  "/redact",
+  handle(async (req, res) => {
+    const a = z
+      .object({ clientId: id, request: id, verified: confirmed, noHold: confirmed, confirm: z.string() })
+      .parse(req.body);
+    if (a.confirm !== "СНЯТЬ " + a.clientId) throw new HttpError(400, "Подтвердите ID");
+    res.json(await redact(a.clientId, req.admin!.id, a.request));
+  }),
+);
+privacy.post(
+  "/code",
+  handle(async (req, res) => {
+    const clientId = id.parse(req.body.clientId);
+    confirmed.parse(req.body.verified);
+    const action=z.enum(["show","ticket","revoke"]).default("show").parse(req.body.action);
+    if(action==="revoke"){await revokeInvite(clientId,req.admin!.id);res.json({revoked:true});return;}
+    res.json(await authorizeInvite(clientId,req.admin!.id,action==="ticket") ?? {code:null});
+  }),
+);
+privacy.post(
+  "/settings",
+  handle(async (req, res) => {
+    const data = z
+      .object({
+        reminders: z.boolean(),
+        hours: z
+          .array(z.number().int().min(1).max(72))
+          .min(1)
+          .max(2)
+          .refine((v) => new Set(v).size === v.length),
+        historyDays: id.max(1095),
+        cancelledDays: id.max(365),
+      })
+      .parse(req.body);
+    res.json(await db.privacyConfig.upsert({ where: { id: 1 }, create: data, update: data }));
+  }),
+);
+privacy.post(
+  "/review",
+  handle(async (req, res) => {
+    const { review, authorized, ...data } = z
+      .object({
+        review: id.optional(),
+        authorized: z.boolean(),
+        text: z
+          .string()
+          .trim()
+          .min(1)
+          .max(1200)
+          .refine((t) => !/@|https?:|www\.|(?:\d[\s()+-]*){7}/i.test(t)),
+        source: z.enum(["VK", "offline"]),
+        date,
+        rank: z.number().int().min(0).max(999),
+        evidence: z
+          .string()
+          .trim()
+          .max(50)
+          .regex(/^[A-Za-z0-9_-]*$/),
+        status: z.enum(["draft", "published", "withdrawn"]),
+      })
+      .parse(req.body);
+    if (data.status === "published" && (!authorized || !data.evidence))
+      throw new HttpError(400, "Нет подтверждения прав");
+    await db.$transaction(async (tx) => {
+      const row = review
+        ? await tx.studioReview.update({ where: { id: review }, data })
+        : await tx.studioReview.create({ data });
+      await tx.privacyLog.create({
+        data: { actor: req.admin!.id, event: "review_" + row.status, counts: { review: row.id, authorized } },
+      });
+    });
+    res.json({ ok: true });
+  }),
+);

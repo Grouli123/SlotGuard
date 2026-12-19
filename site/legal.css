@@ -76,3 +76,6 @@
   border-radius: 4px;
   padding: 0 4px;
 }
+.legal{overflow-wrap:anywhere}
+.legal a:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+@media print{body,.legal,.legal *{background:white!important;color:#221c18!important;box-shadow:none!important} .legal{padding:0;max-width:none} .legal p{orphans:3;widows:3}}

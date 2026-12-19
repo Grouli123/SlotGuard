@@ -2319,7 +2319,7 @@ body.modal-open {
 
 /* Плашка согласия на cookie (Яндекс Метрика) */
 .cookie-banner {
-  position: fixed;
+  position: static;
   left: 16px;
   right: 16px;
   bottom: 16px;
@@ -2468,3 +2468,27 @@ section{padding:76px 0;scroll-margin-top:84px}
 @keyframes sg-cabinet-enter{from{transform:scale(1)}to{transform:scale(1.13) translate(-1%, -1%)}}
 @media(max-width:760px){.hero-media{aspect-ratio:4/5}.hero-media .hero-media-img{object-position:50% 70%}}
 @media(prefers-reduced-motion:reduce){.hero-media .hero-media-img{animation:none;transform:none}}
+#reviews[hidden]{display:none}
+#reviews blockquote{margin:1rem 0;padding:1.4rem;background:var(--sg-surface);border-left:2px solid var(--sg-gold);overflow-wrap:anywhere}
+#reviews footer{margin-top:1rem;color:var(--sg-gold)}
+.cookie-banner{margin:110px auto 16px;width:min(720px,94%);box-sizing:border-box}.cookie-banner-actions{flex-wrap:wrap}
+[data-slotguard-widget] .sg-policy-note,[data-slotguard-widget] .sg-consent label{color:#ddcfbc}
+
+.friends{margin:28px 0 0;padding:clamp(20px,4vw,48px);display:grid;grid-template-columns:1fr 1fr;gap:26px;align-items:center;background:linear-gradient(120deg,#30251d,#191513);border:1px solid #73573d;border-radius:24px;color:#fff4df}
+.friends>div{min-width:0}
+.friends h3{font:500 clamp(32px,4vw,46px)/1.1 "Cormorant Garamond",serif;margin:12px 0}
+.friends a,.invite-prefill{color:#edcd98;text-decoration:underline}
+.friends p{font-size:15px;line-height:1.55;color:#ebdfd1;margin:10px 0;overflow-wrap:anywhere}
+.friends button,.friends input{margin:6px 0;min-height:44px;max-width:100%;white-space:normal}
+.friends input{border-radius:12px;border:1px solid #a68b69;color:#fff3dc;background:#161211;padding:12px;width:100%;font-size:16px}
+#invitePanel{padding-top:12px}
+#myCode{color:#ffdc99;font-size:clamp(16px,2vw,22px);overflow-wrap:anywhere;user-select:all}
+#myLink{font-size:13px;user-select:all}
+#bonusGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0}
+#bonusGrid div{background:#ffffff09;border-radius:12px;padding:12px}
+#bonusGrid dt{font-size:13px;color:#e4d7c6;overflow-wrap:anywhere}
+#bonusGrid dd{margin:4px 0 0;color:#ffdc99;font-size:24px}
+@media(max-width:780px){.friends{grid-template-columns:1fr;gap:10px}.friends button{width:100%}}
+
+body:has(#invitePanel:not([hidden])) .sticky-cta{display:none}
+#friends{scroll-margin-top:100px}

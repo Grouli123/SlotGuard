@@ -48,14 +48,14 @@ dc() (
 )
 dc "$P" config -q
 dc "$P" config --services
-git clone --branch feature/152fz-rkn-compliance https://github.com/Grouli123/SlotGuard.git "$SRC"
+git clone --branch feature/referrals-metrika https://github.com/Grouli123/SlotGuard.git "$SRC"
 git -C "$SRC" checkout --detach "$SHA"
 git -C "$SRC" merge-base --is-ancestor "$OLD" "$SHA"
 git -C "$SRC" branch -r --contains "$SHA"
 git -C "$SRC" diff --name-status "$OLD" "$SHA" -- backend/prisma/migrations site admin ops
 ~~~
 
-Проверить все слои в сохранённом порядке, включая основной, telegram, schedule, timezone, new.yml, runtime.yml, patch.yml, max-admin.yml и все final.yml. При другом пути инвентаризации использовать подтверждённый каталог, не угадывать состав. Проверить чтение отчёта, сертификата, прежний volume PostgreSQL, сеть и права. Оставить DATA_POLICY=RU_STRICT, TELEGRAM_ENABLED=false, действующий список RU_APPROVED, SMTP, MAX, VK, SHIELD_INBOX_KEY и секреты без изменений. Единственный новый необязательный параметр PRIVACY_REDACT=preview, это значение по умолчанию.
+Проверить все слои в сохранённом порядке, включая основной, telegram, schedule, timezone, new.yml, runtime.yml, patch.yml, max-admin.yml и все final.yml. При другом пути инвентаризации использовать подтверждённый каталог, не угадывать состав. Проверить чтение отчёта, сертификата, прежний volume PostgreSQL, сеть и права. Оставить DATA_POLICY=RU_STRICT, TELEGRAM_ENABLED=false, действующий список RU_APPROVED, SMTP, MAX, VK, SHIELD_INBOX_KEY и секреты без изменений. Оставить PRIVACY_REDACT=preview и METRIKA_ENABLED=false. Не добавлять metrika до отдельного допуска.
 
 ## 2. Сборка и подготовка
 
@@ -83,14 +83,32 @@ for part in site admin; do
   mkdir -m 755 "$WEB/$part.new-$SHA"
 done
 cp -a "$SRC/site/." "$WEB/site.new-$SHA/"
+test -f "$WEB/site/config.js" && test ! -L "$WEB/site/config.js" || exit 1
 cp -a "$WEB/site/config.js" "$WEB/site.new-$SHA/config.js"
+python3 - "$WEB/site.new-$SHA/config.js" <<'PYCODE'
+import pathlib, re, sys
+p=pathlib.Path(sys.argv[1])
+s=p.read_text()
+v,n=re.subn(r'(?m)^([ \t]*var METRIKA_ID[ \t]*=[ \t]*)"[0-9]*";',r'\g<1>"115210334";',s)
+if n!=1 or not re.search(r'metrikaId:\s*METRIKA_ID\b',s):
+    raise SystemExit("STOP — проверить формат локального config.js")
+p.write_text(v)
+PYCODE
 cp -a "$WEB/admin/." "$WEB/admin.new-$SHA/"
 cp -a "$SRC/admin/dist/." "$WEB/admin.new-$SHA/"
 chmod -R a+rX "$WEB/site.new-$SHA" "$WEB/admin.new-$SHA"
 nginx -t
 ~~~
 
-Ограничить доступ к новым и старым каталогам вне document root. Проверить права владельца и ACL. Для SmartCaptcha сохранить публичный ysc1_ в config.js и серверный ysc2_ только в SMARTCAPTCHA_SERVER_KEY, домен и разрешение captcha. Проверить /api/browser-policy. METRIKA_ID оставлять пустым при строгом режиме. Для разрешённого отдельного стенда после оценки вне строгого режима задать числовой ID, отключить Вебвизор и сбор форм, проверить отказ, согласие, отзыв и сеть. Не ослаблять production ради счётчика.
+Ограничить доступ к новым и старым каталогам вне document root. Проверить права владельца и ACL. Для SmartCaptcha сохранить публичный ysc1_ в config.js и серверный ysc2_ только в SMARTCAPTCHA_SERVER_KEY, домен и разрешение captcha. Проверить /api/browser-policy. Проверить номер 115210334 в подготовленной копии. [Условия активации](REFERRALS_METRIKA.md) независимы от установки.
+
+Сохранить прежний активный include сайта вне web root. Сравнить ops/nginx/site.conf с действующим блоком HTTPS и подготовить проверенную копию с локальными путями, сертификатами, прокси и лимитами. Только /measure.html и /captcha-frame.html должны разрешать вложение с того же сайта. Проверить наследование заголовков, отсутствие X-Frame-Options DENY на этих двух ответах, наличие запрета для основной страницы. Не добавлять провайдеров в script-src главной страницы. Обязательна проверка реальной SmartCaptcha на стенде. Если существующий файл не является отдельным include сайта, не применять команды замены файла до адаптации путей.
+
+~~~bash
+: "${SITE_INC:?absolute path to regular active include}" "${STAGED_INC:?reviewed new include}"
+[[ $SITE_INC = /* && ! -L $SITE_INC && -f $SITE_INC && -s $STAGED_INC ]]
+cp -p "$SITE_INC" "$N/nginx.before"
+~~~
 
 ## 3. Окно обслуживания и миграция
 
@@ -108,13 +126,15 @@ prisma_release() {
 prisma_release status || echo "STOP — проверьте причину перед продолжением"
 ~~~
 
-При ожидающей миграции status может вернуть 1. Остановиться и вручную проверить причину. Допускается только ожидающая 20261218000100_privacy при 17 согласованных предыдущих миграциях. При ошибке соединения, незавершённых миграциях или расхождении остановиться. Миграция выдаёт точечные права существующим ролям. Не запускать повторную настройку ролей, seed, reset, db push или down.
+При ожидающей миграции status может вернуть 1. Остановиться и вручную проверить причину. После 17 базовых миграций допустимы только 20261218000100_privacy и 20261219000100_invites в этом порядке. Если первая уже применена, ожидается только вторая. В итоге 19 миграций. При ошибке соединения, незавершённых миграциях или расхождении остановиться. Миграция выдаёт точечные права существующим ролям. Не запускать повторную настройку ролей, seed, reset, db push или down.
 
 ~~~bash
 prisma_release deploy
 prisma_release status
 dc "$N" exec -T postgres sh -ec 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
 SELECT count(*) FROM "LegalVersion";
+SELECT has_table_privilege('sg_runtime','"ReferralAccess"','UPDATE'),
+       has_table_privilege('sg_backup','"ReferralAccess"','SELECT'); -- обе true
 SELECT has_table_privilege('sg_runtime','"ConsentEvent"','INSERT'),
        has_table_privilege('sg_runtime','"ConsentEvent"','DELETE');
 INSERT INTO "PrivacyConfig"(id,reminders) VALUES (1,false) ON CONFLICT DO NOTHING;
@@ -122,7 +142,7 @@ SELECT reminders FROM "PrivacyConfig" WHERE id=1;
 SQL
 ~~~
 
-Ожидаются 5, true/false и false. Последняя вставка блокирует новые напоминания при первом развёртывании до сверки старых согласий и адресатов. В чистой конфигурации по умолчанию они включены. Не перезаписывать существующее решение без владельца.
+Ожидаются 8 версий при исходных пяти без локальных редакций, true/false и при первичной установке false. Дополнительные утверждённые версии сверять отдельно. Последняя вставка блокирует новые напоминания при первом развёртывании до сверки старых согласий и адресатов. В чистой конфигурации по умолчанию они включены. Не перезаписывать существующее решение без владельца.
 
 ## 4. Переключение и проверка
 
@@ -139,6 +159,15 @@ for part in site admin; do
   test ! -e "$WEB/$part.old-$SHA"
   mv "$WEB/$part" "$WEB/$part.old-$SHA"
   mv "$WEB/$part.new-$SHA" "$WEB/$part"
+done
+install -m 0644 "$STAGED_INC" "$SITE_INC"
+if ! nginx -t || ! systemctl reload nginx; then
+  cp -p "$N/nginx.before" "$SITE_INC"
+  nginx -t && systemctl reload nginx
+  exit 1 # оставить окно обслуживания, выполнить откат
+fi
+for f in measure captcha-frame; do
+  curl -fsSI "https://lavie-massage.ru/$f.html" | grep -Ei '^(HTTP/|Content-Security-Policy:|X-Frame-Options:|Referrer-Policy:)'
 done
 for f in privacy consent cookies rules memo; do
   curl -fsS "https://lavie-massage.ru/$f.html" | cmp - "$SRC/site/$f.html"
@@ -160,7 +189,7 @@ done
 bash "$SRC/scripts/one-host-backup.sh" --snapshot "$N"
 ~~~
 
-Telegram обновлять лишь при подтверждённом отдельном проекте slotguard-info и сохранённой изоляции. Записать прежний INFO_RELEASE и Compose-путь. Не запускать второй экземпляр. Не передавать SG_RUNTIME_URL.
+При переходе с 072110b Telegram не менялся, пропустить этот блок. Telegram обновлять лишь при подтверждённом отдельном проекте slotguard-info и сохранённой изоляции. Записать прежний INFO_RELEASE и Compose-путь. Не запускать второй экземпляр. Не передавать SG_RUNTIME_URL.
 
 ~~~bash
 export INFO_RELEASE="$SHA"
@@ -178,6 +207,9 @@ unset INFO_RELEASE
 Закрыть приём и остановить отправки. Восстановить переменные из записанного SHA и прежнего P, не вычислять OLD по уже обновлённому процессу. При сбое до миграции запустить прежний backend. При частичной миграции сначала проверить состояние БД. После миграции оставить добавочные таблицы и события. Только при подтверждённой обратной совместимости вернуть прежний комплект.
 
 ~~~bash
+cp -p "$N/nginx.before" "$SITE_INC"
+nginx -t
+systemctl reload nginx
 dc "$P" config -q
 dc "$P" up -d --no-deps --no-build --pull never backend
 for part in admin site; do

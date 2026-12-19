@@ -376,3 +376,7 @@ Roadmap из ТЗ (раздел 11) пройден полностью — Эта
   но UI показывает сразу всех) — расширить `CalendarPage.tsx` фильтром при необходимости.
 
 [Security Shield · административный MAX, проверка и запуск](docs/MAX-ADMIN.md)
+
+## Приглашения и добровольная аналитика
+
+[Выдача кода и 14 целей](docs/legal/REFERRALS_METRIKA.md) · [Результаты](docs/legal/REFERRALS_TEST_REPORT.md) · [Выпуск и откат](docs/legal/DEPLOYMENT_GUIDE.md). Счётчик 115210334 по умолчанию выключен.

@@ -3,27 +3,12 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { HttpError } from "../lib/httpError";
 
-export async function invite(clientId: number) {
-  return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM clients WHERE id=${clientId} FOR UPDATE`;
-    const c = await tx.client.findFirst({
-      where: {
-        id: clientId,
-        erasedAt: null,
-        bookings: {
-          some: {
-            OR: [{ status: "confirmed" }, { visitedAt: { not: null } }],
-          },
-        },
-      },
-    });
-    if (!c) return null;
-    if (c.inviteCode) return c.inviteCode;
-    const inviteCode = "LAVI-" + randomBytes(8).toString("hex").toUpperCase();
-    await tx.client.update({ where: { id: clientId }, data: { inviteCode } });
-    return inviteCode;
-  });
+import { authorizeInvite,chatInvite } from "./invitations";
+
+export async function invite(clientId:number){
+  return (await authorizeInvite(clientId))?.code ?? null;
 }
+
 export async function chatPrivacy(channel: string, user: string, action: string) {
   if (!["max", "vk"].includes(channel) || !/^\d+$/.test(user)) return "Только личные сообщения";
   const key = channel + ":" + user;
@@ -35,13 +20,14 @@ export async function chatPrivacy(channel: string, user: string, action: string)
     await prisma.reminderStop.deleteMany({ where: { key } });
     return "Напоминания разрешены в этом чате.";
   }
+  if(action==="code")return chatInvite(channel,user,action);
   const last = await prisma.booking.findFirst({
     where: {
       channel: channel as "vk" | "max",
       channelUserId: user,
-      ...(action === "code" ? { OR: [{ status: "confirmed" as const }, { visitedAt: { not: null } }] } : {}),
+
     },
-    orderBy: { id: action === "code" ? "asc" : "desc" },
+    orderBy: { id: "desc" },
   });
   if (action === "delete") {
     if (!last) return "Для обращения напишите на адрес из политики.";
@@ -53,8 +39,6 @@ export async function chatPrivacy(channel: string, user: string, action: string)
     });
     return "Запрос по последней заявке зарегистрирован. Мастер проверит принадлежность данных и основания хранения. Для других заявок уточните объём обращения у мастера.";
   }
-  if (action === "code" && last)
-    return "Ваш код приглашения: " + ((await invite(last.clientId)) ?? "пока недоступен");
   return "Код доступен после подтверждения записи. Отзыв согласия и другие обращения — через мастера или по контактам https://lavie-massage.ru/privacy.html";
 }
 
@@ -104,6 +88,7 @@ export async function retention() {
   return { clients, cancelled, pending, notices, audit, deliveries };
 }
 export async function dailyReview() {
+  await prisma.referralAccess.updateMany({where:{expires:{lte:new Date()}},data:{ticketHash:null,expires:null}});
   const batch = "preview-" + new Date(Date.now() + 10800000).toISOString().slice(0, 10);
   if (await prisma.privacyLog.findUnique({ where: { batch } })) return;
   try {
@@ -172,6 +157,7 @@ export async function redact(id: number, actor: number, request: number) {
         where: { clientId: id },
         data: { channelUserId: null, idempotencyKey: null, cancelReason: null },
       });
+      await tx.referralAccess.deleteMany({where:{OR:[{clientId:id},{ownerId:id}]}});
       await tx.client.update({
         where: { id },
         data: {

@@ -26,6 +26,7 @@ GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO sg_backup;
 GRANT SELECT,INSERT,UPDATE,DELETE ON services,masters,time_slots,bookings,referrals,
 course_subscriptions,blocked_contacts,admin_backup_codes,notifications_log,schedule_rules,
 schedule_closures,"ShieldWindow","ShieldEvent","ShieldReading","ShieldMaxTask","ShieldIncident","ShieldDelivery" TO sg_runtime;
+GRANT SELECT,INSERT,UPDATE,DELETE ON "ReferralAccess" TO sg_runtime;
 GRANT SELECT ON "LegalVersion" TO sg_runtime;
 GRANT SELECT,INSERT ON "ConsentEvent","PrivacyLog" TO sg_runtime;
 GRANT SELECT,INSERT,UPDATE ON "StudioReview","PrivacyRequest","VisitNotice","PrivacyConfig" TO sg_runtime;

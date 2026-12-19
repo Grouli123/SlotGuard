@@ -558,6 +558,7 @@
         });
         if (hasOption) {
           instance.serviceSelect.value = String(serviceId);
+          document.dispatchEvent(new Event("site:service"));
           instance.setCourse(sessions || 1);
           instance.loadSlots();
         } else {

@@ -7,7 +7,6 @@ import { writeAudit } from "../lib/audit";
 import { notify } from "../lib/notify";
 import {
   CourseSessions,
-  ReferralResult,
   VisitDiscountKind,
   applyVisitToReferrals,
   coursePrice,
@@ -178,7 +177,7 @@ export async function createClientBooking(params: {
         existing.startAt.getTime() !== params.startAt.getTime()) {
       throw new HttpError(409, "Idempotency key already used", "IDEMPOTENCY_KEY_REUSED");
     }
-    return existing;
+    return { ...existing, referral: existing.inviteResult };
   };
 
   if (params.idempotencyKey) {
@@ -270,16 +269,25 @@ export async function createClientBooking(params: {
           version:version.id,hash:version.sha256,channel:params.channel,status:"given",
           action:params.channel==="site"?"checkbox_submit":"button_submit"}});
       }
+      let result: string|null=null;
       if(params.referralCode) {
-        const owner=await tx.client.findUnique({where:{inviteCode:params.referralCode},
-          include:{bookings:{where:{OR:[{status:"confirmed"},{visitedAt:{not:null}}]},take:1}}});
-        if(owner?.bookings.length) await registerReferral(owner.phone,params.clientPhone,tx);
+        const owner=await tx.client.findFirst({where:{inviteCode:params.referralCode,erasedAt:null},
+          select:{phone:true}});
+        if(!owner)result="REFERRER_NOT_CLIENT";
+        else {
+          const outcome=await registerReferral(owner.phone,params.clientPhone,tx);
+          result=outcome.ok?"accepted":outcome.reason;
+          if(!outcome.ok && outcome.reason==="ALREADY_REGISTERED"){
+            const prior=await tx.referral.findUnique({where:{refereePhone:params.clientPhone}});
+            if(prior?.status==="pending" && prior.referrerPhone===owner.phone)result="accepted";
+          }
+        }
+        await tx.booking.update({where:{id:created.id},data:{inviteResult:result}});
       }
-      return created;
+      return {...created,inviteResult:result,referral:result};
     });
-    const referral: ReferralResult | null = null;
     await notify.newPendingBooking(booking);
-    return Object.assign(booking, { referral });
+    return booking;
   } catch (err) {
     if ((err instanceof HttpError && err.code==="BOOKING_REPLAY") || (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002")) {
       // Гонка по idempotencyKey — вторая параллельная попытка того же запроса.
@@ -360,8 +368,10 @@ export async function updateBookingService(params: {
   actor: string;
 }) {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id=${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId } });
     if (!existing) throw new HttpError(404, "Booking not found");
+    if (existing.visitedAt) throw new HttpError(409,"Сначала снимите отметку визита","ALREADY_VISITED");
     if (existing.status !== "pending_confirmation" && existing.status !== "confirmed") {
       throw new HttpError(409, `Booking is in status ${existing.status}, cannot edit`);
     }
@@ -440,8 +450,10 @@ export async function adminCancelBooking(params: {
   reason?: string;
 }) {
   const booking = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id=${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId } });
     if (!existing) throw new HttpError(404, "Booking not found");
+    if (existing.visitedAt) throw new HttpError(409,"Сначала снимите отметку визита","ALREADY_VISITED");
     if (existing.status !== "pending_confirmation" && existing.status !== "confirmed") {
       throw new HttpError(409, `Booking is in status ${existing.status}, cannot cancel`);
     }
@@ -662,8 +674,10 @@ export async function rescheduleBooking(params: {
   actor: string;
 }) {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM bookings WHERE id=${params.bookingId} FOR UPDATE`;
     const booking = await tx.booking.findUnique({ where: { id: params.bookingId } });
     if (!booking) throw new HttpError(404, "Booking not found");
+    if (booking.visitedAt) throw new HttpError(409,"Сначала снимите отметку визита","ALREADY_VISITED");
     if (booking.status !== "pending_confirmation" && booking.status !== "confirmed") {
       throw new HttpError(409, `Booking is in status ${booking.status}, cannot reschedule`);
     }

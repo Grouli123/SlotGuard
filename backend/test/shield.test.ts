@@ -242,3 +242,17 @@ test("host evidence rejects stale, tampered, oversized and symlink reports",asyn
   }
  }finally{await fs.rm(dir,{recursive:true})}
 });
+
+test("Metrika requires its own permission and switch without permitting server egress",async t=>{
+ const {analyticsAllowed,allowed}=await import("../src/shield/policy");
+ t.after(()=>{delete process.env.DATA_POLICY;delete process.env.RU_APPROVED;delete process.env.METRIKA_ENABLED});
+ process.env.DATA_POLICY="RU_STRICT";
+ process.env.RU_APPROVED="captcha,vk,max,metrika";
+ assert.equal(analyticsAllowed(),false);
+ process.env.METRIKA_ENABLED="true";
+ assert.equal(analyticsAllowed(),true);
+ assert.equal(allowed("metrika" as any),false);
+ assert.equal(allowed("telegram"),false);
+ process.env.RU_APPROVED="captcha,vk,max,notmetrika";
+ assert.equal(analyticsAllowed(),false);
+});

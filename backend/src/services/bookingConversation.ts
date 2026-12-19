@@ -74,6 +74,7 @@ interface ClientCourse {
 
 /** Кнопки постоянного меню — разделы сайта + записи клиента. Общие для Telegram, VK и MAX. */
 export const MENU = {
+  friends:"🎁 Приведи друга",
   privacy:"🔐 Мои данные",
   book: "📅 Записаться",
   prices: "💆 Услуги и цены",
@@ -88,7 +89,7 @@ export type MenuKey = keyof typeof MENU;
 
 /** Раскладка постоянного меню по рядам (ключи MENU). */
 export const MENU_ROWS: MenuKey[][] = [
-  ["book"],
+  ["book","friends"],
   ["prices", "promos"],
   ["about", "faq"],
   ["contacts","privacy"],
@@ -102,6 +103,7 @@ export function menuKeyFromText(text: string): MenuKey | null {
     if (MENU[key].toLowerCase() === t) return key;
   }
   const words: Record<string, MenuKey> = {
+    "приведи друга": "friends",
     записаться: "book",
     начать: "book",
     start: "book",
@@ -313,6 +315,10 @@ export class BookingConversation {
 
   /** Один из справочных разделов меню. */
   async menuSection(key: MenuKey): Promise<ConversationReply[]> {
+    if (key === "friends") return [{text:"Приведи друга · Ла Ви\nДругу — 15% вместо 10% на первый визит. Вам — 15% после его посещения.",columns:1,
+      options:[{label:"Мой код",value:"invite:code"},{label:"Поделиться приглашением",value:"invite:share"},
+      {label:"Мои бонусы",value:"invite:bonuses"},{label:"Ключ для сайта",value:"invite:ticket"},
+      {label:"Условия программы",value:"invite:rules"},{label:"Записаться на массаж",value:"menu:book"}]}];
     if (key === "privacy") return [{text:"Напоминания и данные этого диалога. Отзыв согласия — через мастера. Не присылайте диагнозы. https://lavie-massage.ru/privacy.html",
       options:[{label:"Мой код",value:"privacy:code"},{label:"Отключить напоминания",value:"privacy:off"},
         {label:"Разрешить напоминания",value:"privacy:on"},{label:"Запросить удаление",value:"privacy:delete"}],columns:1}];
@@ -792,8 +798,8 @@ export class BookingConversation {
     ];
   }
 
-  /** Необязательный шаг «Приведи друга» — телефон пригласившего или «-» для пропуска. */
-  async provideReferrerPhone(text: string): Promise<ConversationReply[]> {
+  /** Необязательный шаг «Приведи друга» — код приглашения или «-» для пропуска. */
+  async provideReferralCode(text: string): Promise<ConversationReply[]> {
     const trimmed = text.trim();
     if (!SKIP_WORDS.includes(trimmed.toLowerCase())) {
       if (!/^LAVI-[A-F0-9]{16}$/i.test(trimmed)) {
@@ -903,8 +909,8 @@ export class BookingConversation {
         this.session = { step: "idle" };
         return [{ text: err.message, edit: true }, this.restoreKeyboardReply()];
       }
-      if (err instanceof ApiClientError && (err.code === "INVALID_PHONE" || err.code === "INVALID_REFERRER_PHONE")) {
-        this.session.step = err.code === "INVALID_PHONE" ? "enter_phone" : "enter_referrer";
+      if (err instanceof ApiClientError && err.code === "INVALID_PHONE") {
+        this.session.step = "enter_phone";
         return [{ text: err.message, edit: true }];
       }
       safeError("bookingConversation");
@@ -978,6 +984,11 @@ export class BookingConversation {
    * клавиатуры остаются нажимаемыми и после того, как диалог ушёл дальше (особенно в VK).
    */
   async handleButton(value: string): Promise<ConversationReply[]> {
+    if(value==="invite:rules")return [{text:"Код доступен после подтверждения записи и проверки мастером. Бонус 15% на следующий визит начисляем после первого посещения друга. До трёх начислений за месяц. Скидки не складываются. https://lavie-massage.ru/rules.html"}];
+    if(/^invite:(code|bonuses|share|ticket)$/.test(value)){
+      const {chatInvite}=await import("./invitations");
+      return [{text:await chatInvite(this.channel,this.externalId,value.slice(7))}];
+    }
     if(/^privacy:(code|on|off|delete)$/.test(value)){
       const {chatPrivacy}=await import("./privacy");
       return [{text:await chatPrivacy(this.channel,this.externalId,value.slice(8))}];
@@ -1010,7 +1021,7 @@ export class BookingConversation {
     if (this.session.step === "consent") return [this.consentReply()];
     if (this.session.step === "enter_name") return this.provideName(text);
     if (this.session.step === "enter_phone") return this.providePhone(text);
-    if (this.session.step === "enter_referrer") return this.provideReferrerPhone(text);
+    if (this.session.step === "enter_referrer") return this.provideReferralCode(text);
     return null;
   }
 }

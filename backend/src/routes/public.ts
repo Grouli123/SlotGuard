@@ -1,4 +1,6 @@
-import {allowed,strict} from "../shield/policy";
+import { redeemInvite } from "../services/invitations";
+import { rateLimit } from "express-rate-limit";
+import {allowed,strict,analyticsAllowed} from "../shield/policy";
 import { createHmac } from "node:crypto";
 import { config } from "../config";
 import { safeEqual } from "../lib/secureCompare";
@@ -30,9 +32,18 @@ import {
 export const publicRouter = Router();
 
 publicRouter.get("/browser-policy",(_req,res)=>{
-  res.set("Cache-Control","no-store").json({captcha:allowed("captcha"),maps:!strict(),analytics:!strict()});
+  res.set("Cache-Control","no-store").json({captcha:allowed("captcha"),maps:!strict(),analytics:analyticsAllowed()});
 });
 publicRouter.use(publicFailureRateLimit, apiKeyAuth, publicRateLimit);
+publicRouter.post("/invitation",csrfProtection,rateLimit({windowMs:600000,limit:10,standardHeaders:true,legacyHeaders:false}),
+  asyncHandler(async(req,res)=>{
+    res.set("Cache-Control","no-store");
+    if(req.channel!=="site")throw new HttpError(403,"Только для сайта");
+    const {ticket}=z.object({ticket:z.string().regex(/^[A-F0-9]{24}$/)}).strict().parse(req.body);
+    const view=await redeemInvite(ticket);
+    if(!view)throw new HttpError(403,"Получите новый ключ у мастера или в личном чате");
+    res.json(view);
+  }));
 publicRouter.get("/reviews",asyncHandler(async(_req,res)=>{
   res.set("Cache-Control","no-store").json(await prisma.studioReview.findMany({where:{status:"published"},
     select:{text:true,date:true,source:true},orderBy:[{rank:"asc"},{date:"desc"}],take:30}));
@@ -268,10 +279,16 @@ publicRouter.post(
       policyAccepted: body.policy_accepted,
     });
 
-    // Итог приглашения «Приведи друга» — чтобы сайт и бот сразу сказали клиенту, засчитано ли оно
-    // (у повторного запроса с тем же ключом идемпотентности итога нет — приглашение уже обработано)
-    // A public caller must not learn a phone's visit or referral history.
-    const referral = body.referral_code ? {message:"Код передан для проверки условий акции при подтверждении."} : null;
+    // A valid shared code must not become a public phone-history lookup.
+    // The operator and verified client can see eligibility after confirmation.
+    const recognised=!!booking.referral && booking.referral!=="REFERRER_NOT_CLIENT";
+    const referral = !booking.referral ? null : {
+      recognised,
+      message: !recognised ? "Код не распознан. Запись сохранена. Проверьте код с мастером."
+        : booking.courseSessions>1 ? "Код распознан. Скидки не складываются со стоимостью курса."
+        : "Код распознан. Мастер проверит право на 15% при подтверждении первого визита. Проверьте результат в разделе «Приведи друга»."
+    };
+    res.set("Cache-Control","no-store");
     res.status(201).json({ ...toPublicBooking(booking), referral, cancel_token:req.channel==="site" ? cancellationProof(booking.id) : undefined });
   })
 );

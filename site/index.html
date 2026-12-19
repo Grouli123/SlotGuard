@@ -10,8 +10,9 @@
     http://localhost:3000 — API при локальной разработке (на боевом домене API работает по /api).
     frame-ancestors (запрет встраивать сайт в чужие фреймы) задаётся заголовком веб-сервера — см. docs/SECURITY.md.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://smartcaptcha.yandexcloud.net https://mc.yandex.ru https://mc.yandex.com https://yastatic.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://mc.yandex.ru https://mc.yandex.com; connect-src 'self' http://localhost:3000 https://smartcaptcha.yandexcloud.net https://mc.yandex.ru https://mc.yandex.com; frame-src https://yandex.ru https://smartcaptcha.yandexcloud.net blob: https://mc.yandex.ru https://mc.yandex.com; child-src blob: https://mc.yandex.ru https://mc.yandex.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' http://localhost:3000; frame-src 'self' https://yandex.ru; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="referrer" content="no-referrer" />
+  <script src="entry.js"></script>
   <title>Массаж в Арзамасе — Ла Ви | классический, антицеллюлитный, лимфодренажный и LPG-массаж</title>
   <meta name="description" content="Массаж в Арзамасе: массаж спины, общий массаж, антицеллюлитный и лимфодренажный массаж, LPG-массаж. Онлайн-запись, честные цены, абонементы со скидкой до 15%." />
   <meta property="og:title" content="Массаж в Арзамасе — Ла Ви" />
@@ -163,6 +164,32 @@
         </div>
         <p class="promo-note">Скидки не суммируются между собой. Итоговую цену мастер назовёт, когда будет подтверждать запись.</p>
 
+        <section id="friends" class="friends" aria-labelledby="friends-title">
+          <div>
+            <span class="eyebrow">Приведи друга</span>
+            <h3 id="friends-title">Ваше приглашение</h3>
+            <p>Другу — 15% на первый визит. Вам — 15% на следующий, когда друг придёт. <a href="rules.html">Условия</a></p>
+          </div>
+          <div>
+            <button type="button" class="btn btn-primary" id="getInvite" aria-expanded="false" aria-controls="invitePanel">Получить мой код</button>
+            <div id="invitePanel" hidden>
+              <form id="inviteForm" autocomplete="off">
+                <label for="accessKey">Одноразовый ключ</label>
+                <p>Попросите мастера проверить вашу запись и выдать ключ лично. В привязанном чате VK или MAX нажмите «Приведи друга» → «Ключ для сайта». Ключ действует 10 минут. Никому его не пересылайте.</p>
+                <input id="accessKey" maxlength="24" type="password" autocomplete="off" required placeholder="24 символа" />
+                <button class="btn btn-primary btn-sm">Показать мой код</button>
+              </form>
+              <div id="myInvitation" hidden>
+                <strong id="myCode"></strong>
+                <p id="myLink"></p>
+                <dl id="bonusGrid"></dl>
+                <button type="button" class="btn btn-primary btn-sm" id="copyCode">Копировать код</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="shareCode">Поделиться приглашением</button>
+              </div>
+              <p id="inviteNote" role="status"></p>
+            </div>
+          </div>
+        </section>
         <div class="section-head reveal" id="subscriptions" style="margin-top:72px">
           <span class="eyebrow" style="justify-content:center">Абонементы</span>
           <h2>Курсом выгоднее</h2>
@@ -275,7 +302,7 @@
         <div class="faq-list">
           <div class="faq-item reveal">
             <button class="faq-question" type="button" aria-expanded="false"><span>Как получить код приглашения?</span><span class="faq-toggle">+</span></button>
-            <div class="faq-answer"><p>После подтверждения заявки или визита откройте «Мои данные» в личном чате VK или MAX либо обратитесь к мастеру. Передайте другу только код. Телефон другого человека вводить не нужно.</p></div>
+            <div class="faq-answer"><p>После подтверждения заявки или визита попросите мастера проверить вашу карточку. Откройте «Приведи друга» в привязанном чате VK или MAX либо получите у мастера разовый ключ для сайта. Передайте другу только код. Телефон другого человека вводить не нужно.</p></div>
           </div>
           <div class="faq-item reveal">
             <button class="faq-question" type="button" aria-expanded="false">
@@ -479,6 +506,7 @@
   <script src="policy.js"></script>
   <script src="widget/slotguard-widget.js"></script>
   <script src="site.js"></script>
+  <script src="friends.js"></script>
   <script src="analytics.js"></script>
 </body>
 </html>

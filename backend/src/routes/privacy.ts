@@ -2,7 +2,8 @@ import { Router } from "express";
 import { z } from "zod";
 import { asyncHandler as handle } from "../middleware/asyncHandler";
 import { prisma as db } from "../db";
-import { invite, preview, redact, retention, settings } from "../services/privacy";
+import { authorizeInvite,totals,revokeInvite } from "../services/invitations";
+import { preview, redact, retention, settings } from "../services/privacy";
 import { policyReport } from "../shield/policy";
 import { backup } from "../shield/health";
 import { config } from "../config";
@@ -75,6 +76,7 @@ privacy.post(
         }),
       ]);
     res.json({
+      referrals: await totals(db),
       total,
       given,
       withdrawn,
@@ -152,6 +154,7 @@ privacy.post(
         }
         if (result === "withdrawn") {
           const clientId = row.clientId;
+          await tx.referralAccess.deleteMany({where:{clientId}});
           const prev = await tx.consentEvent.findFirst({
             where: { clientId, kind: "processing" },
             orderBy: { id: "desc" },
@@ -206,7 +209,9 @@ privacy.post(
   handle(async (req, res) => {
     const clientId = id.parse(req.body.clientId);
     confirmed.parse(req.body.verified);
-    res.json({ code: await invite(clientId) });
+    const action=z.enum(["show","ticket","revoke"]).default("show").parse(req.body.action);
+    if(action==="revoke"){await revokeInvite(clientId,req.admin!.id);res.json({revoked:true});return;}
+    res.json(await authorizeInvite(clientId,req.admin!.id,action==="ticket") ?? {code:null});
   }),
 );
 privacy.post(

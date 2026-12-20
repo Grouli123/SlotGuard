@@ -4,7 +4,7 @@ import { api } from "../api";
 
 type CardReview = {
   at: number; proof: string; reasons: string[]; name: string; phone: string; hasCode: boolean;
-  stats: { bookings: number; otherProfiles: number; blocked: boolean; deletionRequests: number };
+  stats: { bookings: number; referrals: number; otherProfiles: number; blocked: boolean; deletionRequests: number };
 };
 type Item = { id: number };
 type Review = Item & {
@@ -315,6 +315,8 @@ export function PrivacyPage() {
                     {preview.hasCode && " Её код приглашения перестанет работать."}
                     {" "}История записей ({preview.stats.bookings}), журналы и резервные копии сохранятся.</p>
                   {preview.stats.otherProfiles > 0 && <p>Другие карточки с этим номером ({preview.stats.otherProfiles}) останутся без изменений.</p>}
+                  {preview.stats.referrals > 0 && preview.stats.otherProfiles > 0 && preview.stats.bookings === 0 &&
+                    <p>Приглашения и бонусы сохранятся за номером телефона. Доступ к ним не переносится.</p>}
                   {!d.manualMode && <p role="status">На сервере включён только просмотр.</p>}
                   {preview.reasons.map(reason => <p role="alert" key={reason}>{reason}</p>)}
                   {d.manualMode && !preview.reasons.length && <>

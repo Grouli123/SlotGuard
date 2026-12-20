@@ -231,7 +231,7 @@
             this.referrerInput,
             el("p", {
               class: "sg-field-hint",
-              text: "Свой код после подтверждения записи можно узнать у мастера или в VK и MAX. Для новых клиентов: скидка 15% на первый визит вместо 10%, а другу — бонус 15%.",
+              text: "После подтверждения записи код появится в этой вкладке или в личном чате записи VK или MAX. Для новых клиентов: скидка 15% на первый визит вместо 10%, а другу — бонус 15%.",
             }),
           ]),
           el("div", { class: "sg-hp", "aria-hidden": "true" }, [this.honeypotInput]),
@@ -505,6 +505,38 @@
       arm(20000);
     }
 
+    showInvitation(id, proof) {
+      // Keep the receipt in this tab only, outside analytics and URLs.
+      const result = el("p", {role:"status", text:"Оставьте вкладку открытой. После подтверждения записи здесь появится код для друга."});
+      const button = el("button", {type:"button",class:"sg-next-free",text:"Проверить мой код"});
+      this.messageEl.append(result, button);
+      let timer, attempts = 0;
+      const check = async () => {
+        clearTimeout(timer);
+        if (!button.isConnected || button.disabled) return;
+        button.disabled = true;
+        try {
+          const { csrf_token } = await this.api("/csrf-token");
+          const { code } = await this.api("/bookings/" + id + "/invitation", {
+            method:"POST", headers:{"X-Csrf-Token":csrf_token}, body:{proof},
+          });
+          if (code) {
+            result.textContent = "Ваш код для друга: " + code + " · https://lavie-massage.ru/#invite=" + code;
+            button.remove();
+            return;
+          }
+          result.textContent = "Код пока недоступен. Если запись уже подтверждена, уточните код у мастера или в чате первой записи.";
+        } catch {
+          result.textContent = "Не удалось получить код. Повторите проверку позже.";
+        } finally {
+          button.disabled = false;
+        }
+        if (++attempts < 20 && button.isConnected) timer = setTimeout(check, 30000);
+      };
+      button.addEventListener("click", check);
+      timer = setTimeout(check, 30000);
+    }
+
     async submit() {
       this.showMessage("");
 
@@ -564,6 +596,7 @@
             `чтобы подтвердить время.${referralPart}`,
           "success"
         );
+        if (booking.invitation_proof) this.showInvitation(booking.id, booking.invitation_proof);
         this.formSection.classList.add("sg-hidden");
         this.idempotencyKey = null;
         this.loadSlots();

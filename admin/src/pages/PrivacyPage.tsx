@@ -2,6 +2,10 @@ import {ReferralPanel} from "../components/ReferralPanel";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 
+type CardReview = {
+  at: number; proof: string; reasons: string[]; name: string; phone: string; hasCode: boolean;
+  stats: { bookings: number; otherProfiles: number; blocked: boolean; deletionRequests: number };
+};
 type Item = { id: number };
 type Review = Item & {
   text: string;
@@ -135,7 +139,7 @@ export function PrivacyPage() {
     [chosen, choose] = useState(0),
     [channel, setChannel] = useState(""),
     [status, setStatus] = useState("");
-  const [preview, show] = useState<Record<string, unknown>>(),
+  const [preview, show] = useState<CardReview>(),
     [edit, select] = useState<Review>();
   const selected = data?.clients.find(c => c.id === chosen);
   const clientId = selected?.id ?? 0;
@@ -153,11 +157,11 @@ export function PrivacyPage() {
     try {
       if (action !== "overview") {
         const r = await api.post<Record<string, unknown>>("/admin/privacy/" + action, body);
-        if (action === "preview") {
-          show(r);
+        if (action === "card-review") {
+          show(r as CardReview);
           return;
         }
-        if (action === "redact" || action === "duplicate") {
+        if (action === "redact" || action === "erase-card") {
           clearSelection();
           setClient("");
           setSearch("");
@@ -169,8 +173,8 @@ export function PrivacyPage() {
       set(
         await api.post<Data>("/admin/privacy/overview", {
           contacts: true,
-          clientId: (action === "redact" || action === "duplicate") ? undefined : Number(client) || undefined,
-          search: (action === "redact" || action === "duplicate") ? undefined : search.trim() || undefined,
+          clientId: (action === "redact" || action === "erase-card") ? undefined : Number(client) || undefined,
+          search: (action === "redact" || action === "erase-card") ? undefined : search.trim() || undefined,
           status: status || undefined,
           channel: channel || undefined,
           ...(action === "overview" ? body : {}),
@@ -214,13 +218,12 @@ export function PrivacyPage() {
           e.preventDefault();
           const f = e.currentTarget;
           const values = Object.fromEntries(new FormData(f)) as Record<string, string>;
-          if (action === "duplicate" && !window.confirm("Обезличить только пустую карточку №" + clientId + "? Другие карточки и приглашения сохранятся. Отменить действие нельзя.")) return;
           if (action === "redact" && !window.confirm("Удалить имя, телефон, заметки, код и привязки карточки №" + clientId + "? Действие необратимо.")) return;
           void run(action, build(values));
         }}
       >
         {fields}
-        <button className={(action === "redact" || action === "duplicate") ? "pd-danger" : undefined} disabled={busy || (action === "case" && !clientId)}>{button}</button>
+        <button className={(action === "redact" || action === "erase-card") ? "pd-danger" : undefined} disabled={busy || (action === "case" && !clientId)}>{button}</button>
       </form>
     );
   }
@@ -302,30 +305,26 @@ export function PrivacyPage() {
                 <p>Выбрана карточка №{clientId} · <strong>{selected.name}</strong> · {displayPhone(selected.phone)}</p>
                 <button className="pd-danger" type="button" disabled={busy}
                   aria-expanded={!!preview}
-                  onClick={() => preview ? show(undefined) : void run("preview", {clientId})}>
-                  {preview ? "Закрыть проверку" : "Удалить персональные данные"}
+                  onClick={() => preview ? show(undefined) : void run("card-review", {clientId})}>
+                  {preview ? "Закрыть проверку" : "Удалить клиента"}
                 </button>
                 {preview && <div role="region" aria-label="Проверка перед удалением">
-                  {preview.duplicateOnly === true ? <p>В этой карточке нет записей, кода или привязок. Совпадения телефона и приглашения относятся к номеру. Можно удалить имя и телефон только из карточки №{clientId}. Остальные карточки, приглашения и бонусы сохранятся.</p> : <p>Из карточки исчезнут имя, телефон, заметки, код приглашения и привязки к мессенджерам.
-                    История записей, журналы и резервные копии сохранятся.</p>}
-                  {counts(preview)}
-                  {!d.manualMode && <p role="status">На сервере включён только просмотр. Для удаления администратору нужно включить PRIVACY_REDACT=manual в backend.</p>}
-                  {!!preview.blocked && <p role="status">Удаление заблокировано. Проверьте связи — {["open","courses","referrals","blocks","requests","otherProfiles"]
-                    .filter(k => Number(preview[k]) > 0).map(k => labels[k] + " (" + String(preview[k]) + ")").join(", ")}.</p>}
-                  {!!preview.blocked && Number(preview.otherProfiles) > 0 && <p>Для удаления пустого дубля не должно быть записей, кода, привязок, заметок, отзыва доступа, курсов, блокировок и других открытых обращений. Сверьте остальные карточки по телефону.</p>}
-                  {d.manualMode && preview.duplicateOnly === true && preview.deletionRequests === 0 && form(
-                    "duplicate",
-                    <>
-                      <label><input type="checkbox" required /> Я проверил, что карточка №{clientId} — лишний дубль</label>
-                      <label><input type="checkbox" required /> Нет оснований сохранять данные этой карточки</label>
-                      <label>Введите ДУБЛЬ {clientId}
-                        <input required name="confirm" autoComplete="off" pattern={"ДУБЛЬ " + clientId} />
-                      </label>
-                    </>,
-                    v => ({clientId, verified:true, noHold:true, confirm:v.confirm}),
-                    "Удалить данные пустого дубля",
-                  )}
-                  {d.manualMode && !preview.blocked && !(preview.duplicateOnly === true && preview.deletionRequests === 0) && (deletions.length ? form(
+                  <h3>Удалить данные карточки №{clientId}?</h3>
+                  <p><strong>{preview.name}</strong> · {displayPhone(preview.phone)}</p>
+                  <p>Имя, телефон, заметки и привязки к мессенджерам исчезнут из этой карточки.
+                    {preview.hasCode && " Её код приглашения перестанет работать."}
+                    {" "}История записей ({preview.stats.bookings}), журналы и резервные копии сохранятся.</p>
+                  {preview.stats.otherProfiles > 0 && <p>Другие карточки с этим номером ({preview.stats.otherProfiles}) останутся без изменений.</p>}
+                  {!d.manualMode && <p role="status">На сервере включён только просмотр.</p>}
+                  {preview.reasons.map(reason => <p role="alert" key={reason}>{reason}</p>)}
+                  {d.manualMode && !preview.reasons.length && <>
+                    <p>Отменить действие нельзя. Убедитесь, что нет оснований сохранять эти данные.</p>
+                    <button type="button" className="pd-danger" disabled={busy}
+                      onClick={() => void run("erase-card", {clientId, at: preview.at, proof: preview.proof, confirmed: true})}>
+                      Подтвердить удаление
+                    </button>
+                  </>}
+                  {d.manualMode && !preview.stats.blocked && deletions.length > 0 && form(
                     "redact",
                     <>
                       <label>Обращение об удалении
@@ -341,13 +340,7 @@ export function PrivacyPage() {
                     </>,
                     v => ({clientId, verified:true, noHold:true, confirm:v.confirm, request:Number(v.request)}),
                     "Подтвердить удаление",
-                  ) : <>
-                    <p>Нет открытого обращения об удалении. Если клиент обратился, зарегистрируйте его запрос и снова откройте проверку.</p>
-                    {form("case", <>
-                      <label>Получено<input required name="received" type="datetime-local" defaultValue={local(new Date().toISOString())}/></label>
-                      <label>Срок ответа<input required name="due" type="datetime-local"/></label>
-                    </>, v => ({clientId,type:"delete",received:msk(v.received),due:msk(v.due)}), "Зарегистрировать запрос удаления")}
-                  </>)}
+                  )}
                 </div>}
               </div>}
             </article>
@@ -530,7 +523,7 @@ export function PrivacyPage() {
                   Автоматически выполняется только подсчёт. Удаление персональных данных · {d.manualMode ? "разрешено" : "выключено"}
                 </p>
                 {counts(d.expired)}
-                <p>Для удаления персональных данных выберите карточку в поиске выше и нажмите «Удалить персональные данные».</p>
+                <p>Для удаления персональных данных выберите карточку в поиске выше и нажмите «Удалить клиента».</p>
               </article>
               <article>
                 <h2>Журнал</h2>

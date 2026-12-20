@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { HttpError } from "../lib/httpError";
@@ -213,5 +213,57 @@ export async function redactDuplicate(id: number, actor: number) {
       event: "duplicate_redacted", actor, subject: id, counts,
     } });
     return counts;
+  }, { isolationLevel: "Serializable" });
+}
+
+
+// Short-lived proof of exactly what the administrator reviewed. Never log the proof or contact fields.
+const reviewKey = randomBytes(32);
+export async function cardReview(tx: Prisma.TransactionClient, id: number, actor: number, at = Date.now()) {
+  const card = await tx.client.findFirst({ where: { id, erasedAt: null } });
+  if (!card) throw new HttpError(409, "Карточка уже удалена или недоступна.");
+  const stats = await preview(tx, id);
+  const dependent = await tx.referralAccess.count({ where: { ownerId: id, clientId: { not: id } } });
+  const sharedCode = !!card.inviteCode && !!stats.otherProfiles && !!(await tx.client.count({
+    where: { id: { not: id }, phone: card.phone, erasedAt: null,
+      bookings: { some: { OR: [{ status: "confirmed" }, { visitedAt: { not: null } }] } } },
+  }));
+  const reasons: string[] = [];
+  if (stats.otherProfiles && (stats.revoked || (await tx.consentEvent.findFirst({
+    where: { clientId: id, kind: "processing" }, orderBy: { id: "desc" },
+  }))?.status === "withdrawn"))
+    reasons.push("Проверьте отзыв согласия или доступа для общего номера.");
+  if (stats.open) reasons.push("Завершите или отмените активные записи в календаре, чтобы клиент не потерял связь с мастером.");
+  if (dependent || sharedCode) reasons.push("Кодом или доступом пользуется другая карточка. Сначала проверьте её в разделе «Приведи друга».");
+  if (stats.courses && !stats.duplicateOnly) reasons.push("Проверьте курсы по этому телефону.");
+  if (stats.referrals && !stats.duplicateOnly && (!stats.otherProfiles || card.inviteCode || stats.bookings))
+    reasons.push("С номером связаны приглашения или бонусы. Проверьте их перед удалением.");
+  if (stats.blocks) reasons.push("Проверьте блокировки контакта.");
+  if (stats.requests) reasons.push("Сначала обработайте открытые обращения.");
+  if (stats.deletionRequests) reasons.push("Используйте открытое обращение об удалении ниже.");
+  const proof = createHmac("sha256", reviewKey)
+    .update(JSON.stringify([actor, at, card, stats, dependent, sharedCode])).digest("hex");
+  return { at, proof, reasons, stats, name: card.name, phone: card.phone, hasCode: !!card.inviteCode };
+}
+
+export async function eraseCard(id: number, actor: number, at: number, proof: string) {
+  if (process.env.PRIVACY_REDACT !== "manual") throw new HttpError(403, "Только просмотр");
+  return prisma.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
+    await tx.$queryRaw`SELECT id FROM clients WHERE id=${id} FOR UPDATE`;
+    const review = await cardReview(tx, id, actor, at);
+    if (at > Date.now() || Date.now() - at > 300000 || review.proof !== proof)
+      throw new HttpError(409, "Данные изменились или время вышло. Откройте проверку заново.");
+    if (review.reasons.length) throw new HttpError(409, review.reasons.join(" "));
+    await tx.booking.updateMany({ where: { clientId: id },
+      data: { channelUserId: null, idempotencyKey: null, cancelReason: null } });
+    await tx.referralAccess.deleteMany({ where: { clientId: id } });
+    await tx.client.update({ where: { id }, data: {
+      name: "Обезличено", phone: randomBytes(16).toString("hex"), notes: null,
+      maxId: null, telegramId: null, vkId: null, inviteCode: null, erasedAt: new Date(),
+    } });
+    const { blocked, duplicateOnly, ...counts } = review.stats;
+    await tx.privacyLog.create({ data: { event: "admin_card_redacted", actor, subject: id, counts } });
+    return { ok: true };
   }, { isolationLevel: "Serializable" });
 }

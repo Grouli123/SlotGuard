@@ -37,16 +37,21 @@ function buildKeyboard(opts: { options?: Option[]; columns?: number; rows?: Opti
   const rows: VkKeyboardButton[][] = opts.rows
     ? opts.rows.map((row) => row.map(toVkButton))
     : chunk(opts.options ?? [], opts.columns ?? 1).map((row) => row.map(toVkButton));
-  return { inline: !opts.persistent, buttons: rows };
+  const home = toVkButton({ label: "☰ Главное меню", value: "menu:home" });
+  if (opts.persistent) return { inline: false, one_time: false, buttons: [[home], ...rows] };
+  if (rows.flat().length < 10) {
+    if (rows.length < 6) rows.push([home]);
+    else rows.find(row => row.length < 4)?.push(home);
+  }
+  return { inline: true, buttons: rows };
 }
 
-const EMPTY_INLINE_KEYBOARD = { inline: true, buttons: [] };
+
 
 interface VkSendOpts {
   options?: Option[];
   columns?: number;
   rows?: Option[][];
-  clearKeyboard?: boolean;
   persistent?: boolean;
 }
 
@@ -58,13 +63,7 @@ function buildParams(peerId: number, text: string, opts?: VkSendOpts): URLSearch
     message: text,
   });
 
-  if (opts?.rows?.length || opts?.options?.length) {
-    params.set("keyboard", JSON.stringify(buildKeyboard(opts)));
-  } else if (opts?.clearKeyboard) {
-    params.set("keyboard", JSON.stringify(EMPTY_INLINE_KEYBOARD));
-  }
-  // Персистентная клавиатура пуста осознанно (не должна очищаться) — clearKeyboard её не трогает.
-
+  params.set("keyboard", JSON.stringify(buildKeyboard(opts ?? {})));
   return params;
 }
 
@@ -95,10 +94,6 @@ export async function vkEditMessage(
 
   const params = buildParams(peerId, text, opts);
   params.set("message_id", String(messageId));
-  if (!opts?.rows?.length && !opts?.options?.length) {
-    params.set("keyboard", JSON.stringify(EMPTY_INLINE_KEYBOARD));
-  }
-
   const res = await transport("vk")(`https://api.vk.com/method/messages.edit`, { method: "POST", body: params, redirect: "error", signal: AbortSignal.timeout(15000) });
   const data = (await res.json().catch(() => ({}))) as { error?: { error_msg?: string } };
   if (data.error) {

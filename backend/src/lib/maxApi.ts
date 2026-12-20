@@ -25,6 +25,7 @@ export interface MaxKeyboardOpts {
   rows?: Option[][];
   /** Добавить кнопку «Отправить номер телефона» (request_contact). */
   requestContact?: boolean;
+  mainMenu?: boolean;
 }
 
 interface MaxMessageBody {
@@ -43,10 +44,11 @@ function buildBody(text: string, opts?: MaxKeyboardOpts): MaxMessageBody {
     row.map((o) => ({ type: "callback" as const, text: o.label, payload: o.value }))
   );
   if (opts?.requestContact) rows.push([{ type: "request_contact", text: "📱 Отправить номер телефона" }]);
+  if (!opts?.mainMenu && rows.length < 30)
+    rows.push([{ type: "callback", text: "☰ Главное меню", payload: "menu:home" }]);
   return {
     // Лимит MAX — 4000 символов
     text: text.slice(0, 4000),
-    // Пустой массив при правке убирает старую клавиатуру с сообщения
     attachments: rows.length ? [{ type: "inline_keyboard", payload: { buttons: rows } }] : [],
   };
 }

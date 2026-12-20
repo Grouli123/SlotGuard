@@ -59,6 +59,7 @@ const LEGACY_MENU: Record<string, MenuKey> = { book: "book", active: "active", h
 async function renderVk(userId: number, replies: ConversationReply[]) {
   for (const reply of replies) {
     if (reply.persistentKeyboard) {
+      vkLastMessageId.delete(userId);
       // Явно пересылаем полную постоянную клавиатуру меню — например, после завершения
       // записи, когда до этого была занята одноразовая клавиатура ввода телефона.
       if (!await vkSendMessage(userId, reply.text, { rows: PERSISTENT_ROWS, persistent: true })) throw new Error("VK delivery failed");
@@ -80,7 +81,6 @@ async function renderVk(userId: number, replies: ConversationReply[]) {
 
     const messageId = await vkSendMessage(userId, reply.text, {
       ...sendOpts,
-      clearKeyboard: reply.removeKeyboard || reply.requestContact,
     });
     if (!messageId) throw new Error("VK delivery failed");
     remember(vkLastMessageId, userId, messageId);
@@ -120,6 +120,8 @@ async function handleVkMessage(userId: number, text: string, payloadRaw?: string
   }
 
   const normalized = text.trim().toLowerCase();
+  if (["меню", "главное меню", "/menu"].includes(normalized))
+    return renderVk(userId, await conversation.handleButton("menu:home"));
   if (CANCEL_WORDS.includes(normalized)) {
     return renderVk(userId, await conversation.cancelLast());
   }
@@ -203,7 +205,7 @@ async function renderMax(userId: string, replies: ConversationReply[], callbackI
   let callbackAnswered = !callbackId;
   for (const reply of replies) {
     const opts = reply.persistentKeyboard
-      ? { rows: MAX_MENU_ROWS }
+      ? { rows: MAX_MENU_ROWS, mainMenu: true }
       : { options: reply.options, columns: reply.columns, rows: reply.rows, requestContact: reply.requestContact };
 
     if (!callbackAnswered && reply.edit && !reply.replace) {
@@ -256,6 +258,8 @@ async function handleMaxMessage(userId: string, text: string, contactPhone: stri
   }
 
   const normalized = text.trim().toLowerCase();
+  if (["меню", "главное меню", "/menu"].includes(normalized))
+    return renderMax(userId, await conversation.handleButton("menu:home"));
   if (CANCEL_WORDS.includes(normalized)) return renderMax(userId, await conversation.cancelLast());
   const menuKey = menuKeyFromText(text);
   if (menuKey) return renderMax(userId, await conversation.menuSection(menuKey));

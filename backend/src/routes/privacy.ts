@@ -1,8 +1,9 @@
+import {sendCode} from "../lib/clientNotifications";
 import { Router } from "express";
 import { z } from "zod";
 import { asyncHandler as handle } from "../middleware/asyncHandler";
 import { prisma as db } from "../db";
-import { authorizeInvite,totals,revokeInvite } from "../services/invitations";
+import { authorizeInvite,inspectInvite,totals,revokeInvite } from "../services/invitations";
 import { preview, redact, retention, settings } from "../services/privacy";
 import { policyReport } from "../shield/policy";
 import { backup } from "../shield/health";
@@ -153,6 +154,7 @@ privacy.post(
           if(!changed.count)throw new HttpError(409,"Карточка недоступна");
         }
         if (result === "withdrawn") {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
           const clientId = row.clientId;
           await tx.referralAccess.deleteMany({where:{clientId}});
           const prev = await tx.consentEvent.findFirst({
@@ -208,10 +210,19 @@ privacy.post(
   "/code",
   handle(async (req, res) => {
     const clientId = id.parse(req.body.clientId);
-    confirmed.parse(req.body.verified);
-    const action=z.enum(["show","ticket","revoke"]).default("show").parse(req.body.action);
+    res.set("Cache-Control","no-store");
+    const action=z.enum(["show","ticket","revoke","inspect","resend"]).default("show").parse(req.body.action);
+    if(action!=="inspect")confirmed.parse(req.body.verified);
+    if(action==="inspect"||action==="resend"){
+      const result=await inspectInvite(clientId,req.admin!.id,action==="resend");
+      if(result?.recipient&&!await sendCode(result.recipient.channel,result.recipient.user,result.view.code))
+        throw new HttpError(502,"Доставка не подтверждена. Проверьте диалог перед повтором.");
+      res.json(result?.view??{code:null});return;
+    }
     if(action==="revoke"){await revokeInvite(clientId,req.admin!.id);res.json({revoked:true});return;}
-    res.json(await authorizeInvite(clientId,req.admin!.id,action==="ticket") ?? {code:null});
+    const issued=await authorizeInvite(clientId,req.admin!.id,action==="ticket");
+    const current=issued&&await inspectInvite(clientId,req.admin!.id);
+    res.json(current?{...current.view,ticket:issued?.ticket}:{code:null});
   }),
 );
 privacy.post(

@@ -547,6 +547,7 @@ adminRouter.post(
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, "Invalid booking id");
     const booking = await confirmBooking({
+      verified:z.boolean().optional().parse(req.body?.verified),
       bookingId: id,
       adminId: req.admin!.id,
       actor: `admin:${req.admin!.login}`,

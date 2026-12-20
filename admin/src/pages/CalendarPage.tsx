@@ -1,3 +1,4 @@
+import {ReferralPanel,VerifyInvite} from "../components/ReferralPanel";
 import { DragEvent, MouseEvent, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { Booking, Service, TimeSlot } from "../types";
@@ -480,13 +481,15 @@ function BookingModal({
     }
   }
 
+  const [verified,check]=useState(false);
+  const [done,setDone]=useState<Booking>();
   async function confirm() {
     setBusy(true);
     setError(null);
     try {
-      await api.post(`/admin/bookings/${booking.id}/confirm`);
+      const row=await api.post<Booking>(`/admin/bookings/${booking.id}/confirm`,{verified});
       onDone();
-      onClose();
+      if(verified)setDone(row);else onClose();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось подтвердить запись");
     } finally {
@@ -510,6 +513,11 @@ function BookingModal({
     }
   }
 
+  if(done)return <div className="modal-backdrop"><div className="modal">
+    <h3>Запись №{done.id} подтверждена</h3>
+    <ReferralPanel clientId={done.clientId} booking={done} open/>
+    <button className="btn-secondary" onClick={onClose}>Закрыть</button>
+  </div></div>;
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -523,6 +531,7 @@ function BookingModal({
           Статус: {booking.status === "confirmed" ? "подтверждена" : "ожидает подтверждения"}
         </p>
 
+        {booking.status==="pending_confirmation"?<VerifyInvite checked={verified} onChange={check}/>:<ReferralPanel key={booking.clientId} clientId={booking.clientId} booking={booking}/>}
         {!editingService && (
           <p className="muted" style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
             Услуга: <strong>{booking.service?.name}</strong>

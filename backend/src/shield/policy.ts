@@ -22,7 +22,7 @@ const hosts: Record<string, string[]> = {
   vk: ["api.vk.com"],
   max: ["platform-api.max.ru", "platform-api2.max.ru"],
   "max-admin": ["platform-api2.max.ru"],
-  captcha: ["smartcaptcha.yandexcloud.net"],
+  captcha: ["smartcaptcha.cloud.yandex.ru"],
   site: ["lavie-massage.ru", "www.lavie-massage.ru"],
 };
 let blocked = 0;

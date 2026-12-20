@@ -27,6 +27,22 @@ async function notifyClient(b: BookingWithRelations, text: string): Promise<void
   // site/phone — нет канала для проактивного сообщения, клиент узнаёт по звонку.
 }
 
+// Transactional delivery only. The programme terms are shown on request.
+export async function sendCode(channel:string,user:string,code:string,prefix=""){
+ const opts={columns:1,options:[
+ {label:"🎁 Мой код",value:"invite:code"},
+ {label:"📤 Поделиться приглашением",value:"invite:share"},
+ {label:"💰 Мои бонусы",value:"invite:bonuses"},
+ {label:"📋 Условия программы",value:"invite:rules"},
+ {label:"📅 Записаться ещё раз",value:"menu:book"}]};
+ const text=prefix+"Ваш персональный код приглашения:\n"+code;
+ try{
+   if(channel==="vk")return !!await vkSendMessage(Number(user),text,opts);
+   if(channel==="max")return !!await maxSendMessage(user,text,opts);
+ }catch{safeError("invite delivery")}
+ return false;
+}
+
 /**
  * Проактивные уведомления клиенту в тот же мессенджер-канал, откуда пришла запись:
  * подтверждение/отклонение администратором, авто-отмена по таймауту. Регистрируется
@@ -36,8 +52,13 @@ async function notifyClient(b: BookingWithRelations, text: string): Promise<void
  */
 export function registerClientNotifications(): void {
   registerNotifyHandlers({
-    onBookingConfirmed: (b) =>
-      notifyClient(b, `✅ Ваша запись №${b.id} подтверждена!\n\n${bookingSummary(b)}`),
+    onBookingConfirmed: async b=>{
+      const when=new Date(b.startAt);
+      const opts={timeZone:"Europe/Moscow"} as const;
+      const title=`✅ Ваша запись №${b.id} подтверждена!\n\n💆 ${b.service.name}\n📅 ${when.toLocaleDateString("ru-RU",{...opts,dateStyle:"long"})}\n🕐 ${when.toLocaleTimeString("ru-RU",{...opts,timeStyle:"short"})}`;
+      if(!b.issuedCode||!b.channelUserId)return notifyClient(b,title);
+      if(!await sendCode(b.channel,b.channelUserId,b.issuedCode,title+"\n\n"))safeError("confirmation delivery");
+    },
     onBookingRejected: (b) =>
       notifyClient(b, `❌ Ваша запись №${b.id} отклонена администратором.` + `\n\n${bookingSummary(b)}`),
     onBookingCancelled: (b) =>

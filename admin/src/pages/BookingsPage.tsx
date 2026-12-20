@@ -1,3 +1,4 @@
+import {ReferralPanel} from "../components/ReferralPanel";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { Booking, SlotStatus, VisitDiscountKind, courseLabel } from "../types";
@@ -159,6 +160,7 @@ export function BookingsPage() {
                     <br />
                     <span className="muted">{b.client?.phone}</span>
                     <DiscountBadges booking={b} />
+                    {(b.status==="confirmed"||b.visitedAt)&&<ReferralPanel key={b.clientId} clientId={b.clientId} booking={b}/>}
                   </td>
                   <td>
                     {b.service?.name}

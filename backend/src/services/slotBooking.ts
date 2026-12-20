@@ -1,3 +1,4 @@
+import {confirmInvite} from "./invitations";
 import {safeError} from "../lib/processSafety";
 import { Channel, Prisma, SlotStatus } from "@prisma/client";
 import { prisma } from "../db";
@@ -321,8 +322,10 @@ export async function confirmBooking(params: {
   bookingId: number;
   adminId: number | null;
   actor: string;
+  verified?: boolean;
 }) {
   const booking = await prisma.$transaction(async (tx) => {
+    if(params.verified) await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
     await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId } });
     if (!existing) throw new HttpError(404, "Booking not found");
@@ -353,11 +356,12 @@ export async function confirmBooking(params: {
       actor: params.actor,
     });
 
-    return updated;
+    const issuedCode=params.verified&&params.adminId?await confirmInvite(tx,updated,params.adminId):undefined;
+    return {updated,issuedCode};
   });
 
-  await notify.bookingConfirmed(booking);
-  return booking;
+  await notify.bookingConfirmed({...booking.updated,issuedCode:booking.issuedCode});
+  return booking.updated;
 }
 
 /** Смена услуги у существующей записи. Пересчитывает конец сеанса и проверяет, что новая

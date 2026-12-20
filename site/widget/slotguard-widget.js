@@ -434,32 +434,75 @@
     // Загрузка только при разрешении сервера.
     maybeRenderCaptcha() {
       if (!this.captchaSiteKey || this.captchaWidgetId !== null) return;
-      const frame=document.createElement("iframe");
-      this.captchaWidgetId=frame;
-      frame.title="Проверка SmartCaptcha";
-      frame.sandbox="allow-scripts allow-forms";
-      frame.referrerPolicy="no-referrer";
-      frame.style.cssText="width:100%;height:110px;border:0";
-      const listen=(e)=>{
-        if(this.captchaWidgetId!==frame || e.source!==frame.contentWindow || e.origin!=="null")return;
-        if(e.data==="ready"){
-          this.captchaToken="";
-          frame.contentWindow.postMessage({sitekey:this.captchaSiteKey},"*");
-        }
-        if(e.data==="challenge")frame.style.height="480px";
-        if(e.data==="compact")frame.style.height="110px";
-        if(typeof e.data?.token==="string")this.captchaToken=e.data.token;
-        if(e.data==="failed")this.showMessage("Проверка не загрузилась. Обновите страницу или позвоните мастеру.", "error");
+      const origin = "https://captcha.lavie-massage.ru";
+      const frame = document.createElement("iframe");
+      this.captchaWidgetId = frame;
+      this.captchaToken = "";
+      frame.title = "Проверка SmartCaptcha";
+      frame.sandbox = "allow-scripts allow-forms allow-same-origin";
+      frame.referrerPolicy = "no-referrer";
+      frame.style.cssText = "display:block;width:100%;height:124px;border:0";
+      const status = el("div", { class:"sg-policy-note", text:"Загружаем проверку…" });
+      status.style.margin = "8px 0";
+      status.setAttribute("role","status");
+      const retry = el("button",{type:"button",class:"sg-slot-btn",text:"Загрузить проверку заново"});
+      retry.style.width = "auto";
+      let timer, compact = 124, challenge = false, started = false;
+      const arm = (ms) => {
+        clearTimeout(timer);
+        timer = setTimeout(()=>fail("Проверка не отвечает. Повторите попытку."),ms);
       };
-      this.resetCaptcha=()=>{
+      const reset = () => {
+        clearTimeout(timer);
         window.removeEventListener("message",listen);
         frame.remove();
-        this.captchaWidgetId=null;
-        this.captchaToken="";
+        this.captchaWidgetId = null;
+        this.captchaToken = "";
+        this.captchaContainer.replaceChildren();
       };
+      const fail = text => {
+        if(this.captchaWidgetId !== frame) return;
+        reset();
+        status.textContent = text;
+        this.captchaContainer.replaceChildren(status,retry);
+      };
+      retry.onclick = () => {
+        if (this.captchaWidgetId && this.captchaWidgetId !== frame) return;
+        reset();
+        this.maybeRenderCaptcha();
+      };
+      const listen = e => {
+        if(this.captchaWidgetId !== frame || e.source !== frame.contentWindow || e.origin !== origin) return;
+        const d = e.data;
+        if(d === "ready" && !started) {
+          started = true;
+          frame.contentWindow.postMessage({sitekey:this.captchaSiteKey}, origin);
+          return;
+        }
+        if(!started) return;
+        if(["network-error","javascript-error","failed"].includes(d))
+          return fail("Не удалось выполнить проверку. Проверьте соединение и попробуйте ещё раз.");
+        if(d === "token-expired") return fail("Срок проверки истёк. Пройдите её ещё раз.");
+        if(Number.isFinite(d?.height)) compact = Math.min(280,Math.max(124,d.height+8));
+        if(d === "challenge-visible" || d === "challenge-hidden") {
+          challenge = d === "challenge-visible";
+          if(challenge) frame.scrollIntoView({block:"center"});
+        }
+        frame.style.height = challenge ? "min(680px, 85dvh)" : compact+"px";
+        if(typeof d?.token === "string" && d.token.length > 0) {
+          this.captchaToken = d.token;
+          clearTimeout(timer);
+          status.textContent = "Проверка пройдена";
+        } else if(!this.captchaToken && ["loaded","challenge-visible","challenge-hidden"].includes(d)) {
+          status.textContent = challenge ? "Выполните дополнительное задание" : "Подтвердите, что вы не робот";
+          arm(challenge ? 180000 : 90000);
+        }
+      };
+      this.resetCaptcha = reset;
       window.addEventListener("message",listen);
-      frame.src="/captcha-frame.html";
-      this.captchaContainer.replaceChildren(frame);
+      frame.src = origin + "/captcha-frame.html";
+      this.captchaContainer.replaceChildren(frame,status,retry);
+      arm(20000);
     }
 
     async submit() {

@@ -655,3 +655,13 @@ input[type=checkbox],input[type=radio] {accent-color:var(--primary)}
 .pd-invite{margin-top:16px;padding:18px;border:1px solid #987248;border-radius:16px;color:#ffe1a0;overflow-wrap:anywhere}
 .pd-invite strong,.pd-invite b{user-select:all;letter-spacing:.03em}
 .pd-invite button,.pd .pd-tabs button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+
+.sg-verify,.sg-access{margin:10px 0;max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.sg-verify{border-left:2px solid #ba925c;padding:6px 12px;max-width:34rem}
+.sg-verify label{display:block;cursor:pointer}
+.sg-verify small{display:block;margin-top:6px;color:#dac4aa}
+.sg-verify input[type=checkbox]{display:inline-block;width:18px;height:18px;vertical-align:middle;accent-color:#e4bd83}
+.sg-access-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.sg-access-actions button{background:#e8c590;color:#261c12;border:none;padding:9px 12px;border-radius:10px;cursor:pointer;font:inherit;white-space:normal;max-width:100%}
+.sg-access-actions button:disabled{opacity:.6}
+.sg-access .pd-invite{max-width:28rem}

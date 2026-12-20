@@ -93,7 +93,12 @@ const labels: Record<string, string> = {
   requests: "Другие запросы",
   referrals: "Приглашения",
   bookings: "Записи",
-  otherProfiles: "Совпадения телефона",
+  otherProfiles: "Другие карточки с этим телефоном",
+  duplicateOnly: "Можно убрать как пустой дубль",
+  protectedLinks: "Код или привязка",
+  revoked: "Отзывы доступа",
+  hasNotes: "Заметки",
+  deletionRequests: "Запросы удаления",
   blocked: "Требуется разбор",
 };
 const dt = (s: string) =>
@@ -152,7 +157,7 @@ export function PrivacyPage() {
           show(r);
           return;
         }
-        if (action === "redact") {
+        if (action === "redact" || action === "duplicate") {
           clearSelection();
           setClient("");
           setSearch("");
@@ -164,8 +169,8 @@ export function PrivacyPage() {
       set(
         await api.post<Data>("/admin/privacy/overview", {
           contacts: true,
-          clientId: action === "redact" ? undefined : Number(client) || undefined,
-          search: action === "redact" ? undefined : search.trim() || undefined,
+          clientId: (action === "redact" || action === "duplicate") ? undefined : Number(client) || undefined,
+          search: (action === "redact" || action === "duplicate") ? undefined : search.trim() || undefined,
           status: status || undefined,
           channel: channel || undefined,
           ...(action === "overview" ? body : {}),
@@ -209,12 +214,13 @@ export function PrivacyPage() {
           e.preventDefault();
           const f = e.currentTarget;
           const values = Object.fromEntries(new FormData(f)) as Record<string, string>;
+          if (action === "duplicate" && !window.confirm("Обезличить только пустую карточку №" + clientId + "? Другие карточки и приглашения сохранятся. Отменить действие нельзя.")) return;
           if (action === "redact" && !window.confirm("Удалить имя, телефон, заметки, код и привязки карточки №" + clientId + "? Действие необратимо.")) return;
           void run(action, build(values));
         }}
       >
         {fields}
-        <button className={action === "redact" ? "pd-danger" : undefined} disabled={busy || (action === "case" && !clientId)}>{button}</button>
+        <button className={(action === "redact" || action === "duplicate") ? "pd-danger" : undefined} disabled={busy || (action === "case" && !clientId)}>{button}</button>
       </form>
     );
   }
@@ -300,13 +306,26 @@ export function PrivacyPage() {
                   {preview ? "Закрыть проверку" : "Удалить персональные данные"}
                 </button>
                 {preview && <div role="region" aria-label="Проверка перед удалением">
-                  <p>Из карточки исчезнут имя, телефон, заметки, код приглашения и привязки к мессенджерам.
-                    История записей, журналы и резервные копии сохранятся.</p>
+                  {preview.duplicateOnly === true ? <p>В этой карточке нет записей, кода или привязок. Совпадения телефона и приглашения относятся к номеру. Можно удалить имя и телефон только из карточки №{clientId}. Остальные карточки, приглашения и бонусы сохранятся.</p> : <p>Из карточки исчезнут имя, телефон, заметки, код приглашения и привязки к мессенджерам.
+                    История записей, журналы и резервные копии сохранятся.</p>}
                   {counts(preview)}
                   {!d.manualMode && <p role="status">На сервере включён только просмотр. Для удаления администратору нужно включить PRIVACY_REDACT=manual в backend.</p>}
                   {!!preview.blocked && <p role="status">Удаление заблокировано. Проверьте связи — {["open","courses","referrals","blocks","requests","otherProfiles"]
                     .filter(k => Number(preview[k]) > 0).map(k => labels[k] + " (" + String(preview[k]) + ")").join(", ")}.</p>}
-                  {d.manualMode && !preview.blocked && (deletions.length ? form(
+                  {!!preview.blocked && Number(preview.otherProfiles) > 0 && <p>Для удаления пустого дубля не должно быть записей, кода, привязок, заметок, отзыва доступа, курсов, блокировок и других открытых обращений. Сверьте остальные карточки по телефону.</p>}
+                  {d.manualMode && preview.duplicateOnly === true && preview.deletionRequests === 0 && form(
+                    "duplicate",
+                    <>
+                      <label><input type="checkbox" required /> Я проверил, что карточка №{clientId} — лишний дубль</label>
+                      <label><input type="checkbox" required /> Нет оснований сохранять данные этой карточки</label>
+                      <label>Введите ДУБЛЬ {clientId}
+                        <input required name="confirm" autoComplete="off" pattern={"ДУБЛЬ " + clientId} />
+                      </label>
+                    </>,
+                    v => ({clientId, verified:true, noHold:true, confirm:v.confirm}),
+                    "Удалить данные пустого дубля",
+                  )}
+                  {d.manualMode && !preview.blocked && !(preview.duplicateOnly === true && preview.deletionRequests === 0) && (deletions.length ? form(
                     "redact",
                     <>
                       <label>Обращение об удалении

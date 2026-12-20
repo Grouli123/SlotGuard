@@ -106,7 +106,7 @@ export async function preview(tx: Prisma.TransactionClient, id: number) {
     select: { id: true, status: true, endAt: true, channel: true, channelUserId: true },
   });
   const ids = rows.map((b) => b.id);
-  const otherProfiles = await tx.client.count({ where: { phone: c.phone, id: { not: id } } });
+  const otherProfiles = await tx.client.count({ where: { phone: c.phone, erasedAt: null, id: { not: id } } });
   const open = rows.filter(
     (b) => b.status === "pending_confirmation" || (b.status === "confirmed" && b.endAt > new Date()),
   ).length;
@@ -126,6 +126,16 @@ export async function preview(tx: Prisma.TransactionClient, id: number) {
   const requests = await tx.privacyRequest.count({
     where: { clientId: id, completed: null, type: { not: "delete" } },
   });
+  // A phone can be shared by multiple cards. Only a genuinely unused duplicate
+  // may be removed independently of phone-level invitations.
+  const ownership = await tx.referralAccess.count({ where: { OR: [{ clientId: id }, { ownerId: id }] } });
+  const protectedLinks = Boolean(c.inviteCode || c.vkId || c.maxId || c.telegramId || ownership);
+  const revoked = await tx.privacyLog.count({ where: { subject: id, event: "invite_unlinked" } });
+  const deletionRequests = await tx.privacyRequest.count({
+    where: { clientId: id, completed: null, type: "delete" },
+  });
+  const duplicateOnly = otherProfiles > 0 && !rows.length && !protectedLinks &&
+    !courses && !blocks && !requests && !revoked && !c.notes?.trim();
   const logs = await tx.notificationLog.count({ where: { bookingId: { in: ids } } });
   const audit = await tx.auditLog.count({ where: { entityType: "booking", entityId: { in: ids } } });
   return {
@@ -138,7 +148,12 @@ export async function preview(tx: Prisma.TransactionClient, id: number) {
     referrals,
     blocks,
     requests,
-    blocked: !!(open || courses || referrals || blocks || requests || otherProfiles),
+    protectedLinks,
+    revoked,
+    hasNotes: !!c.notes?.trim(),
+    duplicateOnly,
+    deletionRequests,
+    blocked: !duplicateOnly && !!(open || courses || referrals || blocks || requests || otherProfiles),
   };
 }
 export async function redact(id: number, actor: number, request: number) {
@@ -176,4 +191,27 @@ export async function redact(id: number, actor: number, request: number) {
     },
     { isolationLevel: "Serializable" },
   );
+}
+
+/** Administrative correction, never fabricate a client deletion request. */
+export async function redactDuplicate(id: number, actor: number) {
+  if (process.env.PRIVACY_REDACT !== "manual") throw new HttpError(403, "Только просмотр");
+  return prisma.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
+    await tx.$queryRaw`SELECT id FROM clients WHERE id=${id} FOR UPDATE`;
+    const counts = await preview(tx, id);
+    if (!counts.duplicateOnly || counts.deletionRequests)
+      throw new HttpError(409, "Карточка изменилась или есть открытое обращение. Повторите проверку.");
+    const result = await tx.client.updateMany({
+      where: { id, erasedAt: null, bookings: { none: {} }, linked: { none: {} },
+        access: { is: null }, inviteCode: null, maxId: null, vkId: null, telegramId: null },
+      data: { name: "Обезличено", phone: randomBytes(16).toString("hex"),
+        notes: null, erasedAt: new Date() },
+    });
+    if (result.count !== 1) throw new HttpError(409, "Повторите проверку карточки.");
+    await tx.privacyLog.create({ data: {
+      event: "duplicate_redacted", actor, subject: id, counts,
+    } });
+    return counts;
+  }, { isolationLevel: "Serializable" });
 }

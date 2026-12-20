@@ -719,6 +719,7 @@ test("privacy admin boundary, review publication and withdrawal, request and sup
  try{
    const own = await prisma.client.create({data:{name:"Test",phone:phone(397),maxId:"397",inviteCode:"LAVI-0000000000000397"}});
    const peer = await prisma.client.create({data:{name:"Other",phone:own.phone}});
+   const retained = await prisma.referral.create({data:{referrerPhone:own.phone,refereePhone:phone(398)}});
    const reviewCard = async () => {
      const {at,proof} = await (await post("card-review",{clientId:own.id})).json() as any;
      return {clientId:own.id,at,proof,confirmed:true};
@@ -735,6 +736,9 @@ test("privacy admin boundary, review publication and withdrawal, request and sup
    const erased = await prisma.client.findUniqueOrThrow({where:{id:own.id}});
    assert.ok(erased.erasedAt && erased.phone!==own.phone && !erased.maxId && !erased.inviteCode);
    assert.deepEqual(await prisma.client.findUniqueOrThrow({where:{id:peer.id}}),peer);
+   assert.deepEqual(await prisma.referral.findUniqueOrThrow({where:{id:retained.id}}),retained);
+   const last = await (await post("card-review",{clientId:peer.id})).json() as any;
+   assert.equal((await post("erase-card",{clientId:peer.id,confirmed:true,at:last.at,proof:last.proof})).status,409);
    assert.equal((await post("duplicate",{...cmd,confirm:"ДУБЛЬ 0"})).status,400);
    assert.equal((await post("duplicate",{...cmd,noHold:false})).status,400);
    assert.equal((await post("duplicate",{...cmd,clientId:keeper.id,confirm:"ДУБЛЬ "+keeper.id})).status,409);

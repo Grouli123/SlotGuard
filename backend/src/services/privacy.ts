@@ -236,8 +236,10 @@ export async function cardReview(tx: Prisma.TransactionClient, id: number, actor
   if (stats.open) reasons.push("Завершите или отмените активные записи в календаре, чтобы клиент не потерял связь с мастером.");
   if (dependent || sharedCode) reasons.push("Кодом или доступом пользуется другая карточка. Сначала проверьте её в разделе «Приведи друга».");
   if (stats.courses && !stats.duplicateOnly) reasons.push("Проверьте курсы по этому телефону.");
-  if (stats.referrals && !stats.duplicateOnly && (!stats.otherProfiles || card.inviteCode || stats.bookings))
-    reasons.push("С номером связаны приглашения или бонусы. Проверьте их перед удалением.");
+  // Referrals are keyed by phone. Removing an unused card's code doesn't delete
+  // any phone history. Access dependencies and confirmed peers are checked above.
+  if (stats.referrals && (!stats.otherProfiles || stats.bookings))
+    reasons.push("Нельзя убрать последнюю карточку номера или карточку с записями, пока есть приглашения или бонусы.");
   if (stats.blocks) reasons.push("Проверьте блокировки контакта.");
   if (stats.requests) reasons.push("Сначала обработайте открытые обращения.");
   if (stats.deletionRequests) reasons.push("Используйте открытое обращение об удалении ниже.");

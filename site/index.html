@@ -80,8 +80,18 @@
   <main id="main">
     <section class="hero" id="top">
       <div class="hero-media">
-        <img class="hero-media-img" src="images/cabinet/detail.jpg" alt="Реальный массажный кабинет Ла Ви" />
+        <img class="hero-media-img" src="images/cabinet/lavie/walk.webp" width="864" height="1080"
+             alt="Вид от входа на массажную кушетку в кабинете «Ла Ви»" fetchpriority="high" />
+        <video id="cabinetWalk" class="cabinet-walk" data-src="images/cabinet/lavie/walk.mp4"
+               aria-hidden="true" muted playsinline loop preload="none"></video>
         <div class="hero-media-overlay"></div>
+        <button id="cabinetToggle" type="button" aria-controls="cabinetWalk" class="walk-toggle" hidden>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path class="walk-play" d="M3 1 15 8 3 15Z"/>
+            <path class="walk-pause" d="M3 2H7V14H3ZM9 2H13V14H9Z"/>
+          </svg>
+          <span>Смотреть прогулку</span>
+        </button>
       </div>
       <div class="container hero-inner">
         <div class="hero-copy">
@@ -237,13 +247,38 @@
         <div class="section-head">
           <span class="eyebrow">Атмосфера Ла Ви</span>
           <h2>Кабинет, созданный для вашего комфорта</h2>
-          <p>Посмотрите реальные фотографии и видео нашего пространства.</p>
+          <p>Включите видео, снятое в кабинете. Фотографии и прогулку на первом экране мы подготовили по этой съёмке и снимкам интерьера с помощью ИИ.</p>
         </div>
         <div class="cabinet-gallery" id="cabinetGallery">
-          <figure class="cabinet-video"><video controls playsinline preload="none" poster="images/cabinet/detail.jpg" aria-label="Видеообзор кабинета"><source src="images/cabinet/tour.mp4" type="video/mp4"></video><figcaption>Видеообзор кабинета</figcaption></figure>
-          <figure><a href="images/cabinet/detail.jpg" target="_blank" rel="noopener"><img src="images/cabinet/detail.jpg" alt="Массажная кушетка в кабинете" loading="lazy" /></a><figcaption>Пространство для отдыха</figcaption></figure>
-          <figure><a href="images/cabinet/shower.jpg" target="_blank" rel="noopener"><img src="images/cabinet/shower.jpg" alt="Другой ракурс массажного кабинета" loading="lazy" /></a><figcaption>Кабинет с другого ракурса</figcaption></figure>
-          <figure><a href="images/cabinet/room.jpg" target="_blank" rel="noopener"><img src="images/cabinet/room.jpg" alt="Интерьер кабинета" loading="lazy" /></a><figcaption>Интерьер кабинета</figcaption></figure>
+          <figure class="cabinet-video">
+            <video controls playsinline preload="none" width="720" height="1280"
+                   poster="images/cabinet/lavie/tour.webp" aria-label="Обзор кабинета от входа до кушетки, без звука">
+              <source src="images/cabinet/lavie/tour.mp4" type="video/mp4" />
+              <a href="images/cabinet/lavie/tour.mp4">Открыть видеообзор кабинета</a>
+            </video>
+            <figcaption>Съёмка в кабинете</figcaption>
+          </figure>
+          <figure>
+            <a href="images/cabinet/lavie/partition.webp" target="_blank" rel="noopener">
+              <img src="images/cabinet/lavie/partition.webp" width="1086" height="1448" loading="lazy"
+                   alt="Серая массажная кушетка у перегородки с деревянными рейками" />
+            </a>
+            <figcaption>Массажная кушетка</figcaption>
+          </figure>
+          <figure>
+            <a href="images/cabinet/lavie/headrest.webp" target="_blank" rel="noopener">
+              <img src="images/cabinet/lavie/headrest.webp" width="1086" height="1448" loading="lazy"
+                   alt="Мягкий U-образный подголовник кушетки крупным планом" />
+            </a>
+            <figcaption>Мягкий подголовник</figcaption>
+          </figure>
+          <figure>
+            <a href="images/cabinet/lavie/interior.webp" target="_blank" rel="noopener">
+              <img src="images/cabinet/lavie/interior.webp" width="1086" height="1448" loading="lazy"
+                   alt="Кушетка, тёмные шторы и подсветка по периметру кабинета" />
+            </a>
+            <figcaption>Освещение в кабинете</figcaption>
+          </figure>
         </div>
       </div>
     </section>
@@ -506,6 +541,7 @@
   <script src="policy.js"></script>
   <script src="widget/slotguard-widget.js"></script>
   <script src="site.js"></script>
+  <script src="cabinet-walk.js"></script>
   <script src="friends.js"></script>
   <script src="analytics.js"></script>
 </body>

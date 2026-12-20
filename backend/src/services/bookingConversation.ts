@@ -466,7 +466,9 @@ export class BookingConversation {
       groups.push({
         key: g.key,
         title: g.title,
-        items: g.names.map(byName).filter((s): s is Service => !!s && !featuredNames.includes(s.name)),
+        items: g.key === "back"
+          ? [...new Set(["Массаж спины", ...g.names])].map(byName).filter((s): s is Service => !!s)
+          : g.names.map(byName).filter((s): s is Service => !!s && !featuredNames.includes(s.name)),
       });
     }
     const grouped = [...featuredNames, ...GOALS.flatMap((g) => g.names)];
@@ -479,17 +481,13 @@ export class BookingConversation {
     const buttons = groups.map((g) => ({ label: g.title, value: `grp:${g.key}` }));
     const rows: Option[][] = [];
     for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
-    rows.push([{ label: "◀ Назад к датам", value: "grp:back" }]);
+    rows.push([{ label: "◀ Назад к датам", value: "nav:dates" }]);
     return { text: `${dateLabel(this.session.date!)} — какая услуга вас интересует?`, rows, edit };
   }
 
   /** Выбрана группа каталога — список услуг группы с ценами (кнопки — названия). */
   async selectGroup(raw: string): Promise<ConversationReply[]> {
     const value = raw.replace(/^grp:/, "");
-    if (value === "back") {
-      this.session.step = "choose_date";
-      return this.buildDateStripReply(this.session.dateOffset ?? 0, true);
-    }
     if (!this.session.date) return this.start();
     this.session.group = value;
     this.session.step = "choose_item";
@@ -984,6 +982,16 @@ export class BookingConversation {
    * клавиатуры остаются нажимаемыми и после того, как диалог ушёл дальше (особенно в VK).
    */
   async handleButton(value: string): Promise<ConversationReply[]> {
+    if (value === "menu:home") {
+      const { lastBookingId, lastBookingPhone } = this.session;
+      this.session = { step: "idle", lastBookingId, lastBookingPhone };
+      return [{ text: "Главное меню · Ла Ви\nВыберите раздел", persistentKeyboard: true }];
+    }
+    // "back" is the actual catalogue key for back and neck treatments.
+    if (value === "nav:dates") {
+      this.session.step = "choose_date";
+      return this.buildDateStripReply(this.session.dateOffset ?? 0, true);
+    }
     if(value==="invite:rules")return [{text:"После подтверждения записи нажмите «Пригласить друга» в том же личном чате. Бонус 15% на следующий визит начисляем после первого посещения друга. До трёх начислений за месяц. Скидки не складываются. https://lavie-massage.ru/rules.html"}];
     if(/^invite:(code|bonuses|share|ticket)$/.test(value)){
       const {chatInvite}=await import("./invitations");

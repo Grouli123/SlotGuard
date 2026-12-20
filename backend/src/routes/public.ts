@@ -1,4 +1,4 @@
-import { redeemInvite } from "../services/invitations";
+import { redeemInvite, siteBookingCode } from "../services/invitations";
 import { rateLimit } from "express-rate-limit";
 import {allowed,strict,analyticsAllowed} from "../shield/policy";
 import { createHmac } from "node:crypto";
@@ -197,6 +197,23 @@ publicRouter.get(
 // Id пользователя/чата в Telegram, VK, MAX — целое число (у групповых чатов Telegram отрицательное).
 const externalId = z.string().regex(/^-?\d{1,20}$/, "Invalid messenger id");
 
+function invitationProof(id: number) {
+  return createHmac("sha256", config.jwtSecret).update("site-invite:v1:" + id).digest("base64url");
+}
+
+publicRouter.post("/bookings/:id/invitation", csrfProtection,
+  rateLimit({ windowMs: 60000, limit: 30, standardHeaders: true, legacyHeaders: false }),
+  asyncHandler(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const id = z.coerce.number().int().positive().max(2147483647).parse(req.params.id);
+    if (req.channel !== "site" || typeof req.body?.proof !== "string" ||
+        !safeEqual(req.body.proof, invitationProof(id))) {
+      throw new HttpError(403, "Booking confirmation required");
+    }
+    res.json({ code: await siteBookingCode(id) });
+  })
+);
+
 function cancellationProof(id:number) {
   return createHmac("sha256",config.jwtSecret).update("site-cancel:v1:"+id).digest("base64url");
 }
@@ -289,7 +306,9 @@ publicRouter.post(
         : "Код распознан. Мастер проверит право на 15% при подтверждении первого визита. Проверьте результат в разделе «Приведи друга»."
     };
     res.set("Cache-Control","no-store");
-    res.status(201).json({ ...toPublicBooking(booking), referral, cancel_token:req.channel==="site" ? cancellationProof(booking.id) : undefined });
+    res.status(201).json({ ...toPublicBooking(booking), referral,
+      invitation_proof: req.channel === "site" ? invitationProof(booking.id) : undefined,
+      cancel_token:req.channel==="site" ? cancellationProof(booking.id) : undefined });
   })
 );
 

@@ -189,6 +189,85 @@ export function personalChat(channel: string, user: string) {
   );
 }
 
+// Caller holds the same transaction lock as grantInvite/revokeInvite.
+// The public invitation is separate from permission to read account data.
+async function automaticCode(tx: Tx, clientId: number) {
+  const card = await tx.client.findFirst({
+    where: { id: clientId, erasedAt: null, bookings: { some: eligible } },
+  });
+  if (!card) return null;
+  const cards = await tx.client.findMany({
+    where: { phone: card.phone, erasedAt: null },
+    select: { id: true, inviteCode: true, maxId: true, vkId: true },
+    orderBy: { id: "asc" },
+  });
+  const ids = cards.map(c => c.id);
+  if (await tx.privacyLog.findFirst({
+    where: { event: "invite_unlinked", subject: { in: ids } },
+  })) return null;
+  const consent = await tx.consentEvent.findMany({
+    where: { clientId: { in: ids }, kind: "processing" },
+    orderBy: { id: "desc" }, distinct: ["clientId"],
+  });
+  if (consent.some(c => c.status === "withdrawn")) return null;
+  for (const field of ["vkId", "maxId"] as const) {
+    const users = new Set(cards.map(c => c[field]).filter(Boolean));
+    if (users.size > 1) return null;
+    const user = card[field];
+    if (user && await tx.client.findFirst({
+      where: { [field]: user, phone: { not: card.phone }, erasedAt: null },
+    })) return null;
+  }
+  const owners = cards.filter(c => c.inviteCode);
+  if (owners.length > 1) return null;
+  const owner = owners[0] ?? { id: card.id, inviteCode: null, maxId: card.maxId, vkId: card.vkId };
+  const code = owner.inviteCode ?? "LAVI-" + randomBytes(8).toString("hex").toUpperCase();
+  if (!owner.inviteCode) {
+    await tx.client.update({ where: { id: owner.id }, data: { inviteCode: code } });
+    await tx.privacyLog.create({
+      data: { subject: owner.id, event: "invite_auto", counts: {} },
+    });
+  }
+  return { code, owner };
+}
+
+type InviteBooking = {
+  clientId: number;
+  channel: string;
+  channelUserId: string | null;
+  client: { vkId: string | null; maxId: string | null; phone: string };
+};
+
+export async function automaticConfirmation(tx: Tx, b: InviteBooking, lookup = false) {
+  const chat = b.channel === "vk" || b.channel === "max";
+  if (!chat) {
+    if (b.channel === "site" || b.channel === "phone") await automaticCode(tx, b.clientId);
+    return;
+  }
+  const user = b.channelUserId;
+  const field = b.channel === "vk" ? "vkId" : "maxId";
+  if (!user || !personalChat(b.channel, user) || b.client[field] !== user) return;
+  if (!lookup && (await verifiedChat(tx, b.channel, user)).length) return;
+  const value = await automaticCode(tx, b.clientId);
+  // A new chat cannot claim a different account's code by supplying its phone.
+  if (!value || value.owner[field] !== user) return;
+  return value.code;
+}
+
+export async function siteBookingCode(id: number) {
+  return prisma.$transaction(async tx => {
+    await lock(tx);
+    const booking = await tx.booking.findFirst({
+      where: { id, channel: "site", ...eligible,
+        createdAt: { gte: new Date(Date.now() - 86400000) } },
+    });
+    if (!booking) return null;
+    const value = await automaticCode(tx, booking.clientId);
+    // A receipt proves ownership of this booking only.
+    return value?.owner.id === booking.clientId ? value.code : null;
+  });
+}
+
 export async function chatInvite(
   channel: string,
   user: string,
@@ -198,8 +277,19 @@ export async function chatInvite(
   return prisma.$transaction(async (tx) => {
     await lock(tx);
     const links = await verifiedChat(tx, channel, user);
+    if (!links.length && (action === "code" || action === "share")) {
+      const booking = await tx.booking.findFirst({
+        where: { ...eligible, channel: channel as "vk" | "max", channelUserId: user,
+          client: { erasedAt: null, ...(channel === "vk" ? { vkId: user } : { maxId: user }) } },
+        orderBy: { id: "desc" }, include: { client: true },
+      });
+      if (!booking) return "Код появится после подтверждения записи из этого личного чата.";
+      const code = await automaticConfirmation(tx, booking, true);
+      if (!code) return "Не удалось однозначно определить владельца кода. Уточните привязку у мастера.";
+      return invitationText(code, action);
+    }
     if (!links.length)
-      return "Запись и доступ к бонусам подтверждаются отдельно. Напишите мастеру или попросите при встрече проверить номер и этот чат в карточке записи. Повторно записываться не нужно.";
+      return "Для просмотра личных бонусов и выдачи ключа подтвердите контакт у мастера. Для приглашения выберите «Мой код».";
     const view = await accessView(tx, links[0].clientId, action === "ticket");
     if (!view) return "Подтвердите контакт у мастера.";
     if (action === "ticket")
@@ -208,16 +298,6 @@ export async function chatInvite(
         view.ticket +
         "\nВведите в разделе «Приведи друга» на lavie-massage.ru. Не пересылайте ключ."
       );
-    const url = "https://lavie-massage.ru/#invite=" + view.code;
-    if (action === "share")
-      return `Привет! Приглашаю тебя в массажный кабинет „Ла Ви“ в Арзамасе 💆
-
-По моему приглашению ты получишь скидку 15% на первый массаж по условиям программы!
-
-Мой код: ${view.code}
-
-Записаться:
-${url}`;
     if (action === "bonuses") {
       const usedLimit = await tx.referral.count({
         where: {
@@ -233,8 +313,22 @@ ${url}`;
 ${view.available ? "Скидка за друга: 15% на следующий визит" : "Пока нет доступной скидки за друга"}
 Осталось начислений за скользящий месяц: ${Math.max(0, REFERRAL_MONTHLY_LIMIT - usedLimit)} из ${REFERRAL_MONTHLY_LIMIT}.${view.invitationPending ? "\nПриглашение на первый визит принято. Скидки не складываются." : ""}`;
     }
-    return "Ваш код приглашения: " + view.code + "\n" + url;
+    return invitationText(view.code, action);
   });
+}
+
+function invitationText(code: string, action: string) {
+    const url = "https://lavie-massage.ru/#invite=" + code;
+    if (action === "share")
+      return `Привет! Приглашаю тебя в массажный кабинет „Ла Ви“ в Арзамасе 💆
+
+По моему приглашению ты получишь скидку 15% на первый массаж по условиям программы!
+
+Мой код: ${code}
+
+Записаться:
+${url}`;
+    return "Ваш код приглашения: " + code + "\n" + url;
 }
 
 async function verifiedChat(tx: Tx, channel: string, user: string) {
@@ -300,6 +394,13 @@ export async function inspectInvite(
         clientId = links[0].clientId;
         view = await accessView(tx, clientId, false);
       }
+    }
+    if (!view && !resend) {
+      const result = await automaticCode(tx, clientId);
+      if (result) return {
+        view: { code: result.code, codeOnly: true, channel: null, accessId: clientId },
+        recipient: null,
+      };
     }
     if (!view) return null;
     const discount = (await discountInfoForBookings([current], tx)).get(

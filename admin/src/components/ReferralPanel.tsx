@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { Booking } from "../types";
 
 type Access = {
+  codeOnly?: boolean;
   accessId?: number;
   code: string | null;
   channel?: "max" | "vk";
@@ -35,10 +36,9 @@ export function VerifyInvite({
         Личность клиента, принадлежность номера телефона и диалога проверены.
       </label>
       <small>
-        После подтверждения клиент получит доступ к персональному коду
-        приглашения и бонусам. Для сайта и телефона проверьте владельца номера
-        лично. Если номер общий или сменил владельца, оставьте поле пустым.
-        Действующая привязка сохраняется.
+        Код для друга выдаётся автоматически после подтверждения записи.
+        Галочка открывает личные бонусы и ключ для сайта. Ставьте её только
+        после проверки владельца номера и диалога.
       </small>
     </div>
   );
@@ -144,10 +144,10 @@ export function ReferralPanel({
         <>
           <div className="sg-access-actions">
             <button disabled={busy} onClick={() => run("inspect")}>
-              Открыть бонусы клиента
+              Показать код и бонусы
             </button>
             <button disabled={busy} onClick={() => run("show")}>
-              Проверить клиента и выдать код
+              Подтвердить доступ к бонусам
             </button>
             <button disabled={busy} onClick={() => run("ticket")}>
               Выдать ключ для сайта
@@ -163,6 +163,7 @@ export function ReferralPanel({
               <b>
                 Карточка №{target} · {view.code}
               </b>
+              {view.codeOnly ? <p>Код закреплён автоматически. Доступ к личным бонусам не подтверждён.</p> : <>
               <p>
                 Проверен ·{" "}
                 {view.channel
@@ -193,6 +194,7 @@ export function ReferralPanel({
                         .join(" или ")
                     : view.discount}
               </p>
+              </>}
               <div className="sg-access-actions">
                 <button onClick={() => copy(view.code!)}>
                   Скопировать код

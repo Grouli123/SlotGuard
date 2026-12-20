@@ -984,7 +984,7 @@ export class BookingConversation {
    * клавиатуры остаются нажимаемыми и после того, как диалог ушёл дальше (особенно в VK).
    */
   async handleButton(value: string): Promise<ConversationReply[]> {
-    if(value==="invite:rules")return [{text:"Код доступен после подтверждения записи и проверки мастером. Бонус 15% на следующий визит начисляем после первого посещения друга. До трёх начислений за месяц. Скидки не складываются. https://lavie-massage.ru/rules.html"}];
+    if(value==="invite:rules")return [{text:"После подтверждения записи нажмите «Мой код» в том же личном чате. Бонус 15% на следующий визит начисляем после первого посещения друга. До трёх начислений за месяц. Скидки не складываются. https://lavie-massage.ru/rules.html"}];
     if(/^invite:(code|bonuses|share|ticket)$/.test(value)){
       const {chatInvite}=await import("./invitations");
       return [{text:await chatInvite(this.channel,this.externalId,value.slice(7))}];

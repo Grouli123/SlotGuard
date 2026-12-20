@@ -177,7 +177,11 @@ test("SmartCaptcha response, CSRF, site proof and invalid fields", async (t) => 
   const res = await call("/bookings", "site", body, token);
   assert.equal(res.status, 201);
   assert.equal(await verifyCaptcha("synthetic"),false);
-  const { id, cancel_token } = (await res.json()) as any;
+  const { id, cancel_token, invitation_proof } = (await res.json()) as any;
+  assert.ok(invitation_proof && invitation_proof !== cancel_token);
+  const invitationPath = "/bookings/"+id+"/invitation";
+  assert.equal((await call(invitationPath,"site",{proof:cancel_token},token)).status,403);
+  assert.deepEqual(await (await call(invitationPath,"site",{proof:invitation_proof},token)).json(),{code:null});
   const path = "/bookings/" + id + "/cancel";
   assert.equal((await call(path, "site", { phone: phone(5) }, token)).status, 403);
   assert.equal((await call(path,"site",{phone:phone(5)+"abc",cancel_token},token)).status,400);
@@ -970,6 +974,32 @@ test("operator verification is opt-in, atomic and sends one private keyboard",as
  assert.equal(messages.length,count);
  assert.equal((await inspectInvite(site.clientId,a.id))!.view.channel,null);
  await assert.rejects(inspectInvite(site.clientId,a.id,true),{status:409});
+ for (const [channel,n] of [["max",351],["vk",361]] as const) {
+   const b = await pending(n,n,channel);
+   assert.doesNotMatch(await chatInvite(channel,String(n),"code"), /LAVI-/);
+   assert.equal((await confirm(b.id,false)).status,200);
+   const code = (await prisma.client.findUniqueOrThrow({where:{id:b.clientId}})).inviteCode!;
+   assert.match(code,/^LAVI-[A-F0-9]{16}$/);
+   assert.ok(messages.at(-1)!.text.includes(code));
+   assert.ok((await chatInvite(channel,String(n),"share")).includes("#invite="+code));
+   assert.equal(await prisma.referralAccess.findUnique({where:{clientId:b.clientId}}),null);
+   assert.doesNotMatch(await chatInvite(channel,String(n),"bonuses"),/Доступно:/);
+   const repeat = await pending(n,n+1,channel);
+   assert.equal((await confirm(repeat.id)).status,200);
+   assert.ok((await chatInvite(channel,String(n),"code")).includes(code));
+   await revokeInvite(b.clientId,a.id);
+   assert.doesNotMatch(await chatInvite(channel,String(n),"code"),/LAVI-/);
+ }
+ const oldCard=await inviteFixture(371,371,"max");
+ const oldCode=await chatInvite("max","371","code");
+ assert.match(oldCode,/LAVI-/);
+ assert.equal(await chatInvite("max","371","code"),oldCode);
+ assert.equal(await prisma.referralAccess.findUnique({where:{clientId:oldCard.clientId}}),null);
+ const web=await pending(372,372,"site");
+ assert.equal((await confirm(web.id,false)).status,200);
+ const {siteBookingCode}=await import("../src/services/invitations");
+ assert.match((await siteBookingCode(web.id))!,/^LAVI-/);
+ assert.equal(await siteBookingCode(oldCard.id),null);
  const failed=await pending(341,341,"max");
  outage=true;
  assert.equal((await confirm(failed.id,true)).status,200);

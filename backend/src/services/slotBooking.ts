@@ -1,4 +1,4 @@
-import {confirmInvite} from "./invitations";
+import {confirmInvite,automaticConfirmation} from "./invitations";
 import {safeError} from "../lib/processSafety";
 import { Channel, Prisma, SlotStatus } from "@prisma/client";
 import { prisma } from "../db";
@@ -325,7 +325,7 @@ export async function confirmBooking(params: {
   verified?: boolean;
 }) {
   const booking = await prisma.$transaction(async (tx) => {
-    if(params.verified) await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
     await tx.$queryRaw`SELECT id FROM bookings WHERE id = ${params.bookingId} FOR UPDATE`;
     const existing = await tx.booking.findUnique({ where: { id: params.bookingId } });
     if (!existing) throw new HttpError(404, "Booking not found");
@@ -356,7 +356,9 @@ export async function confirmBooking(params: {
       actor: params.actor,
     });
 
-    const issuedCode=params.verified&&params.adminId?await confirmInvite(tx,updated,params.adminId):undefined;
+    const issuedCode = params.verified && params.adminId
+      ? await confirmInvite(tx, updated, params.adminId)
+      : await automaticConfirmation(tx, updated);
     return {updated,issuedCode};
   });
 
@@ -639,6 +641,7 @@ export async function manualBooking(params: {
     const endAt = new Date(startAt.getTime() + service.durationMinutes * 60_000);
     await assertSlotAvailable(tx, { masterId, startAt, endAt });
 
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
     const client=await tx.client.create({data:{name:params.clientName,phone:params.clientPhone}});
     const booking = await tx.booking.create({
       data: {
@@ -663,6 +666,7 @@ export async function manualBooking(params: {
       details: { masterId, startAt },
     });
 
+    await automaticConfirmation(tx, booking);
     return booking;
   });
 }

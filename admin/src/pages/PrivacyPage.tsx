@@ -25,7 +25,7 @@ type Data = {
   max: boolean;
   policy: { browserRestricted: boolean; metrikaApproved?:boolean };
   backup: { state: string };
-  clients: (Item & { phone: string; createdAt: string })[];
+  clients: (Item & { name: string; phone: string; createdAt: string })[];
   history: (Item & {
     clientId: number;
     kind: string;
@@ -113,23 +113,33 @@ const options = (list: string[]) =>
     </option>
   ));
 const counts = (data: Record<string, unknown>) =>
-  Object.entries(data).map(([k, v]) => (
-    <span key={k}>
-      {labels[k] || k} · {typeof v === "boolean" ? (v ? "да" : "нет") : String(v)}　
-    </span>
-  ));
+  <span className="pd-counts">
+    {Object.entries(data).map(([k, v]) => (
+      <span key={k}>{labels[k] || k} · <strong>{typeof v === "boolean" ? (v ? "да" : "нет") : String(v)}</strong></span>
+    ))}
+  </span>;
+const displayPhone = (value: string) =>
+  value.replace(/^\+7(\d{3})(\d{3})(\d{2})(\d{2})$/, "+7 ($1) $2-$3-$4");
 export function PrivacyPage() {
   const [tab, setTab] = useState(0),
     [data, set] = useState<Data>(),
     [msg, say] = useState(""),
     [busy, lock] = useState(false);
   const [client, setClient] = useState(""),
-    [phone, setPhone] = useState(""),
+    [search, setSearch] = useState(""),
+    [chosen, choose] = useState(0),
     [channel, setChannel] = useState(""),
     [status, setStatus] = useState("");
   const [preview, show] = useState<Record<string, unknown>>(),
     [edit, select] = useState<Review>();
-  const clientId = Number(client);
+  const selected = data?.clients.find(c => c.id === chosen);
+  const clientId = selected?.id ?? 0;
+  const deletions = data?.queue.filter(q => q.clientId === clientId && q.type === "delete" && !q.completed) ?? [];
+  function clearSelection() {
+    choose(0);
+    show(undefined);
+    say("");
+  }
   async function run(action = "overview", body: object = {}) {
     if (busy) return;
     lock(true);
@@ -142,20 +152,27 @@ export function PrivacyPage() {
           show(r);
           return;
         }
-        say("Сохранено");
+        if (action === "redact") {
+          clearSelection();
+          setClient("");
+          setSearch("");
+          set(undefined);
+          say("Персональные данные карточки №" + clientId + " удалены. История записей сохранена.");
+        } else say("Сохранено");
         select(undefined);
       }
       set(
         await api.post<Data>("/admin/privacy/overview", {
-          clientId: clientId || undefined,
-          phone: phone || undefined,
+          contacts: true,
+          clientId: action === "redact" ? undefined : Number(client) || undefined,
+          search: action === "redact" ? undefined : search.trim() || undefined,
           status: status || undefined,
           channel: channel || undefined,
           ...(action === "overview" ? body : {}),
         }),
       );
-    } catch {
-      say("Не выполнено. Проверьте ввод, права и связанные записи. Повторите просмотр.");
+    } catch (error) {
+      say(error instanceof Error ? error.message : "Не выполнено. Проверьте ввод и связанные записи.");
     } finally {
       lock(false);
     }
@@ -170,11 +187,12 @@ export function PrivacyPage() {
       <input
         type="number"
         min="1"
+        disabled={busy}
         value={client}
         onChange={(e) => {
           setClient(e.target.value);
-          show(undefined);
-          say("");
+          setSearch("");
+          clearSelection();
         }}
       />
     </label>
@@ -191,11 +209,12 @@ export function PrivacyPage() {
           e.preventDefault();
           const f = e.currentTarget;
           const values = Object.fromEntries(new FormData(f)) as Record<string, string>;
+          if (action === "redact" && !window.confirm("Удалить имя, телефон, заметки, код и привязки карточки №" + clientId + "? Действие необратимо.")) return;
           void run(action, build(values));
         }}
       >
         {fields}
-        <button disabled={busy}>{button}</button>
+        <button className={action === "redact" ? "pd-danger" : undefined} disabled={busy || (action === "case" && !clientId)}>{button}</button>
       </form>
     );
   }
@@ -206,6 +225,7 @@ export function PrivacyPage() {
         {tabs.map((t, i) => (
           <button
             key={t}
+            disabled={busy}
             aria-pressed={i === tab}
             onClick={() => {
               setTab(i);
@@ -233,31 +253,84 @@ export function PrivacyPage() {
               >
                 {idField}
                 <label>
-                  Точный телефон
+                  ФИО или телефон
                   <input
-                    autoComplete="off"
-                    placeholder="+7…"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    type="search" autoComplete="off" disabled={busy}
+                    placeholder="Имя, фамилия или от 4 цифр"
+                    maxLength={100}
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setClient("");
+                      clearSelection();
+                    }}
                   />
                 </label>
                 <button disabled={busy}>Найти</button>
+                <button type="button" disabled={busy} aria-pressed={false} onClick={() => {
+                  clearSelection();
+                  setClient("");
+                  setSearch("");
+                  void run("overview", {clientId: undefined, search: undefined});
+                }}>Сбросить</button>
               </form>
-              <p>Показаны последние 50 результатов. Сверяйте ID до действия. Время московское.</p>
-              <div className="pd-tabs">
-                {d.clients.map((c) => (
-                  <button
-                    key={c.id}
+              <p>{d.clients.length ? "До 50 последних совпадений. Время создания карточки по Москве." : "Карточки не найдены. Проверьте запрос или сбросьте поиск."}</p>
+              <div className="pd-results">
+                {d.clients.map(c => (
+                  <button type="button" key={c.id} disabled={busy}
+                    aria-pressed={clientId === c.id}
                     onClick={() => {
+                      choose(c.id);
                       setClient(String(c.id));
-                      setPhone("");
-                      void run("overview", { clientId: c.id, phone: undefined });
-                    }}
-                  >
-                    №{c.id} · {c.phone} · {dt(c.createdAt)}
+                      setSearch("");
+                      void run("overview", { clientId: c.id, search: undefined });
+                    }}>
+                    <span>№{c.id}</span>
+                    <strong>{c.name || "Имя не указано"}</strong>
+                    <span>{displayPhone(c.phone)}</span>
+                    <time dateTime={c.createdAt}>{dt(c.createdAt)}</time>
                   </button>
                 ))}
               </div>
+              {selected && <div className="pd-removal" key={clientId}>
+                <p>Выбрана карточка №{clientId} · <strong>{selected.name}</strong> · {displayPhone(selected.phone)}</p>
+                <button className="pd-danger" type="button" disabled={busy}
+                  aria-expanded={!!preview}
+                  onClick={() => preview ? show(undefined) : void run("preview", {clientId})}>
+                  {preview ? "Закрыть проверку" : "Удалить персональные данные"}
+                </button>
+                {preview && <div role="region" aria-label="Проверка перед удалением">
+                  <p>Из карточки исчезнут имя, телефон, заметки, код приглашения и привязки к мессенджерам.
+                    История записей, журналы и резервные копии сохранятся.</p>
+                  {counts(preview)}
+                  {!d.manualMode && <p role="status">На сервере включён только просмотр. Для удаления администратору нужно включить PRIVACY_REDACT=manual в backend.</p>}
+                  {!!preview.blocked && <p role="status">Удаление заблокировано. Проверьте связи — {["open","courses","referrals","blocks","requests","otherProfiles"]
+                    .filter(k => Number(preview[k]) > 0).map(k => labels[k] + " (" + String(preview[k]) + ")").join(", ")}.</p>}
+                  {d.manualMode && !preview.blocked && (deletions.length ? form(
+                    "redact",
+                    <>
+                      <label>Обращение об удалении
+                        <select required name="request">
+                          {deletions.map(q => <option key={q.id} value={q.id}>№{q.id} · {dt(q.received)}</option>)}
+                        </select>
+                      </label>
+                      <label><input type="checkbox" required /> Личность проверена</label>
+                      <label><input type="checkbox" required /> Нет обязательств, претензий и оснований хранения</label>
+                      <label>Введите СНЯТЬ {clientId}
+                        <input required name="confirm" autoComplete="off" pattern={"СНЯТЬ " + clientId} />
+                      </label>
+                    </>,
+                    v => ({clientId, verified:true, noHold:true, confirm:v.confirm, request:Number(v.request)}),
+                    "Подтвердить удаление",
+                  ) : <>
+                    <p>Нет открытого обращения об удалении. Если клиент обратился, зарегистрируйте его запрос и снова откройте проверку.</p>
+                    {form("case", <>
+                      <label>Получено<input required name="received" type="datetime-local" defaultValue={local(new Date().toISOString())}/></label>
+                      <label>Срок ответа<input required name="due" type="datetime-local"/></label>
+                    </>, v => ({clientId,type:"delete",received:msk(v.received),due:msk(v.due)}), "Зарегистрировать запрос удаления")}
+                  </>)}
+                </div>}
+              </div>}
             </article>
           )}
           {tab === 0 && (
@@ -281,7 +354,7 @@ export function PrivacyPage() {
                 <h2>Приведи друга</h2>
                 {d.referrals && <p>По всей студии · приглашений {d.referrals.invited} · первых визитов {d.referrals.visits} · начислено {d.referrals.granted} · использовано {d.referrals.used}</p>}
                 <p>Выберите проверенную карточку. Разовый ключ выдавайте лично. Ссылка для друга содержит только код приглашения.</p>
-                <ReferralPanel key={clientId} clientId={clientId} open/>
+                {selected && <ReferralPanel key={clientId} clientId={clientId}/>}
               </article>
               <article>
                 <h2>Напомнить вручную · ближайшие сутки</h2>
@@ -351,7 +424,7 @@ export function PrivacyPage() {
               <article>
                 <h2>Зарегистрировать обращение</h2>
                 <p>
-                  Выберите ID выше. Укажите срок по виду обращения и рабочему календарю. Не вводите диагнозы
+                  Выберите карточку в результатах поиска выше. Укажите срок по виду обращения и рабочему календарю. Не вводите диагнозы
                   или реквизиты документов.
                 </p>
                 {form(
@@ -435,47 +508,10 @@ export function PrivacyPage() {
               <article>
                 <h2>Проверка хранения</h2>
                 <p>
-                  Ежедневно только подсчёт. Прямые поля вручную · {d.manualMode ? "разрешено" : "выключено"}
+                  Автоматически выполняется только подсчёт. Удаление персональных данных · {d.manualMode ? "разрешено" : "выключено"}
                 </p>
                 {counts(d.expired)}
-                <p>
-                  Необратимая операция затрагивает прямые идентификаторы одной карточки. История, журналы и
-                  копии остаются для отдельной проверки.
-                </p>
-                <button disabled={busy || !clientId} onClick={() => run("preview", { clientId })}>
-                  Проверить связи
-                </button>
-                {preview && <p>{counts(preview)}</p>}
-                {d.manualMode &&
-                  preview &&
-                  !preview.blocked &&
-                  form(
-                    "redact",
-                    <>
-                      <label>
-                        № запроса удаления
-                        <input type="number" required name="request" />
-                      </label>
-                      <label>
-                        <input type="checkbox" required /> Личность проверена
-                      </label>
-                      <label>
-                        <input type="checkbox" required /> Нет обязательств, претензий и оснований хранения
-                      </label>
-                      <label>
-                        Введите СНЯТЬ {clientId}
-                        <input required name="confirm" />
-                      </label>
-                    </>,
-                    (v) => ({
-                      clientId,
-                      verified: true,
-                      noHold: true,
-                      confirm: v.confirm,
-                      request: Number(v.request),
-                    }),
-                    "Снять прямые идентификаторы",
-                  )}
+                <p>Для удаления персональных данных выберите карточку в поиске выше и нажмите «Удалить персональные данные».</p>
               </article>
               <article>
                 <h2>Журнал</h2>

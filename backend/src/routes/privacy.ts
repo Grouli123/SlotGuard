@@ -26,9 +26,11 @@ privacy.use((_req, res, next) => {
 privacy.post(
   "/overview",
   handle(async (req, res) => {
-    const { clientId, phone, channel, status, before } = z
+    const { clientId, phone, search, contacts, channel, status, before } = z
       .object({
         clientId: id.optional(),
+        search: z.string().trim().min(1).max(100).optional(),
+        contacts: z.boolean().optional(),
         phone: z
           .string()
           .regex(/^\+7\d{10}$/)
@@ -38,12 +40,21 @@ privacy.post(
         before: id.optional(),
       })
       .parse(req.body);
+    const number = search?.replace(/[\s()+-]/g, "") ?? "";
+    const numeric = !!search && /^[+\d\s()-]+$/.test(search);
+    if (numeric && !/^\d{4,11}$/.test(number))
+      throw new HttpError(400, "Введите от 4 до 11 цифр телефона или используйте поле ID.");
+    if (search && !numeric && !/^[\p{L}\p{M} ’'-]+$/u.test(search))
+      throw new HttpError(400, "Введите имя или телефон.");
+    const lookup = numeric
+      ? { phone: { contains: number.length === 11 ? number.replace(/^8/, "7") : number } }
+      : { name: { contains: search, mode: "insensitive" as const } };
     const clients = await db.client.findMany({
       ...recent,
-      where: { id: clientId, phone, erasedAt: null },
-      select: { id: true, phone: true, createdAt: true },
+      where: { id: clientId, phone, erasedAt: null, AND: search ? [lookup] : undefined },
+      select: { id: true, name: true, phone: true, createdAt: true },
     });
-    const filter = { clientId: phone ? { in: clients.map((c) => c.id) } : clientId };
+    const filter = { clientId: phone || search ? { in: clients.map((c) => c.id) } : clientId };
     const [total, given, withdrawn, requests, waiting, history, queue, docs, logs, reviews, notices, manual] =
       await Promise.all([
         db.client.count({ where: { erasedAt: null } }),
@@ -90,7 +101,7 @@ privacy.post(
       reviews,
       notices,
       manual,
-      clients: clients.map((c) => ({ ...c, phone: "•••" + c.phone.slice(-4) })),
+      clients: contacts ? clients : clients.map((c) => ({ id: c.id, createdAt: c.createdAt, phone: "•••" + c.phone.slice(-4) })),
       limits: await settings(),
       expired: await retention(),
       manualMode: process.env.PRIVACY_REDACT === "manual",

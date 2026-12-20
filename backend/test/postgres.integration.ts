@@ -738,7 +738,17 @@ test("privacy admin boundary, review publication and withdrawal, request and sup
    assert.deepEqual(await prisma.client.findUniqueOrThrow({where:{id:peer.id}}),peer);
    assert.deepEqual(await prisma.referral.findUniqueOrThrow({where:{id:retained.id}}),retained);
    const last = await (await post("card-review",{clientId:peer.id})).json() as any;
-   assert.equal((await post("erase-card",{clientId:peer.id,confirmed:true,at:last.at,proof:last.proof})).status,409);
+   const incoming = await prisma.referral.create({data:{referrerPhone:phone(399),refereePhone:peer.phone,
+     status:"granted",firstVisitAt:new Date()}});
+   const eraseLast = (r:any) => post("erase-card",{clientId:peer.id,confirmed:true,at:r.at,proof:r.proof});
+   assert.equal((await eraseLast(last)).status,409);
+   const fresh = await (await post("card-review",{clientId:peer.id})).json() as any;
+   assert.equal((await eraseLast(fresh)).status,200);
+   const gone = await prisma.client.findUniqueOrThrow({where:{id:peer.id}});
+   assert.ok(gone.erasedAt && gone.phone!==peer.phone);
+   assert.deepEqual(await prisma.referral.findUniqueOrThrow({where:{id:retained.id}}),{...retained,referrerPhone:gone.phone});
+   assert.deepEqual(await prisma.referral.findUniqueOrThrow({where:{id:incoming.id}}),{...incoming,refereePhone:gone.phone});
+   assert.equal(await prisma.referral.count({where:{OR:[{referrerPhone:peer.phone},{refereePhone:peer.phone}]}}),0);
    assert.equal((await post("duplicate",{...cmd,confirm:"ДУБЛЬ 0"})).status,400);
    assert.equal((await post("duplicate",{...cmd,noHold:false})).status,400);
    assert.equal((await post("duplicate",{...cmd,clientId:keeper.id,confirm:"ДУБЛЬ "+keeper.id})).status,409);

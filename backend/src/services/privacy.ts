@@ -236,15 +236,16 @@ export async function cardReview(tx: Prisma.TransactionClient, id: number, actor
   if (stats.open) reasons.push("Завершите или отмените активные записи в календаре, чтобы клиент не потерял связь с мастером.");
   if (dependent || sharedCode) reasons.push("Кодом или доступом пользуется другая карточка. Сначала проверьте её в разделе «Приведи друга».");
   if (stats.courses && !stats.duplicateOnly) reasons.push("Проверьте курсы по этому телефону.");
-  // Referrals are keyed by phone. Removing an unused card's code doesn't delete
-  // any phone history. Access dependencies and confirmed peers are checked above.
-  if (stats.referrals && (!stats.otherProfiles || stats.bookings))
-    reasons.push("Нельзя убрать последнюю карточку номера или карточку с записями, пока есть приглашения или бонусы.");
+  // Include both directions and bonus state in the proof, never in the response.
+  const history = stats.referrals && !stats.otherProfiles ? await tx.referral.findMany({
+    where: { OR: [{ referrerPhone: card.phone }, { refereePhone: card.phone }] },
+    orderBy: { id: "asc" },
+  }) : [];
   if (stats.blocks) reasons.push("Проверьте блокировки контакта.");
   if (stats.requests) reasons.push("Сначала обработайте открытые обращения.");
   if (stats.deletionRequests) reasons.push("Используйте открытое обращение об удалении ниже.");
   const proof = createHmac("sha256", reviewKey)
-    .update(JSON.stringify([actor, at, card, stats, dependent, sharedCode])).digest("hex");
+    .update(JSON.stringify([actor, at, card, stats, dependent, sharedCode, history])).digest("hex");
   return { at, proof, reasons, stats, name: card.name, phone: card.phone, hasCode: !!card.inviteCode };
 }
 
@@ -260,8 +261,18 @@ export async function eraseCard(id: number, actor: number, at: number, proof: st
     await tx.booking.updateMany({ where: { clientId: id },
       data: { channelUserId: null, idempotencyKey: null, cancelReason: null } });
     await tx.referralAccess.deleteMany({ where: { clientId: id } });
+    const anonymous = randomBytes(16).toString("hex");
+    if (review.stats.referrals && !review.stats.otherProfiles) {
+      // Preserve the other party, visit attribution, grant and redemption.
+      await tx.referral.updateMany({
+        where: { referrerPhone: review.phone }, data: { referrerPhone: anonymous },
+      });
+      await tx.referral.updateMany({
+        where: { refereePhone: review.phone }, data: { refereePhone: anonymous },
+      });
+    }
     await tx.client.update({ where: { id }, data: {
-      name: "Обезличено", phone: randomBytes(16).toString("hex"), notes: null,
+      name: "Обезличено", phone: anonymous, notes: null,
       maxId: null, telegramId: null, vkId: null, inviteCode: null, erasedAt: new Date(),
     } });
     const { blocked, duplicateOnly, ...counts } = review.stats;

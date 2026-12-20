@@ -315,8 +315,11 @@ export function PrivacyPage() {
                     {preview.hasCode && " Её код приглашения перестанет работать."}
                     {" "}История записей ({preview.stats.bookings}), журналы и резервные копии сохранятся.</p>
                   {preview.stats.otherProfiles > 0 && <p>Другие карточки с этим номером ({preview.stats.otherProfiles}) останутся без изменений.</p>}
-                  {preview.stats.referrals > 0 && preview.stats.otherProfiles > 0 && preview.stats.bookings === 0 &&
+                  {preview.stats.referrals > 0 && preview.stats.otherProfiles > 0 &&
                     <p>Приглашения и бонусы сохранятся за номером телефона. Доступ к ним не переносится.</p>}
+                  {preview.stats.referrals > 0 && preview.stats.otherProfiles === 0 &&
+                    <p role="alert">Это последняя карточка с этим номером. Телефон будет удалён из истории приглашений.
+                      Клиент потеряет доступ к своим бонусам и скидке по приглашению. Бонусы других клиентов сохранятся.</p>}
                   {!d.manualMode && <p role="status">На сервере включён только просмотр.</p>}
                   {preview.reasons.map(reason => <p role="alert" key={reason}>{reason}</p>)}
                   {d.manualMode && !preview.reasons.length && <>

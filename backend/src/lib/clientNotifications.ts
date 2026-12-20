@@ -30,8 +30,7 @@ async function notifyClient(b: BookingWithRelations, text: string): Promise<void
 // Transactional delivery only. The programme terms are shown on request.
 export async function sendCode(channel:string,user:string,code:string,prefix=""){
  const opts={columns:1,options:[
- {label:"🎁 Мой код",value:"invite:code"},
- {label:"📤 Поделиться приглашением",value:"invite:share"},
+ {label:"🎁 Пригласить друга",value:"invite:share"},
  {label:"💰 Мои бонусы",value:"invite:bonuses"},
  {label:"📋 Условия программы",value:"invite:rules"},
  {label:"📅 Записаться ещё раз",value:"menu:book"}]};

@@ -879,13 +879,19 @@ test("VK and MAX personal menu payloads and private actions with mock transport"
   const [menu]=await bot.handleButton("menu:friends");
   const send=channel==="vk"?()=>vkSendMessage(150,menu.text,menu):()=>maxSendMessage("150",menu.text,menu);
   await send();
-  assert.deepEqual(keyboards.at(-1),["invite:code","invite:share","invite:bonuses","invite:ticket","invite:rules","menu:book"]);
+  assert.deepEqual(keyboards.at(-1),["invite:share","invite:bonuses","invite:rules","menu:book"]);
   const text=async (action:string)=>(await bot.handleButton("invite:"+action))[0].text;
   assert.ok((await text("code")).includes(own!.code));
   assert.ok((await text("share")).includes("#invite="+own!.code));
   assert.ok(!(await text("bonuses")).includes(phone(150)));
   assert.match(await text("rules"),/15%/);
-  assert.match(await text("ticket"),/[0-9A-F]{24}/);
+  const invitation = await text("share");
+  assert.equal(await text("code"),invitation);
+  assert.equal((invitation.match(/LAVI-[A-F0-9]{16}/g)||[]).length,1);
+  assert.equal((await bot.handleButton("privacy:code"))[0].text,invitation);
+  const oldTicket = await text("ticket");
+  assert.doesNotMatch(oldTicket,/[0-9A-F]{24}|LAVI-/);
+  assert.equal((await prisma.referralAccess.findUniqueOrThrow({where:{clientId:b.clientId}})).ticketHash,null);
  }
 });
 
@@ -931,7 +937,7 @@ test("operator verification is opt-in, atomic and sends one private keyboard",as
    assert.equal(messages.length,before+1);
    const m=messages.at(-1)!;
    assert.equal(m.to,String(n));
-   assert.deepEqual(m.keys,["invite:code","invite:share","invite:bonuses","invite:rules","menu:book"]);
+   assert.deepEqual(m.keys,["invite:share","invite:bonuses","invite:rules","menu:book"]);
    const own=(await inspectInvite(b.clientId,a.id))!.view;
    assert.equal(own.channel,ch);
    assert.ok(m.text.includes(own.code));

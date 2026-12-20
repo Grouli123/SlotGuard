@@ -315,12 +315,12 @@ export class BookingConversation {
 
   /** Один из справочных разделов меню. */
   async menuSection(key: MenuKey): Promise<ConversationReply[]> {
-    if (key === "friends") return [{text:"Приведи друга · Ла Ви\nДругу — 15% вместо 10% на первый визит. Вам — 15% после его посещения.",columns:1,
-      options:[{label:"Мой код",value:"invite:code"},{label:"Поделиться приглашением",value:"invite:share"},
-      {label:"Мои бонусы",value:"invite:bonuses"},{label:"Ключ для сайта",value:"invite:ticket"},
+    if (key === "friends") return [{text:"Приведи друга · Ла Ви\nДругу — 15% вместо 10% на первый визит. Вам — 15% после его посещения.\nНажмите «Пригласить друга» и перешлите ему ответ.",columns:1,
+      options:[{label:"🎁 Пригласить друга",value:"invite:share"},
+      {label:"Мои бонусы",value:"invite:bonuses"},
       {label:"Условия программы",value:"invite:rules"},{label:"Записаться на массаж",value:"menu:book"}]}];
     if (key === "privacy") return [{text:"Напоминания и данные этого диалога. Отзыв согласия — через мастера. Не присылайте диагнозы. https://lavie-massage.ru/privacy.html",
-      options:[{label:"Мой код",value:"privacy:code"},{label:"Отключить напоминания",value:"privacy:off"},
+      options:[{label:"Отключить напоминания",value:"privacy:off"},
         {label:"Разрешить напоминания",value:"privacy:on"},{label:"Запросить удаление",value:"privacy:delete"}],columns:1}];
     if (key === "book") return this.start();
     if (key === "active") return this.activeBookings();
@@ -984,7 +984,7 @@ export class BookingConversation {
    * клавиатуры остаются нажимаемыми и после того, как диалог ушёл дальше (особенно в VK).
    */
   async handleButton(value: string): Promise<ConversationReply[]> {
-    if(value==="invite:rules")return [{text:"После подтверждения записи нажмите «Мой код» в том же личном чате. Бонус 15% на следующий визит начисляем после первого посещения друга. До трёх начислений за месяц. Скидки не складываются. https://lavie-massage.ru/rules.html"}];
+    if(value==="invite:rules")return [{text:"После подтверждения записи нажмите «Пригласить друга» в том же личном чате. Бонус 15% на следующий визит начисляем после первого посещения друга. До трёх начислений за месяц. Скидки не складываются. https://lavie-massage.ru/rules.html"}];
     if(/^invite:(code|bonuses|share|ticket)$/.test(value)){
       const {chatInvite}=await import("./invitations");
       return [{text:await chatInvite(this.channel,this.externalId,value.slice(7))}];

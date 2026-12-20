@@ -274,6 +274,8 @@ export async function chatInvite(
   action: string,
 ) {
   if (!personalChat(channel, user)) return "Только личные сообщения";
+  // Old keyboards remain clickable. Never mint a private ticket from them.
+  if (action === "ticket") return "Для приглашения нажмите «Пригласить друга». Личный ключ для сайта можно получить у мастера. Не пересылайте его.";
   return prisma.$transaction(async (tx) => {
     await lock(tx);
     const links = await verifiedChat(tx, channel, user);
@@ -286,18 +288,12 @@ export async function chatInvite(
       if (!booking) return "Код появится после подтверждения записи из этого личного чата.";
       const code = await automaticConfirmation(tx, booking, true);
       if (!code) return "Не удалось однозначно определить владельца кода. Уточните привязку у мастера.";
-      return invitationText(code, action);
+      return invitationText(code);
     }
     if (!links.length)
-      return "Для просмотра личных бонусов и выдачи ключа подтвердите контакт у мастера. Для приглашения выберите «Мой код».";
-    const view = await accessView(tx, links[0].clientId, action === "ticket");
+      return "Для просмотра личных бонусов подтвердите контакт у мастера. Чтобы пригласить друга, нажмите «Пригласить друга».";
+    const view = await accessView(tx, links[0].clientId, false);
     if (!view) return "Подтвердите контакт у мастера.";
-    if (action === "ticket")
-      return (
-        "Разовый ключ сайта на 10 минут: " +
-        view.ticket +
-        "\nВведите в разделе «Приведи друга» на lavie-massage.ru. Не пересылайте ключ."
-      );
     if (action === "bonuses") {
       const usedLimit = await tx.referral.count({
         where: {
@@ -313,22 +309,16 @@ export async function chatInvite(
 ${view.available ? "Скидка за друга: 15% на следующий визит" : "Пока нет доступной скидки за друга"}
 Осталось начислений за скользящий месяц: ${Math.max(0, REFERRAL_MONTHLY_LIMIT - usedLimit)} из ${REFERRAL_MONTHLY_LIMIT}.${view.invitationPending ? "\nПриглашение на первый визит принято. Скидки не складываются." : ""}`;
     }
-    return invitationText(view.code, action);
+    return invitationText(view.code);
   });
 }
 
-function invitationText(code: string, action: string) {
-    const url = "https://lavie-massage.ru/#invite=" + code;
-    if (action === "share")
-      return `Привет! Приглашаю тебя в массажный кабинет „Ла Ви“ в Арзамасе 💆
+function invitationText(code: string) {
+  return `🎁 Приглашаю тебя в «Ла Ви» в Арзамасе!
 
-По моему приглашению ты получишь скидку 15% на первый массаж по условиям программы!
+Скидка 15% вместо 10% на первый визит. Перейди по ссылке, и код подставится автоматически.
 
-Мой код: ${code}
-
-Записаться:
-${url}`;
-    return "Ваш код приглашения: " + code + "\n" + url;
+https://lavie-massage.ru/#invite=${code}`;
 }
 
 async function verifiedChat(tx: Tx, channel: string, user: string) {

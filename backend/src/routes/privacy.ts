@@ -4,7 +4,7 @@ import { z } from "zod";
 import { asyncHandler as handle } from "../middleware/asyncHandler";
 import { prisma as db } from "../db";
 import { authorizeInvite,inspectInvite,totals,revokeInvite } from "../services/invitations";
-import { preview, redact, retention, settings } from "../services/privacy";
+import { cardReview, eraseCard, preview, redact, redactDuplicate, retention, settings } from "../services/privacy";
 import { policyReport } from "../shield/policy";
 import { backup } from "../shield/health";
 import { config } from "../config";
@@ -202,9 +202,35 @@ privacy.post(
   }),
 );
 privacy.post(
+  "/card-review",
+  handle(async (req, res) => {
+    const clientId = id.parse(req.body.clientId);
+    res.json(await db.$transaction(tx => cardReview(tx, clientId, req.admin!.id),
+      { isolationLevel: "RepeatableRead" }));
+  }),
+);
+privacy.post(
+  "/erase-card",
+  handle(async (req, res) => {
+    const a = z.object({ clientId: id, confirmed, at: z.number().int().positive(),
+      proof: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(req.body);
+    res.json(await eraseCard(a.clientId, req.admin!.id, a.at, a.proof));
+  }),
+);
+privacy.post(
   "/preview",
   handle(async (req, res) => {
     res.json(await db.$transaction((tx) => preview(tx, id.parse(req.body.clientId))));
+  }),
+);
+privacy.post(
+  "/duplicate",
+  handle(async (req, res) => {
+    const a = z.object({
+      clientId: id, verified: confirmed, noHold: confirmed, confirm: z.string()
+    }).strict().parse(req.body);
+    if (a.confirm !== "ДУБЛЬ " + a.clientId) throw new HttpError(400, "Подтвердите ID дубля");
+    res.json(await redactDuplicate(a.clientId, req.admin!.id));
   }),
 );
 privacy.post(

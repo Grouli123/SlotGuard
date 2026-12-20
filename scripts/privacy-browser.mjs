@@ -228,7 +228,7 @@ try {
       const ticket = "ABCDEF112233445566778899";
       const logs = [],
         calls = [];
-      let rejectBooking = true;
+      let rejectBooking = true, attempts = 0;
       p.on("request", (r) => {
         const url = new URL(r.url());
         if (
@@ -262,9 +262,22 @@ try {
           calls.push(JSON.parse(route.request().postData()));
           return route.fulfill({ status: 200, body: "ok" });
         }
-        if (u.hostname === "smartcaptcha.yandexcloud.net")
+        if (u.hostname === "captcha.lavie-massage.ru"){
+          assert.ok(["/captcha-frame.html","/captcha-frame.js"].includes(path));
+          return route.fulfill({path:"site"+path,headers:{"Content-Security-Policy":"frame-ancestors https://lavie-massage.ru; object-src 'none'; base-uri 'none'"}});
+        }
+        if (u.hostname === "smartcaptcha.cloud.yandex.ru"){
+          assert.equal(u.searchParams.get("onload"),"initCaptcha");
+          if(++attempts===1)return js("/* stalled provider */");
+          if(attempts===2)return route.abort();
           return js(`try{parent.document.body;throw Error("accessible")}catch(e){if(e.name!=="SecurityError")throw e}
-            window.smartCaptcha={render(id,o){o.callback("dummy-captcha");return 1},subscribe(){}};`);
+            if(self.origin!=="https://captcha.lavie-massage.ru")throw Error("opaque");
+            const events={};
+            window.smartCaptcha={render(id,o){window.pass=()=>o.callback("dummy-captcha");return 1},
+              subscribe(i,n,f){events[n]=f},destroy(){}};
+            window.fire=n=>events[n]();initCaptcha();
+            if(${attempts}>5)pass();`);
+        }
         if (path === "/api/browser-policy")
           return route.fulfill({
             json: { analytics: true, maps: false, captcha: true },
@@ -291,6 +304,28 @@ try {
           return route.fulfill({ json: { ...sample, ticket } });
         return route.fallback();
       });
+      const pending={id:81,clientId:7,client:{name:"Тест",phone:"0000"},channel:"max",status:"pending_confirmation",startAt:stamp};
+      let confirmed=false;
+      await p.route("**/api/admin/bookings**",route=>{
+        const req=route.request();
+        if(req.method()==="POST"){
+          assert.deepEqual(req.postDataJSON(),{verified:true});
+          confirmed=true;
+          return route.fulfill({json:{...pending,status:"confirmed"}});
+        }
+        return route.fulfill({json:confirmed?[]:[pending]});
+      });
+      const back=p.url();
+      await p.goto("https://admin.invalid/requests");
+      const check=p.locator(".sg-verify input");
+      await check.waitFor();
+      assert.equal(await check.isChecked(),false);
+      await check.check();
+      await shot("verify-operator",".sg-verify");
+      await p.getByText("Подтвердить",{exact:true}).click();
+      await p.locator(".pd-invite").waitFor();
+      assert.ok(confirmed);
+      await p.goto(back);
       data.referrals = sample;
       await p.locator("button").filter({ hasText: "Обзор" }).first().click();
       await p.reload();
@@ -359,7 +394,38 @@ try {
         }
         document.querySelector("video").dispatchEvent(new Event("playing"));
       });
+      await p.evaluate(()=>{
+        const original=window.setTimeout;
+        window.setTimeout=(fn,ms,...args)=>original(fn,ms===20000?600:ms,...args);
+      });
       await p.locator(".sg-slot-btn").first().click();
+      const retry=p.getByText("Загрузить проверку заново",{exact:true});
+      const name=p.getByPlaceholder("Ваше имя");
+      await name.fill("ДемоТест");
+      const area=p.locator(".sg-captcha");
+      await area.getByText(/Проверка не отвечает/).waitFor();
+      await retry.click();
+      for(const event of ["network-error","javascript-error","token-expired"]){
+        await area.getByText(/Не удалось|Срок проверки/).waitFor();
+        await retry.click();
+        await area.getByText("Подтвердите, что вы не робот",{exact:true}).waitFor();
+        assert.equal(await area.locator("iframe").count(),1);
+        const child=p.frames().find(f=>f.url().startsWith("https://captcha.lavie-massage.ru/"));
+        assert.ok(await child.evaluate(()=>document.documentElement.scrollHeight<=innerHeight));
+        if(event==="token-expired"){
+          await child.evaluate(()=>fire("challenge-visible"));
+          await area.getByText("Выполните дополнительное задание").waitFor();
+          await child.evaluate(()=>{fire("challenge-hidden");pass()});
+          await area.getByText("Проверка пройдена").waitFor();
+        }
+        await child.evaluate(e=>fire(e),event);
+        await area.getByText(/Не удалось|Срок проверки/).waitFor();
+        assert.equal(await p.evaluate(()=>document.querySelector("[data-slotguard-widget]").sgWidget.captchaToken),"");
+        assert.equal(await name.inputValue(),"ДемоТест");
+        assert.equal(await code.inputValue(),sample.code);
+      }
+      await retry.click();
+
       await p.waitForFunction(
         () =>
           document.querySelector("[data-slotguard-widget]").sgWidget

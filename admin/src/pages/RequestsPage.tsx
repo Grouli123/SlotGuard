@@ -1,3 +1,4 @@
+import {ReferralPanel,VerifyInvite} from "../components/ReferralPanel";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { Booking, courseLabel } from "../types";
@@ -35,10 +36,14 @@ export function RequestsPage() {
     load();
   }, []);
 
+  const [verified,check]=useState<Record<number,boolean>>({});
+  const [last,setLast]=useState<Booking>();
   async function confirm(id: number) {
     setBusyId(id);
     try {
-      await api.post(`/admin/bookings/${id}/confirm`);
+      const row=await api.post<Booking>(`/admin/bookings/${id}/confirm`,{verified:!!verified[id]});
+      setLast(verified[id]?row:undefined);
+      check(v=>({...v,[id]:false}));
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось подтвердить заявку");
@@ -80,6 +85,10 @@ export function RequestsPage() {
 
       {error && <div className="message message-error" style={{ marginBottom: 16 }}>{error}</div>}
 
+      {last&&<div className="card">Запись №{last.id} подтверждена
+        <ReferralPanel key={last.id} clientId={last.clientId} booking={last} open/>
+        <button className="btn-secondary" onClick={()=>setLast(undefined)}>Закрыть</button>
+      </div>}
       {bookings === null && <p className="muted">Загрузка...</p>}
       {bookings !== null && bookings.length === 0 && <p className="muted">Заявок нет.</p>}
 
@@ -103,6 +112,7 @@ export function RequestsPage() {
                 </div>
               )}
               <DiscountBadges booking={b} />
+              <VerifyInvite checked={!!verified[b.id]} onChange={value=>check(old=>({...old,[b.id]:value}))}/>
               {b.expiresAt && (
                 <div className="muted">Авто-отмена, если не подтвердить до {formatDateTime(b.expiresAt)}</div>
               )}

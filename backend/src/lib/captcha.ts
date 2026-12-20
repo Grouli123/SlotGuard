@@ -3,7 +3,7 @@ import { config } from "../config";
 
 // Передача разрешается только политикой интеграций.
 // (раньше использовался Cloudflare Turnstile). Документация: yandex.cloud/ru/docs/smartcaptcha
-const VALIDATE_URL = "https://smartcaptcha.yandexcloud.net/validate";
+const VALIDATE_URL = "https://smartcaptcha.cloud.yandex.ru/validate";
 
 import {createHmac} from "node:crypto";
 import {prisma} from "../db";

@@ -180,7 +180,7 @@ test("strict policy pins hosts, refuses Telegram and unknown services, preserves
  process.env.RU_APPROVED="telegram,max,vk,site";
  t.after(()=>{delete process.env.DATA_POLICY;delete process.env.RU_APPROVED});
  const mock=t.mock.method(globalThis,"fetch",async()=>Response.json({}));
- for(const [name,url] of [["telegram","https://api.telegram.org"],["max","https://unknown.invalid"],["other","https://unknown.invalid"],["captcha","https://smartcaptcha.yandexcloud.net"],["site","https://lavie-massage.ru:444"]]){
+ for(const [name,url] of [["telegram","https://api.telegram.org"],["max","https://unknown.invalid"],["other","https://unknown.invalid"],["captcha","https://smartcaptcha.cloud.yandex.ru"],["site","https://lavie-massage.ru:444"]]){
   await assert.rejects(transport(name as any)(url));
  }
  assert.equal(mock.mock.callCount(),0);

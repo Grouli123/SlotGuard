@@ -2388,13 +2388,12 @@ body{background:var(--sg-bg)}
 .featured-card,.promo-card,.abonement-card,.benefit-card,.price-group,.faq-item{border-color:var(--sg-border-light)}
 .featured-card,.promo-card,.abonement-card,.benefit-card{background:linear-gradient(145deg,#211b16,#14110e)}
 .benefits{background:#14110e;color:var(--sg-ink)}
-.cabinet-gallery{margin-top:40px;display:grid;grid-template-columns:2fr 1fr 1fr;gap:14px}
+.cabinet-gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:32px}
 .cabinet-gallery figure{margin:0;min-width:0}
-.cabinet-gallery img,.cabinet-gallery video{width:100%;height:260px;object-fit:cover;border:1px solid var(--sg-border-light);border-radius:14px;display:block}
-.cabinet-gallery figcaption{font-size:13px;color:var(--sg-ink-soft);margin-top:8px}
-.cabinet-gallery video{background:#0d0b09}
-@media(max-width:760px){.hero-media-overlay{background:linear-gradient(90deg,rgba(13,11,9,.83),rgba(13,11,9,.48))}.cabinet-gallery{grid-template-columns:1fr 1fr}.cabinet-gallery figure:first-child{grid-column:1/-1}.cabinet-gallery img,.cabinet-gallery video{height:180px}}
-
+.cabinet-gallery img{display:block;width:100%;height:auto;aspect-ratio:3/4;object-fit:cover;border:1px solid var(--sg-border-light);border-radius:14px}
+.cabinet-gallery figcaption{font-size:15px;color:var(--sg-ink-soft);margin-top:10px}
+.cabinet-gallery a{display:block;border-radius:14px}
+.cabinet-gallery a:is(:hover,:focus-visible){outline:1px solid var(--sg-gold);outline-offset:3px}
 .cabinet-gallery[hidden]{display:none}
 
 /* Dark Premium V2 — real cabinet imagery, responsive luxury wellness layout */
@@ -2411,7 +2410,7 @@ section{padding:76px 0;scroll-margin-top:84px}
 .hero-copy h1{font-size:clamp(42px,4.2vw,68px);margin-top:18px;line-height:1.04}
 .hero-copy p{font-size:17px;max-width:520px}
 .hero-media{inset:100px max(24px,calc((100vw - 1328px)/2)) 24px 49%;border-radius:24px;overflow:hidden;border:1px solid var(--sg-border-light)}
-.hero-media-img{object-fit:contain;object-position:center;background:#211b16;filter:brightness(1.08) saturate(.94)}
+.hero-media-img{object-fit:cover;object-position:40% 86%;background:#211b16}
 .hero-media-overlay,.hero-media-overlay::after{background:none;pointer-events:none}
 .hero-actions{gap:18px}
 .section-head{max-width:780px;margin-bottom:36px}
@@ -2431,13 +2430,7 @@ section{padding:76px 0;scroll-margin-top:84px}
 .abonement-card{padding:24px 16px}
 .abonement-card h3,.promo-card h3{font-size:23px}
 .atmosphere{background:radial-gradient(ellipse at center,#30271f,#211b16)}
-.cabinet-gallery{grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:24px}
-.cabinet-gallery .cabinet-video{grid-column:1/-1;max-width:920px;width:100%;margin-inline:auto}
-.cabinet-gallery img,.cabinet-gallery video{height:auto;aspect-ratio:4/3;object-fit:contain;background:#14110e;filter:brightness(1.06)}
-.cabinet-gallery video{aspect-ratio:16/9;filter:none}
-.cabinet-gallery a{display:block;border-radius:14px}
-.cabinet-gallery a:hover{outline:1px solid var(--sg-gold)}
-.cabinet-gallery figcaption{font-size:15px}
+
 .booking-widget-wrap{background:#251e18;border:1px solid var(--sg-border-light)}
 .booking-widget-wrap .sg-field select,.booking-widget-wrap .sg-field input{min-height:44px;font-size:16px}
 .booking-widget-wrap .sg-slot-btn{min-height:42px}
@@ -2450,24 +2443,20 @@ section{padding:76px 0;scroll-margin-top:84px}
 .hero{display:flex;flex-direction:column;padding:100px 0 24px;gap:24px}
 .hero-inner{order:0;min-height:0;padding-bottom:0}
 .hero-copy{max-width:100%}.hero-copy h1{font-size:44px}.hero-copy p{font-size:16px}
-.hero-media{order:1;position:relative;inset:auto;margin:0 20px;aspect-ratio:4/3;border-radius:18px}
+.hero-media{order:1;position:relative;inset:auto;margin:0 20px;aspect-ratio:5/4;border-radius:18px}
 .hero-actions{gap:14px}
 .featured-card{display:flex}.featured-photo{height:210px;min-height:0}.featured-body{padding:20px}.featured-body h3{font-size:26px}
 .featured-actions .btn-ghost{display:inline-flex}.featured-actions{flex-wrap:wrap}
 .price-row{grid-template-columns:48px minmax(0,1fr) auto;gap:8px}.price-thumb{width:48px;height:48px}.price-info h3{font-size:20px}.price-cost{font-size:15px}
-.cabinet-gallery{grid-template-columns:1fr;gap:18px}.cabinet-gallery img,.cabinet-gallery video{height:auto}
+.cabinet-gallery{grid-template-columns:1fr;gap:18px}
 .booking{padding-top:48px}.booking-widget-wrap{padding:16px}
 .booking-widget-wrap .sg-slots{grid-template-columns:repeat(auto-fit,minmax(60px,1fr))}
 .sticky-cta{bottom:max(14px,env(safe-area-inset-bottom))}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 
-/* V3: gentle camera push using the actual cabinet photograph, no generated pixels. */
-.hero-media .hero-media-img{width:100%;height:100%;object-fit:cover;object-position:50% 70%;transform-origin:52% 72%;filter:brightness(.98) saturate(.94) sepia(.06);animation:sg-cabinet-enter 9s cubic-bezier(.2,.65,.3,1) both}
-.hero-media .hero-media-overlay{background:linear-gradient(180deg,transparent 65%,rgba(20,17,14,.18));pointer-events:none}
-@keyframes sg-cabinet-enter{from{transform:scale(1)}to{transform:scale(1.13) translate(-1%, -1%)}}
-@media(max-width:760px){.hero-media{aspect-ratio:4/5}.hero-media .hero-media-img{object-position:50% 70%}}
-@media(prefers-reduced-motion:reduce){.hero-media .hero-media-img{animation:none;transform:none}}
+@media(prefers-reduced-motion:no-preference){.hero-media .hero-media-img{transform-origin:40% 85%;animation:sg-cabinet-enter 9s ease-out both}}
+@keyframes sg-cabinet-enter{from{transform:scale(1)}to{transform:scale(1.035)}}
 #reviews[hidden]{display:none}
 #reviews blockquote{margin:1rem 0;padding:1.4rem;background:var(--sg-surface);border-left:2px solid var(--sg-gold);overflow-wrap:anywhere}
 #reviews footer{margin-top:1rem;color:var(--sg-gold)}

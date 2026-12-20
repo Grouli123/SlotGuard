@@ -685,6 +685,15 @@ test("privacy admin boundary, review publication and withdrawal, request and sup
  const clientId=card.id;
  const view=await post("overview",{phone:phone(93)});
  assert.equal(view.status,200);assert.ok(!(await view.text()).includes(phone(93)));
+ const lookup=async(search:string)=>await (await post("overview",{contacts:true,search})).json() as any;
+ for(const term of ["FIXTurE",phone(93).slice(-4),"8 (000) 000-00-93"]){
+   const data=await lookup(term);
+   const person=data.clients.find((c:any)=>c.id===clientId);
+   assert.equal(person?.name,"fixture");
+   assert.equal(person?.phone,phone(93));
+ }
+ assert.equal((await post("overview",{contacts:true,search:"%"})).status,400);
+ assert.equal((await post("overview",{contacts:true,search:"123"})).status,400);
  const review={date:new Date().toISOString(),text:"Синтетический текст",source:"VK",rank:1,status:"published",evidence:"doc-1"};
  assert.equal((await post("review",{...review,authorized:false})).status,400);
  assert.equal((await post("review",{...review,authorized:true})).status,200);
@@ -704,7 +713,9 @@ test("privacy admin boundary, review publication and withdrawal, request and sup
  process.env.PRIVACY_REDACT="manual";
  try{
    assert.equal((await post("redact",{...remove,noHold:false})).status,400);
+   assert.equal((await post("redact",{...remove,confirm:"СНЯТЬ 0"})).status,400);
    assert.equal((await post("redact",remove)).status,200);
+   assert.ok(!(await lookup(phone(93))).clients.some((c:any)=>c.id===clientId));
    assert.notEqual((await prisma.client.findUniqueOrThrow({where:{id:clientId}})).phone,card.phone);
  }finally{delete process.env.PRIVACY_REDACT}
  const event=await prisma.consentEvent.findFirstOrThrow({where:{status:"given"}});

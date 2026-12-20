@@ -665,3 +665,53 @@ input[type=checkbox],input[type=radio] {accent-color:var(--primary)}
 .sg-access-actions button{background:#e8c590;color:#261c12;border:none;padding:9px 12px;border-radius:10px;cursor:pointer;font:inherit;white-space:normal;max-width:100%}
 .sg-access-actions button:disabled{opacity:.6}
 .sg-access .pd-invite{max-width:28rem}
+
+/* Privacy overview, history and removal preview */
+.pd .pd-counts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: .55rem 1rem;
+  max-width: 100%;
+  margin: .35rem 0;
+  vertical-align: middle;
+}
+.pd .pd-counts > span {
+  padding: .3rem .6rem;
+  border: 1px solid #634e37;
+  border-radius: .6rem;
+  background: #302721;
+  overflow-wrap: anywhere;
+}
+.pd .pd-counts strong { color: #ffe1a0; }
+.pd .pd-results {
+  display: grid;
+  gap: .5rem;
+  max-height: 24rem;
+  overflow: auto;
+  padding: .25rem;
+}
+.pd .pd-results button {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr) 11rem 9rem;
+  gap: .35rem .85rem;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.pd .pd-results time { font-size: .88rem; }
+.pd .pd-removal { margin-top: 1rem; overflow-wrap: anywhere; }
+.pd .pd-removal form { margin-top: 1rem; }
+.pd .pd-danger { color: #ffd1c2; background: #412620; border-color: #b67761; }
+@media (max-width: 860px) {
+  .pd .pd-results button { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); }
+  .pd .pd-results time { grid-column: 1; grid-row: 2; }
+  .pd .pd-results span:nth-child(3) { grid-column: 2; grid-row: 2; }
+}
+@media (max-width: 520px) {
+  .pd .pd-results button { grid-template-columns: minmax(0,1fr); }
+  .pd .pd-results time, .pd .pd-results span:nth-child(3) { grid-column: auto; grid-row: auto; }
+  .pd .pd-removal button, .pd .pd-removal label { width: 100%; }
+}

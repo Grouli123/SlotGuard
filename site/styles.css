@@ -1020,8 +1020,10 @@ section {
   transition: max-height 0.35s ease, padding 0.35s ease;
   padding: 0 24px;
 }
+.faq-item:not(.is-open) .faq-answer { visibility: hidden; }
+.faq-answer p + p { margin-top: 0.75em; }
 .faq-item.is-open .faq-answer {
-  max-height: 240px;
+  max-height: none;
   padding: 0 24px 22px;
 }
 .faq-answer p {

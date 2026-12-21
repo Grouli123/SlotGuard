@@ -482,6 +482,7 @@ adminRouter.get(
 );
 
 const listBookingsQuery = z.object({
+  id: z.coerce.number().int().positive().max(2147483647).optional(),
   status: z
     .enum(["free", "pending_confirmation", "confirmed", "blocked_manual", "cancelled"])
     .optional(),
@@ -490,9 +491,9 @@ const listBookingsQuery = z.object({
 adminRouter.get(
   "/bookings",
   asyncHandler(async (req, res) => {
-    const { status } = listBookingsQuery.parse(req.query);
+    const { status, id } = listBookingsQuery.parse(req.query);
     const bookings = await prisma.booking.findMany({
-      where: status ? { status } : undefined,
+      where: { ...(status ? { status } : {}), ...(id ? { id } : {}) },
       include: { client: true, service: true },
       orderBy: { createdAt: "desc" },
     });

@@ -366,11 +366,20 @@ try {
       await p.locator("#friends").scrollIntoViewIfNeeded();
       await shot("friends-site", "#friends");
       assert.equal(await p.locator("#friends input, #inviteChoice, #myCode").count(),0);
+      for (const section of ["#friends", "#contact"]) {
+        for (const url of ["https://web.max.ru/262929467", "https://vk.ru/laviemassage"]) {
+          const link = p.locator(section + ' .messenger-links a[href="' + url + '"]');
+          assert.equal(await link.getAttribute("target"), "_blank");
+          assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+          if (section === "#friends") await link.evaluate(a => {
+            a.addEventListener("click", e => e.preventDefault(), { once: true });
+            a.click();
+          });
+        }
+      }
       await p.evaluate(() => {
         for (const href of [
-          "https://vk.com/mock",
           "https://t.me/mock",
-          "https://max.ru/mock",
           "tel:+70000000000",
         ]) {
           const a = document.createElement("a");

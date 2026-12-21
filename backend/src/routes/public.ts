@@ -39,9 +39,14 @@ publicRouter.post("/invitation",csrfProtection,rateLimit({windowMs:600000,limit:
   asyncHandler(async(req,res)=>{
     res.set("Cache-Control","no-store");
     if(req.channel!=="site")throw new HttpError(403,"Только для сайта");
-    const {ticket}=z.object({ticket:z.string().regex(/^[A-F0-9]{24}$/)}).strict().parse(req.body);
-    const view=await redeemInvite(ticket);
-    if(!view)throw new HttpError(403,"Получите новый ключ у мастера или в личном чате");
+    const ticket=z.string().regex(/^[A-F0-9]{24}$/);
+    const input=z.union([
+      z.object({ticket}).strict(),
+      z.object({ticket,action:z.literal("join"),accepted:z.literal(true),version:z.literal("referral-consent-1")}).strict(),
+      z.object({ticket,action:z.literal("leave"),confirmed:z.literal(true)}).strict()
+    ]).parse(req.body);
+    const view=await redeemInvite(input.ticket,"action" in input?input.action:"view","version" in input?input.version:"");
+    if(!view)throw new HttpError(403,"Получите новый ключ у мастера");
     res.json(view);
   }));
 publicRouter.get("/reviews",asyncHandler(async(_req,res)=>{
@@ -228,7 +233,7 @@ const createBookingSchema = z.object({
   max_id: externalId.optional(),
   referrer_phone: z.never().optional(),
   referral_code: z.string().regex(/^LAVI-[A-F0-9]{16}$/).optional(),
-  consent_version: z.literal("consent-1"),
+  consent_version: z.literal("consent-2"),
   course_sessions: z.union([z.literal(1), z.literal(5), z.literal(10)]).optional(),
   idempotency_key: z.string().max(100).optional(),
   captcha_token: z.string().max(4096).optional(),
@@ -303,11 +308,11 @@ publicRouter.post(
       recognised,
       message: !recognised ? "Код не распознан. Запись сохранена. Проверьте код с мастером."
         : booking.courseSessions>1 ? "Код распознан. Скидки не складываются со стоимостью курса."
-        : "Код распознан. Мастер проверит право на 15% при подтверждении первого визита. Проверьте результат в разделе «Приведи друга»."
+        : "Код распознан. Мастер проверит право на 15% при подтверждении первого визита. Выпуск своего кода для этого не требуется."
     };
     res.set("Cache-Control","no-store");
     res.status(201).json({ ...toPublicBooking(booking), referral,
-      invitation_proof: req.channel === "site" ? invitationProof(booking.id) : undefined,
+
       cancel_token:req.channel==="site" ? cancellationProof(booking.id) : undefined });
   })
 );

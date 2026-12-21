@@ -33,6 +33,7 @@ export async function sendCode(channel:string,user:string,code:string,prefix="")
  {label:"🎁 Пригласить друга",value:"invite:share"},
  {label:"💰 Мои бонусы",value:"invite:bonuses"},
  {label:"📋 Условия программы",value:"invite:rules"},
+ {label:"Отказаться от участия",value:"invite:stop"},
  {label:"📅 Записаться ещё раз",value:"menu:book"}]};
  const text=prefix+"Ваш персональный код приглашения:\n"+code;
  try{
@@ -55,8 +56,7 @@ export function registerClientNotifications(): void {
       const when=new Date(b.startAt);
       const opts={timeZone:"Europe/Moscow"} as const;
       const title=`✅ Ваша запись №${b.id} подтверждена!\n\n💆 ${b.service.name}\n📅 ${when.toLocaleDateString("ru-RU",{...opts,dateStyle:"long"})}\n🕐 ${when.toLocaleTimeString("ru-RU",{...opts,timeStyle:"short"})}`;
-      if(!b.issuedCode||!b.channelUserId)return notifyClient(b,title);
-      if(!await sendCode(b.channel,b.channelUserId,b.issuedCode,title+"\n\n"))safeError("confirmation delivery");
+      await notifyClient(b,title);
     },
     onBookingRejected: (b) =>
       notifyClient(b, `❌ Ваша запись №${b.id} отклонена администратором.` + `\n\n${bookingSummary(b)}`),

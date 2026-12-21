@@ -380,6 +380,8 @@ function ManualBookingModal({
   const [serviceId, setServiceId] = useState<number | "">(services[0]?.id ?? "");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [friend,setFriend]=useState("");
+  const [asked,setAsked]=useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -395,13 +397,16 @@ function ManualBookingModal({
     setBusy(true);
     setError(null);
     try {
-      await api.post("/admin/bookings/manual", {
+      if(friend&&!asked)throw new ApiError("Уточните просьбу клиента или уберите код",400);
+      const saved=await api.post<{inviteResult?:string}>("/admin/bookings/manual", {
+        friend_request:friend?{code:friend,requested:asked}:undefined,
         master_id: masterId ?? undefined,
         service_id: serviceId,
         start_at: start.toISOString(),
         client_name: name,
         client_phone: phone,
       });
+      if(friend&&saved.inviteResult!=="accepted")window.alert("Запись создана. Проверьте право на скидку в карточке.");
       onDone();
       onClose();
     } catch (err) {
@@ -432,8 +437,10 @@ function ManualBookingModal({
         </label>
         <label>
           Телефон
-          <input value={phone} onChange={(e) => setPhone(e.target.value)} />
+          <input value={phone} onChange={(e) => {setPhone(e.target.value);setAsked(false)}} />
         </label>
+        <label>Код друга (необязательно)<input value={friend} maxLength={21} onChange={e=>{setFriend(e.target.value.toUpperCase().trim());setAsked(false)}}/></label>
+        {friend&&<label><input type="checkbox" checked={asked} onChange={e=>setAsked(e.target.checked)}/> Клиент сам назвал код и попросил применить скидку. Собственный код не выпускается.</label>}
         <button className="btn-primary" disabled={busy} onClick={submit}>
           Записать
         </button>

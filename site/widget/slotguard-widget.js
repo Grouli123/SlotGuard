@@ -231,7 +231,7 @@
             this.referrerInput,
             el("p", {
               class: "sg-field-hint",
-              text: "После подтверждения записи код появится в этой вкладке или в личном чате записи VK или MAX. Для новых клиентов: скидка 15% на первый визит вместо 10%, а другу — бонус 15%.",
+              text: "Ввод чужого кода не оформляет участие. Для новых клиентов: скидка 15% на первый визит вместо 10%, а другу — бонус 15%.",
             }),
           ]),
           el("div", { class: "sg-hp", "aria-hidden": "true" }, [this.honeypotInput]),
@@ -346,7 +346,7 @@
           `Сейчас выберите время первого сеанса — остальные ${this.courseSessions - 1} мастер согласует с вами. ` +
           `Курс действует ${course.validityMonths} мес., оплата на месте при первом визите. ` +
           "Курс уже со скидкой, поэтому скидки первого визита и «Приведи друга» к нему не добавляются " +
-          "(если вас пригласил друг — укажите его код, свой бонус он получит).";
+          "(можно указать код друга для учёта приглашения).";
         this.courseNote.classList.remove("sg-hidden");
       } else {
         this.courseNote.classList.add("sg-hidden");
@@ -505,36 +505,16 @@
       arm(20000);
     }
 
-    showInvitation(id, proof) {
-      // Keep the receipt in this tab only, outside analytics and URLs.
-      const result = el("p", {role:"status", text:"Оставьте вкладку открытой. После подтверждения записи здесь появится код для друга."});
-      const button = el("button", {type:"button",class:"sg-next-free",text:"Проверить мой код"});
-      this.messageEl.append(result, button);
-      let timer, attempts = 0;
-      const check = async () => {
-        clearTimeout(timer);
-        if (!button.isConnected || button.disabled) return;
-        button.disabled = true;
-        try {
-          const { csrf_token } = await this.api("/csrf-token");
-          const { code } = await this.api("/bookings/" + id + "/invitation", {
-            method:"POST", headers:{"X-Csrf-Token":csrf_token}, body:{proof},
-          });
-          if (code) {
-            result.textContent = "Ваш код для друга: " + code + " · https://lavie-massage.ru/#invite=" + code;
-            button.remove();
-            return;
-          }
-          result.textContent = "Код пока недоступен. Если запись уже подтверждена, уточните код у мастера или в чате первой записи.";
-        } catch {
-          result.textContent = "Не удалось получить код. Повторите проверку позже.";
-        } finally {
-          button.disabled = false;
-        }
-        if (++attempts < 20 && button.isConnected) timer = setTimeout(check, 30000);
-      };
-      button.addEventListener("click", check);
-      timer = setTimeout(check, 30000);
+    showInvitation() {
+      const offer=el("section",{class:"invite-offer"});
+      const join=el("button",{type:"button",class:"btn btn-primary btn-sm",text:"Получить свой код приглашения"});
+      const skip=el("button",{type:"button",class:"btn btn-ghost btn-sm",text:"Не сейчас"});
+      offer.append(el("h3",{text:"Приглашайте друзей и получайте скидки"}),
+        el("p",{text:"Ваш друг получит скидку 15% на первый визит, а вы — скидку 15% на следующий визит после того, как друг впервые воспользуется услугами кабинета."}),
+        el("p",{text:"Код станет доступен после подтверждения записи мастером. Участие добровольное."}),join,skip);
+      skip.onclick=()=>offer.remove();
+      join.onclick=()=>{offer.remove();document.dispatchEvent(new Event("site:join-invites"))};
+      this.messageEl.append(offer);
     }
 
     async submit() {
@@ -566,7 +546,7 @@
             start_at: this.selectedSlot.startAt,
             client_name: this.nameInput.value.trim(),
             client_phone: clientPhone,
-            consent_version:"consent-1", referral_code: referrer || undefined,
+            consent_version:"consent-2", referral_code: referrer || undefined,
             policy_accepted: true,
             captcha_token: this.captchaToken || undefined,
             idempotency_key: this.idempotencyKey || newIdempotencyKey(),
@@ -596,7 +576,7 @@
             `чтобы подтвердить время.${referralPart}`,
           "success"
         );
-        if (booking.invitation_proof) this.showInvitation(booking.id, booking.invitation_proof);
+        this.showInvitation();
         this.formSection.classList.add("sg-hidden");
         this.idempotencyKey = null;
         this.loadSlots();

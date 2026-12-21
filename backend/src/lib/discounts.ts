@@ -1,3 +1,4 @@
+import {activeEvent} from "../services/referralConsent";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { HttpError } from "./httpError";
@@ -109,6 +110,8 @@ export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw
 
   // Пригласить может только настоящий клиент: есть подтверждённая запись или состоявшийся визит.
   // Иначе новичок впишет любой номер (выдуманный, свой второй) и получит 15% вместо 10%.
+  const consent=await activeEvent(db,referrerPhone);
+  if(!consent)return {ok:false,reason:"REFERRER_NOT_CLIENT"};
   const referrerIsClient = await db.booking.count({
     where: {
       client: { phone: referrerPhone },
@@ -129,7 +132,7 @@ export async function registerReferral(referrerPhoneRaw: string, refereePhoneRaw
   });
   if (grantedThisMonth >= REFERRAL_MONTHLY_LIMIT) return { ok: false, reason: "LIMIT_REACHED" };
 
-  await db.referral.create({ data: { referrerPhone, refereePhone, status: "pending" } });
+  await db.referral.create({ data: { referrerPhone, refereePhone, programEventId:consent.id, status: "pending" } });
   return { ok: true };
 }
 
@@ -236,11 +239,13 @@ export async function applyVisitToReferrals(
     const pending=await tx.referral.findFirst({where:{refereePhone:phone,status:"pending"}});
     const since=bonusWindowStart(booking.visitedAt);
     if(pending){
+      const current=await activeEvent(tx,pending.referrerPhone);
+      const inactive=!current||current.id!==pending.programEventId;
       const full=await tx.referral.count({where:{referrerPhone:pending.referrerPhone,status:"granted",
         firstVisitAt:{gte:since}}})>=REFERRAL_MONTHLY_LIMIT;
-      await tx.referral.update({where:{id:pending.id},data:{status:full?"denied":"granted",
+      await tx.referral.update({where:{id:pending.id},data:{status:full||inactive?"denied":"granted",
         firstVisitAt:booking.visitedAt,grantedByBookingId:booking.id}});
-      if(full)await tx.privacyLog.create({data:{event:"invite_limit",counts:{booking:booking.id}}});
+      if(full||inactive)await tx.privacyLog.create({data:{event:inactive?"invite_inactive":"invite_limit",counts:{booking:booking.id}}});
     }
   }
   if (discount === "referrer_bonus") {

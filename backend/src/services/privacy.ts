@@ -3,10 +3,10 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { HttpError } from "../lib/httpError";
 
-import { authorizeInvite,chatInvite } from "./invitations";
+import { inspectInvite,chatInvite } from "./invitations";
 
 export async function invite(clientId:number){
-  return (await authorizeInvite(clientId))?.code ?? null;
+  return (await inspectInvite(clientId,0))?.view.code ?? null;
 }
 
 export async function chatPrivacy(channel: string, user: string, action: string) {
@@ -39,7 +39,7 @@ export async function chatPrivacy(channel: string, user: string, action: string)
     });
     return "Запрос по последней заявке зарегистрирован. Мастер проверит принадлежность данных и основания хранения. Для других заявок уточните объём обращения у мастера.";
   }
-  return "Код доступен после подтверждения записи. Отзыв согласия и другие обращения — через мастера или по контактам https://lavie-massage.ru/privacy.html";
+  return "Для своего кода после подтверждения записи откройте «Приведи друга» и дайте отдельное согласие. Отзыв согласия и другие обращения — через мастера или по контактам https://lavie-massage.ru/privacy.html";
 }
 
 export async function settings() {

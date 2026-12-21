@@ -1,3 +1,4 @@
+import {details,leave} from "../services/referralConsent";
 import {sendCode} from "../lib/clientNotifications";
 import { Router } from "express";
 import { z } from "zod";
@@ -246,15 +247,20 @@ privacy.post(
 privacy.post(
   "/code",
   handle(async (req, res) => {
-    const clientId = id.parse(req.body.clientId);
+    const clientId = id.parse(req.body?.clientId);
     res.set("Cache-Control","no-store");
+    if(req.body.action==="withdraw"){
+      const input=z.object({action:z.literal("withdraw"),clientId:id,verified:confirmed,basis:z.enum(["personal","written"]),requested:confirmed}).strict().parse(req.body);
+      await db.$transaction(tx=>leave(tx,clientId,"admin",{id:req.admin!.id,basis:input.basis}));
+      res.json({code:null,membership:await details(db,clientId)});return;
+    }
     const action=z.enum(["show","ticket","revoke","inspect","resend"]).default("show").parse(req.body.action);
     if(action!=="inspect")confirmed.parse(req.body.verified);
     if(action==="inspect"||action==="resend"){
       const result=await inspectInvite(clientId,req.admin!.id,action==="resend");
-      if(result?.recipient&&!await sendCode(result.recipient.channel,result.recipient.user,result.view.code))
+      if(result?.recipient&&result.view.code&&!await sendCode(result.recipient.channel,result.recipient.user,result.view.code))
         throw new HttpError(502,"Доставка не подтверждена. Проверьте диалог перед повтором.");
-      res.json(result?.view??{code:null});return;
+      res.json(result?.view??{code:null,membership:await details(db,clientId)});return;
     }
     if(action==="revoke"){await revokeInvite(clientId,req.admin!.id);res.json({revoked:true});return;}
     const issued=await authorizeInvite(clientId,req.admin!.id,action==="ticket");

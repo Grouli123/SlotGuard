@@ -67,6 +67,8 @@ model Service {
 // отметил визит друга (status granted), и тратится на одном из следующих визитов пригласившего
 // (bonusUsedAt). См. lib/discounts.ts.
 model Referral {
+  programEventId Int?
+  programEvent ConsentEvent? @relation(fields: [programEventId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   id            Int            @id @default(autoincrement())
   referrerPhone String         @map("referrer_phone")
   refereePhone  String         @unique @map("referee_phone")
@@ -395,6 +397,7 @@ model LegalVersion {
 }
 
 model ConsentEvent {
+  referrals Referral[]
   id Int @id @default(autoincrement())
   clientId Int
   bookingId Int?

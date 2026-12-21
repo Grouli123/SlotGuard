@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="fonts.css" />
   <meta name="theme-color" content="#14110e" />
   <link rel="stylesheet" href="widget/slotguard-widget.css" />
-  <link rel="stylesheet" href="styles.css?v=studio-1" />
+  <link rel="stylesheet" href="styles.css?v=consent21" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -154,7 +154,7 @@
           <div class="promo-card reveal">
             <div class="promo-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="9" cy="8" r="3.5" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M17 4.5a3.5 3.5 0 0 1 0 7M18.5 14.3c2 .7 3 2.6 3 5.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></div>
             <h3>«Приведи друга»</h3>
-            <p>Вам — 15% на следующий визит, другу — 15% на первый визит (вместо обычных 10% для новых клиентов). Другу достаточно при записи ввести ваш код из VK, MAX или от мастера; ваш бонус начисляется, когда друг придёт.</p>
+            <p>Вам — 15% на следующий визит, другу — 15% на первый визит (вместо обычных 10% для новых клиентов). Свой код можно получить по отдельному согласию. Друг указывает его при записи. Бонус начисляется после первого визита друга при действующем участии.</p>
           </div>
           <div class="promo-card reveal">
             <div class="promo-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3ZM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></div>
@@ -171,11 +171,13 @@
             <p>Другу — 15% на первый визит. Вам — 15% на следующий, когда друг придёт. <a href="rules.html">Условия</a></p>
           </div>
           <div>
-            <button type="button" class="btn btn-primary" id="getInvite" aria-expanded="false" aria-controls="invitePanel">Получить мой код</button>
+            <button type="button" class="btn btn-primary" id="getInvite" aria-expanded="false" aria-controls="invitePanel">Показать мой код и бонусы</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="joinInvite">Получить свой код приглашения</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="leaveInvite">Отказаться от участия в программе приглашений</button>
             <div id="invitePanel" hidden>
               <form id="inviteForm" autocomplete="off">
                 <label for="accessKey">Одноразовый ключ</label>
-                <p>Попросите мастера проверить вашу запись и выдать ключ лично. В привязанном чате VK или MAX нажмите «Приведи друга» → «Ключ для сайта». Ключ действует 10 минут. Никому его не пересылайте.</p>
+                <p>Для каждого просмотра на сайте попросите у мастера новый ключ. Он действует 10 минут и только один раз. Новый ключ отменяет предыдущий. Не пересылайте ключ друзьям.</p>
                 <input id="accessKey" maxlength="24" type="password" autocomplete="off" required placeholder="24 символа" />
                 <button class="btn btn-primary btn-sm">Показать мой код</button>
               </form>
@@ -316,7 +318,7 @@
         <div class="faq-list">
           <div class="faq-item reveal">
             <button class="faq-question" type="button" aria-expanded="false"><span>Как получить код приглашения?</span><span class="faq-toggle">+</span></button>
-            <div class="faq-answer"><p>После подтверждения заявки или визита попросите мастера проверить вашу карточку. Откройте «Приведи друга» в привязанном чате VK или MAX либо получите у мастера разовый ключ для сайта. Передайте другу только код. Телефон другого человека вводить не нужно.</p></div>
+            <div class="faq-answer"><p>После подтверждения записи или визита попросите мастера проверить контакт. В привязанном личном чате VK или MAX откройте «Приведи друга» и нажмите «Даю согласие и получаю код». Ключ в чате не нужен.</p><p>На сайте выберите «Получить свой код приглашения», прочитайте <a href="referral-consent.html">отдельное согласие</a> и подтвердите выбор с разовым ключом от мастера. Для записи и применения кода друга вступать в программу не нужно.</p><p>Пока вы участвуете, один и тот же код LAVI-… или ссылку можно отправлять разным друзьям. Через 10 минут истекает только личный ключ для сайта. После выхода код отключается. Если вы снова дадите согласие, прежний код и ссылки могут заработать снова.</p></div>
           </div>
           <div class="faq-item reveal">
             <button class="faq-question" type="button" aria-expanded="false">
@@ -516,11 +518,26 @@
 
   <a href="#booking" class="sticky-cta is-hidden" id="stickyCta">Записаться онлайн</a>
 
+  <dialog id="inviteChoice" aria-labelledby="inviteTitle">
+    <form id="inviteDecision" autocomplete="off">
+      <h2 id="inviteTitle">Участие в программе приглашений</h2>
+      <div id="inviteJoinInfo">
+        <p>Участие в программе добровольное. Для получения персонального кода приглашения необходимо предоставить отдельное согласие на обработку персональных данных в рамках программы. Отказ от участия не влияет на возможность записи и получения услуг.</p>
+        <label><input id="inviteAccept" type="checkbox"/> Я даю <a href="referral-consent.html" target="_blank" rel="noopener noreferrer">согласие на обработку персональных данных</a> для участия в программе приглашений и получения персонального реферального кода.</label>
+      </div>
+      <p id="inviteExitInfo" hidden>После выхода код и ключи перестанут действовать, статистика и новые начисления отключатся. Записи и заработанные бонусы сохраняются. Повторное участие возможно только по новому согласию.</p>
+      <a href="rules.html" target="_blank" rel="noopener noreferrer">Правила программы</a>
+      <p>Попросите у мастера новый ключ для этого действия. Он действует один раз в течение 10 минут и заменяет предыдущий. Никому его не пересылайте. В привязанном личном чате VK или MAX ключ не нужен.</p>
+      <label>Одноразовый ключ<input id="decisionKey" type="password" maxlength="24" autocomplete="off" required /></label>
+      <button class="btn btn-primary btn-sm" id="decideInvite" disabled>Получить мой код</button>
+      <button class="btn btn-ghost btn-sm" type="button" id="cancelInvite">Отказаться</button>
+    </form>
+  </dialog>
   <script src="config.js"></script>
   <script src="policy.js"></script>
-  <script src="widget/slotguard-widget.js"></script>
+  <script src="widget/slotguard-widget.js?v=consent21"></script>
   <script src="site.js"></script>
-  <script src="friends.js"></script>
+  <script src="friends.js?v=consent21"></script>
   <script src="analytics.js"></script>
 </body>
 </html>

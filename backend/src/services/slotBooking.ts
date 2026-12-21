@@ -1,4 +1,4 @@
-import {confirmInvite,automaticConfirmation} from "./invitations";
+import {confirmInvite} from "./invitations";
 import {safeError} from "../lib/processSafety";
 import { Channel, Prisma, SlotStatus } from "@prisma/client";
 import { prisma } from "../db";
@@ -265,8 +265,8 @@ export async function createClientBooking(params: {
       });
 
       if (params.policyAccepted) {
-        const version=await tx.legalVersion.findUniqueOrThrow({where:{id:"consent-1"}});
-        await tx.consentEvent.create({data:{clientId:client.id,bookingId:created.id,kind:"processing",
+        const version=await tx.legalVersion.findUniqueOrThrow({where:{id:"consent-2"}});
+        await tx.consentEvent.create({data:{at:new Date(),clientId:client.id,bookingId:created.id,kind:"processing",
           version:version.id,hash:version.sha256,channel:params.channel,status:"given",
           action:params.channel==="site"?"checkbox_submit":"button_submit"}});
       }
@@ -356,14 +356,12 @@ export async function confirmBooking(params: {
       actor: params.actor,
     });
 
-    const issuedCode = params.verified && params.adminId
-      ? await confirmInvite(tx, updated, params.adminId)
-      : await automaticConfirmation(tx, updated);
-    return {updated,issuedCode};
+    if(params.verified && params.adminId)await confirmInvite(tx,updated,params.adminId);
+    return updated;
   });
 
-  await notify.bookingConfirmed({...booking.updated,issuedCode:booking.issuedCode});
-  return booking.updated;
+  await notify.bookingConfirmed(booking);
+  return booking;
 }
 
 /** Смена услуги у существующей записи. Пересчитывает конец сеанса и проверяет, что новая
@@ -628,6 +626,7 @@ export async function manualBooking(params: {
   startAt: Date;
   clientName: string;
   clientPhone: string;
+  requestedInvitation?:string;
 }) {
   params = { ...params, clientPhone: normalizePhone(params.clientPhone) };
   return prisma.$transaction(async (tx) => {
@@ -666,7 +665,14 @@ export async function manualBooking(params: {
       details: { masterId, startAt },
     });
 
-    await automaticConfirmation(tx, booking);
+    if(params.requestedInvitation){
+      const owner=await tx.client.findFirst({where:{inviteCode:params.requestedInvitation,erasedAt:null},select:{phone:true}});
+      const accepted=owner && await registerReferral(owner.phone,params.clientPhone,tx);
+      const applied=accepted?.ok===true;
+      await tx.booking.update({where:{id:booking.id},data:{inviteResult:applied?"accepted":"REFERRER_NOT_CLIENT"}});
+      await tx.privacyLog.create({data:{actor:params.adminId,subject:client.id,event:"friend_code_requested",counts:{booking:booking.id,applied}}});
+      return {...booking,inviteResult:applied?"accepted":"REFERRER_NOT_CLIENT"};
+    }
     return booking;
   });
 }

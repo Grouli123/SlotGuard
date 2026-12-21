@@ -482,6 +482,7 @@ adminRouter.get(
 );
 
 const listBookingsQuery = z.object({
+  id: z.coerce.number().int().positive().max(2147483647).optional(),
   status: z
     .enum(["free", "pending_confirmation", "confirmed", "blocked_manual", "cancelled"])
     .optional(),
@@ -490,9 +491,9 @@ const listBookingsQuery = z.object({
 adminRouter.get(
   "/bookings",
   asyncHandler(async (req, res) => {
-    const { status } = listBookingsQuery.parse(req.query);
+    const { status, id } = listBookingsQuery.parse(req.query);
     const bookings = await prisma.booking.findMany({
-      where: status ? { status } : undefined,
+      where: { ...(status ? { status } : {}), ...(id ? { id } : {}) },
       include: { client: true, service: true },
       orderBy: { createdAt: "desc" },
     });
@@ -668,6 +669,7 @@ adminRouter.delete(
 );
 
 const manualBookingSchema = z.object({
+  friend_request:z.object({code:z.string().regex(/^LAVI-[A-F0-9]{16}$/),requested:z.literal(true)}).strict().optional(),
   master_id: z.number().int().positive().optional(),
   service_id: z.number().int().positive(),
   start_at: z.string().min(1),
@@ -682,6 +684,7 @@ adminRouter.post(
     const startAt = new Date(body.start_at);
     if (Number.isNaN(startAt.getTime())) throw new HttpError(400, "Invalid start_at", "INVALID_START_AT");
     const booking = await manualBooking({
+      requestedInvitation:body.friend_request?.code,
       adminId: req.admin!.id,
       actor: `admin:${req.admin!.login}`,
       masterId: body.master_id,

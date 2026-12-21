@@ -1020,8 +1020,10 @@ section {
   transition: max-height 0.35s ease, padding 0.35s ease;
   padding: 0 24px;
 }
+.faq-item:not(.is-open) .faq-answer { visibility: hidden; }
+.faq-answer p + p { margin-top: 0.75em; }
 .faq-item.is-open .faq-answer {
-  max-height: 240px;
+  max-height: none;
   padding: 0 24px 22px;
 }
 .faq-answer p {
@@ -2481,3 +2483,15 @@ section{padding:76px 0;scroll-margin-top:84px}
 
 body:has(#invitePanel:not([hidden])) .sticky-cta{display:none}
 #friends{scroll-margin-top:100px}
+
+#inviteChoice,.invite-offer{color:#f7ead6;background:#271e18;border:1px solid #937047;border-radius:20px;padding:clamp(16px,4vw,30px);line-height:1.55}
+#inviteChoice{margin:auto;width:min(92vw,540px);max-height:90dvh;overflow:auto}
+#inviteChoice::backdrop{background:#100c09c9}
+#inviteChoice p,.invite-offer p{margin:12px 0}
+#inviteChoice label{display:block;margin:14px 0}
+#inviteChoice a{color:#f4cd94;text-decoration:underline}
+#inviteAccept{width:18px;height:18px;accent-color:#d5ae78;vertical-align:middle}
+#decisionKey{display:block;width:100%;margin-top:5px;border:1px solid #927352;border-radius:10px;padding:11px;background:#1a1411;color:#fff;font-size:16px}
+#inviteChoice button:disabled{opacity:.55;cursor:not-allowed}
+.invite-offer{margin-top:1rem}
+#friends .btn,#inviteChoice .btn,.invite-offer .btn{white-space:normal;overflow-wrap:anywhere;max-width:100%;margin-top:6px}

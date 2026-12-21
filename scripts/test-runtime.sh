@@ -60,6 +60,12 @@ export PGDATABASE=shield_test
 DATABASE_URL="postgresql://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/$PGDATABASE" ./node_modules/.bin/prisma migrate deploy >/dev/null
 psql -Xq -v ON_ERROR_STOP=1 -v apply_reviewed=1 -f ../ops/postgres/roles.sql
 if [[ ${2:-} == --privacy-restore ]]; then
+  python3 -B - <<'PYTHON'
+import runpy,subprocess
+g=runpy.run_path("../scripts/referral-release.py")["migrations"].__globals__
+g["sql"]=lambda q:subprocess.check_output(["psql","-XqAt","-v","ON_ERROR_STOP=1"],input=q.encode()).decode().strip()
+g["migrations"](True)
+PYTHON
   psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO "PrivacyConfig"(id,reminders) VALUES (1,false) ON CONFLICT DO NOTHING;
 DO $$

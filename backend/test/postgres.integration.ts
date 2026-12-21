@@ -337,9 +337,13 @@ test("incidents, acknowledgment, access/refresh boundaries, retry and recovery",
   assert.equal((await manual(actor,"letters-only")).status,400);
   assert.equal((await manual("  ",phone(11))).status,400);
   assert.equal((await get(signRefreshToken(payload))).status, 401);
-  await Promise.all([observe("admin", "conflict"), observe("admin", "conflict")]);
+  // A later timestamp may acquire the lock first. Test concurrency and late delivery separately.
+  const observedAt=new Date();
+  await Promise.all([observe("admin", "conflict",observedAt), observe("admin", "conflict",observedAt)]);
+  await observe("admin","ok",new Date(+observedAt-1));
   const event = await prisma.shieldIncident.findFirstOrThrow();
   assert.equal(event.repeats, 2);
+  assert.equal(event.recoveredAt,null);
   assert.equal(await prisma.shieldDelivery.count(), 2);
   assert.equal((await get(access, "/" + event.id + "/ack", "POST")).status, 200);
   const view = (await (await get(access)).json()) as any;

@@ -194,7 +194,7 @@ window.slotGuardPolicy.then(function (policy) {
     if (a.protocol === "tel:") goal("phone_click");
     if (a.protocol !== "https:") return;
     if (["t.me","telegram.me"].includes(a.hostname))goal("telegram_click");
-    if (["max.ru", "www.max.ru"].includes(a.hostname)) goal("max_click");
+    if (["max.ru", "www.max.ru", "web.max.ru"].includes(a.hostname)) goal("max_click");
     if (["vk.com", "vk.ru", "vk.me", "www.vk.com"].includes(a.hostname))
       goal("vk_click");
     if (a.hash === "#booking") goal("booking_open");

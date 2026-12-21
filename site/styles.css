@@ -2467,6 +2467,23 @@ section{padding:76px 0;scroll-margin-top:84px}
 
 .friends{margin:28px 0 0;padding:clamp(20px,4vw,48px);display:grid;grid-template-columns:1fr 1fr;gap:26px;align-items:center;background:linear-gradient(120deg,#30251d,#191513);border:1px solid #73573d;border-radius:24px;color:#fff4df}
 .friends>div{min-width:0}
+.messenger-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.messenger-links a.btn {
+  min-height: 44px;
+  white-space: normal;
+  text-decoration: none;
+}
+.messenger-links a.btn:not(:hover) { color: var(--sg-gold); }
+.messenger-links a:focus-visible { outline: 2px solid var(--sg-gold); outline-offset: 3px; }
+#friends .messenger-links { margin-top: 16px; }
+#contact .messenger-links { justify-content: center; margin-bottom: 40px; }
+@media (max-width: 480px) {
+  .messenger-links a.btn { width: 100%; }
+}
 .friends h3{font:500 clamp(32px,4vw,46px)/1.1 "Cormorant Garamond",serif;margin:12px 0}
 .friends a,.invite-prefill{color:#edcd98;text-decoration:underline}
 .friends p{font-size:15px;line-height:1.55;color:#ebdfd1;margin:10px 0;overflow-wrap:anywhere}

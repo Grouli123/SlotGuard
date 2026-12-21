@@ -315,10 +315,7 @@ export class BookingConversation {
 
   /** Один из справочных разделов меню. */
   async menuSection(key: MenuKey): Promise<ConversationReply[]> {
-    if (key === "friends") return [{text:"Приведи друга · Ла Ви\nДругу — 15% вместо 10% на первый визит. Вам — 15% после его посещения.\nНажмите «Пригласить друга» и перешлите ему ответ.",columns:1,
-      options:[{label:"🎁 Пригласить друга",value:"invite:share"},
-      {label:"Мои бонусы",value:"invite:bonuses"},
-      {label:"Условия программы",value:"invite:rules"},{label:"Записаться на массаж",value:"menu:book"}]}];
+    if (key === "friends") return [await (await import("./invitations")).programmeMenu(this.channel,this.externalId)];
     if (key === "privacy") return [{text:"Напоминания и данные этого диалога. Отзыв согласия — через мастера. Не присылайте диагнозы. https://lavie-massage.ru/privacy.html",
       options:[{label:"Отключить напоминания",value:"privacy:off"},
         {label:"Разрешить напоминания",value:"privacy:on"},{label:"Запросить удаление",value:"privacy:delete"}],columns:1}];
@@ -745,9 +742,9 @@ export class BookingConversation {
       text:
         "Запись 18+. Не отправляйте медицинские сведения. Имя и телефон нужны для заявки и связи. Код приглашения необязателен. Правила: https://lavie-massage.ru/rules.html\n\n" +
         links +
-        "Нажимая «Даю согласие», вы даёте согласие на обработку персональных данных на условиях, указанных в Согласии.",
+        "Нажимая «Даю согласие», вы даёте согласие на обработку персональных данных для записи и применения введённого кода друга. Это не согласие на выпуск собственного кода.",
       options: [
-        { label: "✅ Даю согласие", value: "consent:yes" },
+        { label: "✅ Даю согласие", value: "consent:yes2" },
         { label: "❌ Не согласен(на)", value: "consent:no" },
       ],
       columns: 1,
@@ -759,7 +756,7 @@ export class BookingConversation {
     if (this.session.step !== "consent") {
       return [{ text: `Нажмите «${MENU.book}», чтобы начать запись.` }];
     }
-    if (value !== "consent:yes") {
+    if (value !== "consent:yes2") {
       this.session = { step: "idle" };
       return [
         {
@@ -858,7 +855,7 @@ export class BookingConversation {
         start_at: s.slot!.startAt,
         client_name: s.name,
         client_phone: s.phone,
-        consent_version:"consent-1",referral_code: s.referralCode,
+        consent_version:"consent-2",referral_code: s.referralCode,
         course_sessions: s.courseSessions && s.courseSessions > 1 ? s.courseSessions : undefined,
         policy_accepted: s.consentGiven === true,
         idempotency_key: (s.submissionId ??= randomUUID()),
@@ -992,7 +989,8 @@ export class BookingConversation {
       this.session.step = "choose_date";
       return this.buildDateStripReply(this.session.dateOffset ?? 0, true);
     }
-    if(value==="invite:rules")return [{text:"После подтверждения записи нажмите «Пригласить друга» в том же личном чате. Бонус 15% на следующий визит начисляем после первого посещения друга. До трёх начислений за месяц. Скидки не складываются. https://lavie-massage.ru/rules.html"}];
+    if(/^invite:(doc|later|stop|join:|exit:)/.test(value))return [await (await import("./invitations")).programmeMenu(this.channel,this.externalId,value)];
+    if(value==="invite:rules")return [{text:"Свой код — только после отдельного согласия в разделе «Приведи друга». Ввод чужого кода не оформляет участие. Бонус 15% на следующий визит начисляем после первого посещения друга. До трёх начислений за месяц. Скидки не складываются. https://lavie-massage.ru/rules.html"}];
     if(/^invite:(code|bonuses|share|ticket)$/.test(value)){
       const {chatInvite}=await import("./invitations");
       return [{text:await chatInvite(this.channel,this.externalId,value.slice(7))}];

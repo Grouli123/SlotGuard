@@ -2,7 +2,6 @@ import {safeError} from "../lib/processSafety";
 import { Booking, Channel, Client, Service } from "@prisma/client";
 
 export type BookingWithRelations = Booking & {
-  issuedCode?: string;
   client: Client;
   service: Service;
 };

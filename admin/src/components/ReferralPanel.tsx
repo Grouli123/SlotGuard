@@ -3,7 +3,17 @@ import { api } from "../api";
 import type { Booking } from "../types";
 
 type Access = {
-  codeOnly?: boolean;
+  membership?: {
+    status: string;
+    codeState: string;
+    history: {
+      status: string;
+      at: string;
+      channel: string;
+      version: string;
+      action: string;
+    }[];
+  };
   accessId?: number;
   code: string | null;
   channel?: "max" | "vk";
@@ -36,9 +46,8 @@ export function VerifyInvite({
         Личность клиента, принадлежность номера телефона и диалога проверены.
       </label>
       <small>
-        Код для друга выдаётся автоматически после подтверждения записи.
-        Галочка открывает личные бонусы и ключ для сайта. Ставьте её только
-        после проверки владельца номера и диалога.
+        Эта отметка подтверждает только личность. Код выпускается по отдельному
+        согласию самого клиента в личном чате или на сайте с разовым ключом.
       </small>
     </div>
   );
@@ -60,7 +69,7 @@ export function ReferralPanel({
   const target = view?.accessId || clientId;
   const verification =
     "Проверены личность клиента, принадлежность номера, всех бонусов и личного диалога? При общем номере или смене владельца отмените действие.";
-  async function run(action: string) {
+  async function run(action: string, basis?: string) {
     if (!clientId || busy) return;
     if (
       action !== "inspect" &&
@@ -68,11 +77,13 @@ export function ReferralPanel({
         "Карточка №" +
           target +
           ". " +
-          (action === "revoke"
-            ? "Отозвать доступ этой карточки и того же диалога, аннулировать разовые ключи?"
-            : action === "resend"
-              ? "Повторно отправить код в проверенный личный чат по просьбе клиента?"
-              : verification),
+          (action === "withdraw"
+            ? "Проверены личность и просьба клиента о выходе? Отключить код и ключи без отмены записи?"
+            : action === "revoke"
+              ? "Отозвать доступ этой карточки и того же диалога, аннулировать разовые ключи?"
+              : action === "resend"
+                ? "Повторно отправить код в проверенный личный чат по просьбе клиента?"
+                : verification),
       )
     )
       return;
@@ -84,12 +95,13 @@ export function ReferralPanel({
         clientId: action === "inspect" ? clientId : target,
         action,
         verified: action !== "inspect",
+        ...(basis ? { basis, requested: true } : {}),
       });
       if (action === "revoke") {
         say("Доступ отозван");
         return;
       }
-      if (!r.code) {
+      if (!r.code && !r.membership && !r.ticket) {
         say(
           action === "inspect"
             ? "Нет действующей проверки этой карточки."
@@ -144,10 +156,10 @@ export function ReferralPanel({
         <>
           <div className="sg-access-actions">
             <button disabled={busy} onClick={() => run("inspect")}>
-              Показать код и бонусы
+              Проверить участие
             </button>
             <button disabled={busy} onClick={() => run("show")}>
-              Подтвердить доступ к бонусам
+              Подтвердить личность
             </button>
             <button disabled={busy} onClick={() => run("ticket")}>
               Выдать ключ для сайта
@@ -158,12 +170,44 @@ export function ReferralPanel({
           </div>
           {busy && <small>Проверяем…</small>}
           {note && <p role="status">{note}</p>}
+          {view?.membership && (
+            <div className="pd-invite">
+              <b>
+                {view.membership.status} · Код — {view.membership.codeState}
+              </b>
+              {view.membership.history.map((h, i) => (
+                <p key={i}>
+                  {h.status === "given" ? "Дано" : "Отозвано"} ·{" "}
+                  {new Date(h.at).toLocaleString("ru-RU", {
+                    timeZone: "Europe/Moscow",
+                  })}{" "}
+                  МСК · {h.channel} · {h.version} · {h.action}
+                </p>
+              ))}
+              {view.membership.history[0]?.status === "given" && (
+                <>
+                  <p>Только по проверенной просьбе клиента. Основание отзыва</p>
+                  <button onClick={() => run("withdraw", "personal")}>
+                    Личное обращение
+                  </button>
+                  <button onClick={() => run("withdraw", "written")}>
+                    Письменное обращение
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          {view?.ticket && (
+            <p className="pd-invite">
+              Ключ для клиента на 10 минут · <strong>{view.ticket}</strong>
+            </p>
+          )}
           {view?.code && (
             <div className="pd-invite">
               <b>
                 Карточка №{target} · {view.code}
               </b>
-              {view.codeOnly ? <p>Код закреплён автоматически. Доступ к личным бонусам не подтверждён.</p> : <>
+
               <p>
                 Проверен ·{" "}
                 {view.channel
@@ -194,7 +238,7 @@ export function ReferralPanel({
                         .join(" или ")
                     : view.discount}
               </p>
-              </>}
+
               <div className="sg-access-actions">
                 <button onClick={() => copy(view.code!)}>
                   Скопировать код
@@ -216,13 +260,6 @@ export function ReferralPanel({
                 )}
                 <button onClick={() => setView(undefined)}>Скрыть</button>
               </div>
-              {view.ticket && (
-                <p>
-                  Ключ на 10 минут, только для клиента
-                  <br />
-                  <strong>{view.ticket}</strong>
-                </p>
-              )}
             </div>
           )}
         </>

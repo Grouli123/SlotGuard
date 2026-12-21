@@ -42,6 +42,8 @@ export function createApp() {
   // Более специфичный префикс "/api/admin" должен быть смонтирован раньше "/api" —
   // иначе Express отдаёт /api/admin/* в publicRouter (он тоже матчится по префиксу /api),
   // и его middleware apiKeyAuth отклоняет запрос раньше, чем тот дойдёт до adminRouter.
+  // Codes may be returned only by the protected, consent-aware referral endpoints.
+  app.set("json replacer", (key:string,value:unknown)=>key==="inviteCode"?undefined:value);
   app.use("/api/admin", adminRouter);
   app.use("/api", publicRouter);
   app.use("/webhook", webhookRouter);

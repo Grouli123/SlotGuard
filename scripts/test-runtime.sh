@@ -32,12 +32,18 @@ UPDATE clients SET "inviteCode"='LAVI-0011223344556677' WHERE phone='fixture';
 UPDATE referrals SET status='granted', first_visit_at=NOW() WHERE referrer_phone='fixture';
 SQL
     fi
+    if [[ $migration == *20261221000100_referral_consent/* ]]; then
+      psql -Xq -v ON_ERROR_STOP=1 -f ../scripts/referral-report.sql
+      sed 's/^COMMIT;$/ROLLBACK;/' "$migration" | psql -Xq -v ON_ERROR_STOP=1
+      [[ $(psql -XAtqc "SELECT count(*) FROM information_schema.columns WHERE table_name='referrals' AND column_name='programEventId'") == 0 ]]
+      [[ $(psql -XAtqc 'SELECT count(*) FROM "LegalVersion"') == 8 ]]
+    fi
     psql -Xq -v ON_ERROR_STOP=1 -f "$migration" >/dev/null
   done
   psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 BEGIN
- IF NOT EXISTS (SELECT FROM clients WHERE "inviteCode"='LAVI-0011223344556677') OR
+ IF EXISTS (SELECT FROM "ConsentEvent" WHERE kind='referral_program') OR NOT EXISTS (SELECT FROM clients WHERE "inviteCode"='LAVI-0011223344556677') OR
     NOT EXISTS (SELECT FROM referrals WHERE status='granted' AND bonus_used_at IS NULL) OR
     (SELECT count(*) FROM clients)<>2 OR (SELECT count(*) FROM referrals)<>1 OR
     (SELECT count(*) FROM "ConsentEvent")<>1 OR NOT EXISTS
@@ -45,6 +51,7 @@ BEGIN
  THEN RAISE EXCEPTION 'Legacy transition failed'; END IF;
 END $$;
 SQL
+  psql -Xq -v ON_ERROR_STOP=1 -f ../scripts/referral-report.sql
   echo 'OK legacy consent and referral retained'
   exit 0
 fi
@@ -57,7 +64,7 @@ if [[ ${2:-} == --privacy-restore ]]; then
 INSERT INTO "PrivacyConfig"(id,reminders) VALUES (1,false) ON CONFLICT DO NOTHING;
 DO $$
 BEGIN
- IF (SELECT count(*) FROM "LegalVersion") <> 8
+ IF (SELECT count(*) FROM "LegalVersion") <> 12
     OR (SELECT reminders FROM "PrivacyConfig" WHERE id=1) IS DISTINCT FROM false
     OR NOT has_table_privilege('sg_runtime','"ConsentEvent"','INSERT')
     OR has_table_privilege('sg_runtime','"ConsentEvent"','DELETE')
@@ -66,8 +73,11 @@ END $$;
 INSERT INTO clients(name,phone,"inviteCode") VALUES ('Demo','demo','LAVI-AABBCCDDEEFF0011');
 INSERT INTO "ReferralAccess"("ownerId","clientId") SELECT id,id FROM clients WHERE phone='demo';
 INSERT INTO referrals(referrer_phone,referee_phone,status,first_visit_at) VALUES ('demo','second','granted',NOW());
+INSERT INTO "ConsentEvent" ("clientId",kind,status,version,hash,channel,action)
+SELECT c.id,'referral_program','given',v.id,v.sha256,'site','fixture' FROM clients c CROSS JOIN "LegalVersion" v WHERE c.phone='demo' AND v.id='referral-consent-1';
+UPDATE referrals SET "programEventId"=(SELECT id FROM "ConsentEvent" WHERE kind='referral_program') WHERE referrer_phone='demo';
 INSERT INTO "LegalVersion" (id,kind,revision,content,sha256,previous)
-VALUES ('test-2','consent','2','fixture',encode(sha256(convert_to('fixture','UTF8')),'hex'),'consent-1');
+VALUES ('test-2','consent','999','fixture',encode(sha256(convert_to('fixture','UTF8')),'hex'),'consent-1');
 SQL
   pg_dump -Fc -f "$work/privacy.dump"
   bash ../scripts/restore-check.sh "$work/privacy.dump"
@@ -77,7 +87,8 @@ SQL
 DO $$
 BEGIN
  IF NOT EXISTS (SELECT FROM "ReferralAccess" a JOIN clients c ON c.id=a."ownerId" JOIN referrals r ON r.referrer_phone=c.phone
-   WHERE c."inviteCode"='LAVI-AABBCCDDEEFF0011' AND r.status='granted' AND r.bonus_used_at IS NULL)
+   JOIN "ConsentEvent" e ON e.id=r."programEventId" JOIN "LegalVersion" doc ON doc.id=e.version AND e.hash=doc.sha256
+   WHERE e."clientId"=c.id AND e.kind='referral_program' AND c."inviteCode"='LAVI-AABBCCDDEEFF0011'  AND r.status='granted' AND r.bonus_used_at IS NULL)
  OR NOT EXISTS (SELECT FROM "LegalVersion" v JOIN "LegalVersion" old ON old.id=v.previous
    WHERE v.id='test-2' AND old.id='consent-1' AND old.sha256=encode(sha256(convert_to(old.content,'UTF8')),'hex'))
    OR (SELECT reminders FROM "PrivacyConfig" WHERE id=1) IS DISTINCT FROM false

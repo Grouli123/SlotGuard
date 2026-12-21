@@ -23,7 +23,7 @@
   function close() {
     clear();
     panel.hidden = true;
-    open.textContent = "Получить мой код";
+    open.textContent = "Показать мой код и бонусы";
     open.setAttribute("aria-expanded", "false");
   }
   window.addEventListener("pagehide", close);
@@ -35,9 +35,60 @@
     key.focus();
     document.dispatchEvent(new Event("site:friends"));
   };
-  form.onsubmit = async (e) => {
+  const dialog = $("inviteChoice"),
+    accept = $("inviteAccept"),
+    decide = $("decideInvite"),
+    choice = $("inviteDecision");
+  let leaving = false;
+  function showChoice(exit) {
+    close();
+    leaving = exit;
+    choice.reset();
+    accept.checked = false;
+    $("inviteJoinInfo").hidden = exit;
+    $("inviteExitInfo").hidden = !exit;
+    $("inviteTitle").textContent = exit
+      ? "Выход из программы приглашений"
+      : "Участие в программе приглашений";
+    decide.textContent = exit ? "Подтверждаю выход" : "Получить мой код";
+    $("cancelInvite").textContent = exit ? "Остаться" : "Отказаться";
+    decide.disabled = !exit;
+    dialog.showModal();
+  }
+  accept.onchange = () => (decide.disabled = !accept.checked);
+  $("joinInvite").onclick = () => showChoice(false);
+  $("leaveInvite").onclick = () => showChoice(true);
+  document.addEventListener("site:join-invites", () => {
+    if (!$("bookingModal").hidden) $("bookingModalClose").click();
+    showChoice(false);
+  });
+  $("cancelInvite").onclick = () => dialog.close();
+  dialog.onclose = () => {
+    choice.reset();
+    accept.checked = false;
+    decide.disabled = true;
+  };
+  window.addEventListener("pagehide", () => dialog.close());
+  choice.onsubmit = (e) => {
     e.preventDefault();
-    const ticket = key.value.trim().toUpperCase();
+    if (!leaving && !accept.checked) return;
+    const ticket = $("decisionKey").value.trim().toUpperCase();
+    const action = leaving
+      ? { action: "leave", confirmed: true }
+      : { action: "join", accepted: true, version: "referral-consent-1" };
+    decide.disabled = true;
+    dialog.close();
+    panel.hidden = false;
+    open.setAttribute("aria-expanded", "true");
+    open.textContent = "Закрыть";
+    $("friends").scrollIntoView();
+    void redeem(ticket, action);
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    void redeem(key.value.trim().toUpperCase(), {});
+  };
+  async function redeem(ticket, action) {
     clear();
     const current = epoch;
     const button = form.querySelector("button");
@@ -50,9 +101,19 @@
       const data = await api.api("/invitation", {
         method: "POST",
         headers: { "X-Csrf-Token": csrf.csrf_token },
-        body: { ticket },
+        body: { ticket, ...action },
       });
       if (current !== epoch) return;
+      if (data.withdrawn) {
+        note.textContent =
+          "Участие прекращено или уже не активно. Запись сохранена.";
+        return;
+      }
+      if (data.code === null) {
+        note.textContent =
+          "Активного участия нет. Для получения своего кода выберите отдельное согласие и получите новый ключ.";
+        return;
+      }
       if (!/^LAVI-[A-F0-9]{16}$/.test(data.code)) throw Error();
       $("myCode").textContent = data.code;
       $("myLink").textContent = "https://lavie-massage.ru/#invite=" + data.code;
@@ -83,7 +144,7 @@
     } finally {
       button.disabled = false;
     }
-  };
+  }
   async function send(share) {
     const code = $("myCode").textContent;
     if (!code) return;

@@ -829,9 +829,14 @@ async function joinFixture(clientId:number){
  const {authorizeInvite,programmeMenu}=await import("../src/services/invitations");
  const client=await prisma.client.findUniqueOrThrow({where:{id:clientId}});
  const channel=client.maxId?"max":"vk", user=client.maxId??client.vkId!;
- await authorizeInvite(clientId);
+ const existing=await authorizeInvite(clientId);
  const menu=await programmeMenu(channel,user);
  const join=menu.options?.find(o=>o.value.startsWith("invite:join:"));
+ if(existing?.code){
+   assert.equal(join,undefined);
+   assert.ok(menu.text.includes(existing.code));
+   return {code:existing.code};
+ }
  assert.ok(join);
  const response=await programmeMenu(channel,user,join.value);
  const code=response.text.match(/LAVI-[0-9A-F]{16}/)?.[0];

@@ -632,7 +632,7 @@ test("TOTP enrollment, emergency backup login, single use, disable and revocatio
 test("immutable, byte-exact documents, separate events and consent version validation",async()=>{
  const {readFileSync}=await import("node:fs");
  const {createHash}=await import("node:crypto");
- for(const doc of await prisma.legalVersion.findMany({where:{id:{in:["privacy-3","rules-3","referral-consent-1","cookies-2","memo-1","consent-2"]}}})){
+ for(const doc of await prisma.legalVersion.findMany({where:{id:{in:["privacy-4","rules-4","referral-consent-2","cookies-2","memo-1","consent-2"]}}})){
    const bytes=readFileSync("../site/"+doc.kind+".html");
    assert.equal(doc.content,bytes.toString());
    assert.equal(doc.sha256,createHash("sha256").update(bytes).digest("hex"));
@@ -826,12 +826,22 @@ test("manual order, moving and returning a course session without exposing it th
 });
 
 async function joinFixture(clientId:number){
- const {authorizeInvite,redeemInvite}=await import("../src/services/invitations");
- const issue=await authorizeInvite(clientId,undefined,true);
- assert.ok(issue?.ticket);
- const view=await redeemInvite(issue.ticket,"join","referral-consent-1") as any;
- assert.ok(view?.code);
- return view;
+ const {authorizeInvite,programmeMenu}=await import("../src/services/invitations");
+ const client=await prisma.client.findUniqueOrThrow({where:{id:clientId}});
+ const channel=client.maxId?"max":"vk", user=client.maxId??client.vkId!;
+ const existing=await authorizeInvite(clientId);
+ const menu=await programmeMenu(channel,user);
+ const join=menu.options?.find(o=>o.value.startsWith("invite:join:"));
+ if(existing?.code){
+   assert.equal(join,undefined);
+   assert.ok(menu.text.includes(existing.code));
+   return {code:existing.code};
+ }
+ assert.ok(join);
+ const response=await programmeMenu(channel,user,join.value);
+ const code=response.text.match(/LAVI-[0-9A-F]{16}/)?.[0];
+ assert.ok(code);
+ return {code};
 }
 async function inviteFixture(n:number,day:number,channel:"site"|"max"|"vk"="site"){
  const client=await prisma.client.create({data:{phone:phone(n),name:"Synthetic",maxId:channel==="max"?String(n):null,vkId:channel==="vk"?String(n):null}});
@@ -839,8 +849,8 @@ async function inviteFixture(n:number,day:number,channel:"site"|"max"|"vk"="site
  return prisma.booking.create({data:{clientId:client.id,serviceId,masterId,startAt:time("10:00",d),
    endAt:time("11:00",d),channel,channelUserId:channel==="site"?null:String(n),status:"confirmed"}});
 }
-test("owner ticket, site access, verified channels, no search by phone and atomic redemption",async()=>{
- const {authorizeInvite,redeemInvite,chatInvite,revokeInvite}=await import("../src/services/invitations");
+test("website cannot issue or recover invitations, verified bots share one code",async()=>{
+ const {authorizeInvite,chatInvite,revokeInvite}=await import("../src/services/invitations");
  const a=await prisma.admin.findFirstOrThrow({where:{login:"factor-test"}});
  const auth=signAccessToken({login:a.login,sub:a.id,role:a.role,ver:a.tokenVersion});
  const post=(data:object)=>local(base+"/api/admin/privacy/code",{method:"POST",headers:{Authorization:"Bearer "+auth,"Content-Type":"application/json"},body:JSON.stringify(data)});
@@ -851,35 +861,26 @@ test("owner ticket, site access, verified channels, no search by phone and atomi
  const cmd={clientId:b.clientId,action:"ticket",verified:true};
  assert.equal((await call("/admin/privacy/code","site",cmd)).status,401);
  assert.equal((await post({...cmd,verified:false})).status,400);
- const one=await (await post(cmd)).json() as any;
- assert.match(one.ticket,/^[0-9A-F]{24}$/);
- const two=await (await post(cmd)).json() as any;
- assert.equal(one.code,two.code);
- assert.equal(await redeemInvite(one.ticket),null);
- const csrf=(await (await call("/csrf-token")).json() as any).csrf_token;
- const join={ticket:two.ticket,accepted:true,action:"join",version:"referral-consent-1"};
- const redeem=(ticket:string)=>call("/invitation","site",{...join,ticket},csrf);
- assert.equal(one.code,null);
+ assert.equal((await post(cmd)).status,400);
  assert.equal((await post({...cmd,action:"join"})).status,400);
- for(const invalid of [{accepted:false},{version:"old"}])assert.equal((await call("/invitation","site",{...join,...invalid},csrf)).status,400);
- assert.equal((await call("/invitation","site",{ticket:two.ticket})).status,403);
- assert.equal((await call("/invitation","site",{phone:phone(111)},csrf)).status,400);
- assert.equal((await redeem(one.code)).status,400);
- const race=await Promise.all([redeem(two.ticket),redeem(two.ticket)]);
- assert.deepEqual(race.map(r=>r.status).sort(),[200,403]);
- const result=await race.find(r=>r.ok)!.json() as any;
- assert.deepEqual(Object.keys(result).sort(),["available","code","granted","invitationPending","invited","pending","used","visits"]);
- assert.match(result.code,/^LAVI-[A-F0-9]{16}$/);
+ const csrf=(await (await call("/csrf-token")).json() as any).csrf_token;
+ const ticket="A".repeat(24);
+ for(const data of [{ticket},{ticket,action:"join",accepted:true,version:"referral-consent-1"},{ticket,action:"leave",confirmed:true},{phone:phone(111)}]){
+   const response=await call("/invitation","site",data,csrf);
+   assert.equal(response.status,410);
+   assert.doesNotMatch(await response.text(),/LAVI-/);
+ }
+ assert.equal((await authorizeInvite(b.clientId))?.code,null);
+ assert.equal(await prisma.consentEvent.count({where:{clientId:b.clientId,kind:"referral_program"}}),0);
  const max=await inviteFixture(111,51,"max"),vk=await inviteFixture(111,52,"vk");
- assert.ok(!(await chatInvite("max","111","code")).includes(result.code));
+ assert.doesNotMatch(await chatInvite("max","111","code"),/LAVI-/);
+ const result=await joinFixture(max.clientId);
  const links=await Promise.all([max,vk].map(row=>authorizeInvite(row.clientId,a.id)));
  assert.ok(links.every(l=>l?.code===result.code));
  assert.equal(await prisma.client.count({where:{phone:phone(111),inviteCode:{not:null}}}),1);
  assert.ok((await chatInvite("vk","111","share")).includes("#invite="+result.code));
  assert.ok(!(await chatInvite("max","112","code")).includes(result.code));
- const expired=await authorizeInvite(b.clientId,a.id,true);
- await prisma.referralAccess.update({where:{clientId:b.clientId},data:{expires:new Date(1)}});
- assert.equal(await redeemInvite(expired!.ticket!),null);
+ assert.equal(await prisma.referralAccess.count({where:{ticketHash:{not:null}}}),0);
  await revokeInvite(vk.clientId,a.id);
  assert.ok(!(await chatInvite("vk","111","code")).includes(result.code));
 });
@@ -1073,10 +1074,9 @@ test("operator verification is atomic and never enrolls a customer",async t=>{
    assert.ok(!(await chatInvite(ch,String(n+2),"code")).includes(own.code));
    const other=await pending(n+3,n+3,ch,n);
    assert.equal((await confirm(other.id,true)).status,409);
-   const duplicate=await authorizeInvite(again.clientId,a.id,true);
+   await authorizeInvite(again.clientId,a.id);
    await revokeInvite(b.clientId,a.id);
    assert.equal(await inspectInvite(again.clientId,a.id),null);
-   assert.equal(await (await import("../src/services/invitations")).redeemInvite(duplicate!.ticket!),null);
    assert.ok(!(await chatInvite(ch,String(n),"code")).includes(own.code));
    const plain=await pending(n,n+4,ch);
    assert.equal((await confirm(plain.id)).status,200);
@@ -1127,42 +1127,39 @@ test("operator verification is atomic and never enrolls a customer",async t=>{
 });
 
 test("legacy quarantine, concurrent consent, exit across channels and acknowledged withdrawal", async()=>{
- const {authorizeInvite,redeemInvite,programmeMenu,chatInvite}=await import("../src/services/invitations");
+ const {authorizeInvite,programmeMenu,chatInvite}=await import("../src/services/invitations");
  const {details}=await import("../src/services/referralConsent");
  const {applyVisitToReferrals}=await import("../src/lib/discounts");
  const a=await prisma.admin.findFirstOrThrow({where:{login:"factor-test"}});
  const auth=signAccessToken({login:a.login,sub:a.id,role:a.role,ver:a.tokenVersion});
  const b=await inviteFixture(451,451,"site"),m=await inviteFixture(451,452,"max"),v=await inviteFixture(451,453,"vk");
- const code="LAVI-0000000000000451", version="referral-consent-1";
+ const code="LAVI-0000000000000451", version="referral-consent-2";
  await prisma.client.update({where:{id:b.clientId},data:{inviteCode:code}});
  const history=()=>prisma.consentEvent.findMany({where:{kind:"referral_program",clientId:b.clientId},orderBy:{id:"asc"}});
- const verify=async()=> (await authorizeInvite(b.clientId,a.id,true))!.ticket!;
  const menu=(action?:string)=>programmeMenu("max","451",action);
  const key=(msg:any,k:string)=>msg.options.find((o:any)=>o.value.startsWith("invite:"+k+":")).value;
  assert.equal((await details(prisma,b.clientId)).status,"Ожидает согласия");
  assert.equal((await registerReferral(phone(451),phone(452))).ok,false);
- assert.deepEqual(await redeemInvite(await verify()),{code:null});
+ assert.equal((await authorizeInvite(b.clientId,a.id))?.code,null);
  await authorizeInvite(m.clientId,a.id);
  await authorizeInvite(v.clientId,a.id);
- const ticket=await verify();
- await assert.rejects(redeemInvite(ticket,"join","old"),{status:409});
+ const vkYes=key(await programmeMenu("vk","451"),"join");
  const yes=key(await menu(),"join");
  await programmeMenu("vk","451",yes);
  await programmeMenu("max","452",yes);
  assert.equal((await history()).length,0);
- await Promise.all([menu(yes),menu(yes),redeemInvite(ticket,"join",version)]);
+ await Promise.all([menu(yes),menu(yes),programmeMenu("vk","451",vkYes)]);
  assert.equal((await history()).length,1);
  assert.equal((await history())[0].version,version);
  assert.ok((await chatInvite("vk","451","share")).includes(code));
  const f=await inviteFixture(452,454);
  assert.ok((await registerReferral(phone(451),phone(452))).ok);
  await prisma.referral.create({data:{referrerPhone:phone(451),refereePhone:phone(453),status:"granted",firstVisitAt:new Date()}});
- const old=await verify(),exit=key(await menu("invite:stop"),"exit");
+ const exit=key(await menu("invite:stop"),"exit");
  await menu(exit);
  await menu(exit);
  await menu(yes);
  assert.deepEqual((await history()).map(h=>h.status),["given","withdrawn"]);
- assert.equal(await redeemInvite(old,"join",version),null);
  assert.doesNotMatch(await chatInvite("vk","451","code"),/LAVI-/);
  assert.doesNotMatch(await chatInvite("max","451","bonuses"),/Доступно:/);
  assert.equal((await registerReferral(phone(451),phone(454))).ok,false);
@@ -1178,16 +1175,17 @@ test("legacy quarantine, concurrent consent, exit across channels and acknowledg
  assert.equal((await history()).at(-1)?.action,"verified_request_written");
  assert.equal(await prisma.privacyRequest.count({where:{clientId:b.clientId,type:"withdraw_referral"}}),1);
  assert.equal(await prisma.privacyLog.count({where:{actor:a.id,subject:b.clientId,event:"referral_withdrawn"}}),1);
- assert.equal((await joinFixture(b.clientId)).code,code);
- assert.deepEqual(await redeemInvite(await verify(),"leave"),{withdrawn:true});
- assert.equal((await history()).at(-1)?.channel,"site");
+ await menu(key(await menu(),"join"));
+ assert.ok((await chatInvite("vk","451","code")).includes(code));
+ await menu(key(await menu("invite:stop"),"exit"));
+ assert.equal((await history()).at(-1)?.channel,"max");
  assert.equal((await prisma.booking.findUniqueOrThrow({where:{id:b.id}})).status,"confirmed");
  assert.equal(await prisma.referral.count({where:{referrerPhone:phone(451),status:"granted",bonusUsedAt:null}}),1);
 });
 
 test("phone order applies a requested friend's discount independently of enrollment",async()=>{
  const a=await prisma.admin.findFirstOrThrow();
- const owner=await inviteFixture(461,461);
+ const owner=await inviteFixture(461,461,"max");
  const {code}=await joinFixture(owner.clientId);
  const d=schedule.plus(date,25);
  await prisma.timeSlot.create({data:{masterId,startAt:time("09:00",d),endAt:time("19:00",d),status:"free"}});
@@ -1196,4 +1194,18 @@ test("phone order applies a requested friend's discount independently of enrollm
  assert.equal((await prisma.client.findUniqueOrThrow({where:{id:row.clientId}})).inviteCode,null);
  assert.equal(await prisma.consentEvent.count({where:{clientId:row.clientId,kind:"referral_program"}}),0);
  assert.equal(await prisma.privacyLog.count({where:{subject:row.clientId,event:"friend_code_requested"}}),1);
+});
+
+test("prior site consent preserves the same code in a verified chat without a new opt-in",async()=>{
+ const {authorizeInvite,chatInvite}=await import("../src/services/invitations");
+ const owner=await inviteFixture(581,581);
+ const chat=await inviteFixture(581,582,"vk");
+ const code="LAVI-0000000000000581";
+ await prisma.client.update({where:{id:owner.clientId},data:{inviteCode:code}});
+ const doc=await prisma.legalVersion.findUniqueOrThrow({where:{id:"referral-consent-1"}});
+ await prisma.consentEvent.create({data:{clientId:owner.clientId,kind:"referral_program",status:"given",version:doc.id,hash:doc.sha256,channel:"site",action:"ticket_checkbox_submit"}});
+ assert.doesNotMatch(await chatInvite("vk","581","code"),/LAVI-/);
+ await authorizeInvite(chat.clientId);
+ assert.ok((await chatInvite("vk","581","code")).includes(code));
+ assert.equal(await prisma.consentEvent.count({where:{clientId:owner.clientId,kind:"referral_program"}}),1);
 });

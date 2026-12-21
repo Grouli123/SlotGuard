@@ -21,14 +21,13 @@ class ReferralRelease(unittest.TestCase):
             old="v1"
             new="v2"
             if name=="index.html":
-                old=('<link href="styles.css?v=studio-1"><h3>«Приведи друга»</h3></section>'
-                     'Как получить код приглашения?</div><script src="config.js"></script>'
-                     '<script src="widget/slotguard-widget.js"></script><script src="friends.js"></script>')
-                new=old.replace('»','» согласие').replace('<script src="config','<dialog id="inviteChoice"></dialog><script src="config')
+                old=('<link href="styles.css?v=consent21"><h3>«Приведи друга»</h3></section>'
+                     'Как получить код приглашения?</div><dialog id="inviteChoice"></dialog><script src="config.js"></script>'
+                     '<script src="widget/slotguard-widget.js?v=consent21"></script><script src="friends.js?v=consent21"></script>')
+                new=old.replace('»','» в чате').replace('<dialog id="inviteChoice"></dialog>','').replace('.js?v=consent21','.js?v=chat21')
             (self.root/"site"/name).write_text(new)
-            if name!="referral-consent.html":
-                (self.root/"base"/name).write_text(old)
-                (self.web/"site"/name).write_text(old.replace('widget.js"','widget.js?v=auto4"'))
+            (self.root/"base"/name).write_text(old)
+            (self.web/"site"/name).write_text(old)
         (self.root/"admin/dist/assets/demo.js").write_text("demo")
         (self.root/"admin/dist/index.html").write_text("new admin")
 
@@ -37,9 +36,9 @@ class ReferralRelease(unittest.TestCase):
         dst.write_text("local-config"+dst.read_text())
         result=self.tool["pages"](self.root,self.web)
         self.assertTrue(result[dst].startswith(b"local-config"))
-        self.assertEqual(result[dst].count(b"?v=consent21"),3)
-        self.assertIn(b"inviteChoice",result[dst])
-        self.assertNotIn("inviteChoice",dst.read_text())
+        self.assertEqual(result[dst].count(b"?v=chat21"),2)
+        self.assertNotIn(b"inviteChoice",result[dst])
+        self.assertIn("inviteChoice",dst.read_text())
         (self.web/"site/consent.html").write_text("different")
         with self.assertRaises(ValueError):
             self.tool["pages"](self.root,self.web)

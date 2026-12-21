@@ -4,7 +4,9 @@ import { config } from "../config";
 import { HttpError } from "../lib/httpError";
 
 type Tx = Prisma.TransactionClient;
-export const version = "referral-consent-1";
+export const version = "referral-consent-2";
+// An existing valid opt-in keeps its original evidence and invitation links.
+const legacyHash = "07f3648e98dc6c003507ecda0550fdf6ae636214be700d48c91f7d4d1d85adab";
 const kind = "referral_program";
 export async function locked(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
@@ -25,13 +27,13 @@ export async function state(tx: Tx, clientId: number) {
   const current =
     doc?.id === version &&
     doc.sha256 ===
-      "07f3648e98dc6c003507ecda0550fdf6ae636214be700d48c91f7d4d1d85adab" &&
+      "c3b6a3d8eed9f7f7b96b06036c1bf657e1fef8c51b9e3bb89eaedd9e049a601e" &&
     doc.sha256 === createHash("sha256").update(doc.content).digest("hex");
   const active = !!(
     current &&
     last?.status === "given" &&
-    last.version === version &&
-    last.hash === doc?.sha256
+    ((last.version === version && last.hash === doc?.sha256) ||
+      (last.version === "referral-consent-1" && last.hash === legacyHash))
   );
   return { last, doc, current, active };
 }
@@ -118,7 +120,7 @@ export async function button(
 export async function participate(
   tx: Tx,
   clientId: number,
-  channel: "site" | "vk" | "max",
+  channel: "vk" | "max",
   revision: string,
 ) {
   await locked(tx);
@@ -167,10 +169,7 @@ export async function participate(
       hash: s.doc.sha256,
       status: "given",
       channel,
-      action:
-        channel === "site"
-          ? "ticket_checkbox_submit"
-          : "personal_callback_accept",
+      action: "personal_callback_accept",
     },
   });
   if (!owner.inviteCode)
@@ -185,7 +184,7 @@ export async function participate(
 export async function leave(
   tx: Tx,
   clientId: number,
-  channel: "site" | "vk" | "max" | "admin",
+  channel: "vk" | "max" | "admin",
   operator?: { id: number; basis: "personal" | "written" },
 ) {
   await locked(tx);

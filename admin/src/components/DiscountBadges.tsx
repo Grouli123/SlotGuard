@@ -1,3 +1,4 @@
+import { VisitPrice } from "./VisitPrice";
 import { Booking, VISIT_DISCOUNT_LABELS, courseBalanceLabel } from "../types";
 
 /**
@@ -33,8 +34,9 @@ export function DiscountBadges({ booking }: { booking: Booking }) {
 
   if (d?.course) badges.push({ text: courseBalanceLabel(d.course), tone: "course" });
 
-  if (!badges.length) return null;
+  if (!badges.length) return <VisitPrice booking={booking} />;
   return (
+    <>
     <div className="discount-badges">
       {badges.map((b) => (
         <span key={b.text} className={`badge badge-discount badge-discount-${b.tone}`}>
@@ -42,5 +44,7 @@ export function DiscountBadges({ booking }: { booking: Booking }) {
         </span>
       ))}
     </div>
+    <VisitPrice booking={booking} />
+    </>
   );
 }

@@ -1,7 +1,9 @@
+import { defaultChoice, type VisitChoice } from "../visitQuote";
+import { VisitPrice } from "../components/VisitPrice";
 import {ReferralPanel} from "../components/ReferralPanel";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
-import { Booking, SlotStatus, VisitDiscountKind, courseLabel } from "../types";
+import { Booking, SlotStatus, courseLabel } from "../types";
 import { StatusBadge } from "../components/StatusBadge";
 import { DiscountBadges } from "../components/DiscountBadges";
 
@@ -62,6 +64,27 @@ export function BookingsPage() {
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось отменить запись");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function openVisit(id: number) {
+    setBusyId(id);
+    setError(null);
+    try {
+      // The client may have earned or spent a bonus since this list loaded.
+      const rows = await api.get<Booking[]>(`/admin/bookings?id=${id}`);
+      const fresh = rows.find(row => row.id === id);
+      if (!fresh || fresh.status !== "confirmed" || fresh.visitedAt) {
+        await load();
+        setError("Запись изменилась. Проверьте её статус.");
+        return;
+      }
+      setBookings(list => list?.map(row => row.id === id ? fresh : row) ?? null);
+      setVisitTarget(fresh);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось проверить скидки");
     } finally {
       setBusyId(null);
     }
@@ -178,7 +201,7 @@ export function BookingsPage() {
                   <td>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       {b.status === "confirmed" && !b.visitedAt && (
-                        <button className="btn-primary" disabled={busyId === b.id} onClick={() => setVisitTarget(b)}>
+                        <button className="btn-primary" disabled={busyId !== null} onClick={() => openVisit(b.id)}>
                           Клиент пришёл
                         </button>
                       )}
@@ -321,23 +344,15 @@ function RescheduleModal({
   );
 }
 
-function rub(n: number): string {
-  return `${Math.round(n).toLocaleString("ru-RU")} ₽`;
-}
-
 /** «Клиент пришёл»: какую скидку дали (одну — скидки не суммируются) и сколько к оплате. */
 function VisitModal({ booking, onClose, onDone }: { booking: Booking; onClose: () => void; onDone: () => void }) {
   const options = booking.discount?.options ?? [];
   const course = booking.discount?.courseAvailable ? booking.discount.course : null;
-  const [choice, setChoice] = useState<VisitDiscountKind | "course" | "">(course ? "course" : options[0]?.kind ?? "");
+  const [choice, setChoice] = useState<VisitChoice>(() => defaultChoice(booking));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const isCourse = booking.courseSessions > 1;
-  const base = isCourse ? Number(booking.coursePrice) : Number(booking.service?.price ?? 0);
-  const percent = options.find((o) => o.kind === choice)?.percent ?? 0;
-  const toPay = choice === "course" ? 0 : base * (1 - percent / 100);
-
   async function save() {
     setBusy(true);
     setError(null);
@@ -401,10 +416,7 @@ function VisitModal({ booking, onClose, onDone }: { booking: Booking; onClose: (
           </div>
         )}
 
-        <p>
-          <strong>К оплате: {rub(toPay)}</strong>
-          {(percent > 0 || choice === "course") && <span className="muted"> (вместо {rub(base)})</span>}
-        </p>
+        <VisitPrice booking={booking} choice={choice} />
 
         <div style={{ display: "flex", gap: 8 }}>
           <button className="btn-primary" disabled={busy} onClick={save}>

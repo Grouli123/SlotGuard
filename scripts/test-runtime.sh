@@ -70,7 +70,7 @@ PYTHON
 INSERT INTO "PrivacyConfig"(id,reminders) VALUES (1,false) ON CONFLICT DO NOTHING;
 DO $$
 BEGIN
- IF (SELECT count(*) FROM "LegalVersion") <> 12
+ IF (SELECT count(*) FROM "LegalVersion") <> 15
     OR (SELECT reminders FROM "PrivacyConfig" WHERE id=1) IS DISTINCT FROM false
     OR NOT has_table_privilege('sg_runtime','"ConsentEvent"','INSERT')
     OR has_table_privilege('sg_runtime','"ConsentEvent"','DELETE')

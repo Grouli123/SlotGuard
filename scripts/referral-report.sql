@@ -14,5 +14,5 @@ SELECT count(*) AS codes,
  (SELECT count(*) FROM referrals WHERE status='granted' AND bonus_used_at IS NULL) AS earned_unused,
  (SELECT count(*) FROM referrals WHERE status='granted' AND bonus_used_at IS NOT NULL) AS used
 FROM codes c LEFT JOIN latest l ON l."clientId"=c.id
-LEFT JOIN "LegalVersion" v ON v.id=l.version AND v.id='referral-consent-1' AND v.sha256=l.hash AND v.status='published';
+LEFT JOIN "LegalVersion" v ON v.id=l.version AND v.id IN ('referral-consent-1','referral-consent-2') AND v.sha256=l.hash AND v.status='published';
 COMMIT;

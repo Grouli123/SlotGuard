@@ -13,17 +13,12 @@ import {
   discountInfoForBookings,
 } from "../lib/discounts";
 import { Prisma } from "@prisma/client";
-import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "../db";
 
 type Tx = Prisma.TransactionClient;
 const eligible: Prisma.BookingWhereInput = {
   OR: [{ status: "confirmed" }, { visitedAt: { not: null } }],
 };
-const digest = (token: string) =>
-  createHash("sha256")
-    .update("referral-v1:" + token)
-    .digest("hex");
 async function lock(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(7521149)`;
 }
@@ -47,16 +42,14 @@ export async function totals(tx: Tx, referrerPhone?: string) {
 export async function authorizeInvite(
   clientId: number,
   actor?: number,
-  issue = false,
 ) {
-  return prisma.$transaction((tx) => grantInvite(tx, clientId, actor, issue));
+  return prisma.$transaction((tx) => grantInvite(tx, clientId, actor));
 }
 
 export async function grantInvite(
   tx: Tx,
   clientId: number,
   actor?: number,
-  issue = false,
 ) {
   await lock(tx);
   await tx.$queryRaw`SELECT id FROM clients WHERE id=${clientId} FOR UPDATE`;
@@ -121,14 +114,14 @@ export async function grantInvite(
       data: {
         actor,
         subject: clientId,
-        event: issue ? "invite_ticket" : "invite_verified",
+        event: "invite_verified",
         counts: {},
       },
     });
-  return accessView(tx, clientId, issue);
+  return accessView(tx, clientId);
 }
 
-async function accessView(tx: Tx, clientId: number, issue: boolean) {
+async function accessView(tx: Tx, clientId: number) {
   const access = await tx.referralAccess.findFirst({
     where: {
       clientId,
@@ -142,63 +135,17 @@ async function accessView(tx: Tx, clientId: number, issue: boolean) {
     },
   });
   if (!access || access.owner.phone !== access.client.phone) return null;
-  let ticket: string | undefined;
-  if (issue) {
-    ticket = randomBytes(12).toString("hex").toUpperCase();
-    await tx.referralAccess.updateMany({
-      where: { ownerId: access.ownerId },
-      data: { ticketHash: null, expires: null },
-    });
-    await tx.referralAccess.update({
-      where: { clientId },
-      data: {
-        ticketHash: digest(ticket),
-        expires: new Date(Date.now() + 600000),
-      },
-    });
-  }
   if (!access.owner.inviteCode || !(await state(tx, access.ownerId)).active)
-    return { code: null, ticket };
+    return { code: null };
   const pending = await tx.referral.findFirst({
     where: { refereePhone: access.client.phone, status: "pending" },
     select: { id: true },
   });
   return {
     code: access.owner.inviteCode,
-    ticket,
     invitationPending: !!pending,
     ...(await totals(tx, access.client.phone)),
   };
-}
-
-export async function redeemInvite(
-  ticket: string,
-  action: "view" | "join" | "leave" = "view",
-  revision = "",
-) {
-  return prisma.$transaction(async (tx) => {
-    await lock(tx);
-    const ticketHash = digest(ticket);
-    const match = await tx.referralAccess.findUnique({
-      where: { ticketHash },
-      select: { clientId: true },
-    });
-    if (!match) return null;
-    const lease = await tx.referralAccess.updateMany({
-      where: { ticketHash, expires: { gt: new Date() } },
-      data: { ticketHash: null, expires: null },
-    });
-    if (!lease.count) return null;
-    if (!(await accessView(tx, match.clientId, false))) return null;
-    if (action === "join")
-      await participate(tx, match.clientId, "site", revision);
-    if (action === "leave") {
-      await leave(tx, match.clientId, "site");
-      return { withdrawn: true };
-    }
-    const view = await accessView(tx, match.clientId, false);
-    return view?.code ? view : { code: null };
-  });
 }
 
 export function personalChat(channel: string, user: string) {
@@ -236,7 +183,7 @@ export async function programmeMenu(
       return {
         text:
           offer +
-          "\n\nПосле подтверждения записи попросите мастера проверить номер и этот личный чат. Затем откройте раздел снова.",
+          "\n\nНужна подтверждённая запись или визит через этот чат. Попросите мастера проверить номер и личный чат. Затем откройте раздел снова.",
         options: [
           { label: "📄 Ознакомиться с согласием", value: "invite:doc" },
           terms,
@@ -273,7 +220,7 @@ export async function programmeMenu(
       };
     } else if (value === "invite:stop") {
       return {
-        text: "Отказаться от участия в программе приглашений? Код и ключи перестанут действовать, статистика и новые начисления отключатся. Записи и заработанные бонусы сохраняются.",
+        text: "Отказаться от участия в программе приглашений? Код перестанет действовать, статистика и новые начисления отключатся. Записи и заработанные бонусы сохраняются.",
         columns: 1,
         options: [
           { label: "Подтверждаю выход", value: await sign("exit") },
@@ -281,7 +228,7 @@ export async function programmeMenu(
         ],
       };
     }
-    const view = await accessView(tx, clientId, false);
+    const view = await accessView(tx, clientId);
     if (!view?.code) return stale;
     return {
       text:
@@ -308,13 +255,13 @@ export async function chatInvite(
   if (!personalChat(channel, user)) return "Только личные сообщения";
   // Old keyboards remain clickable. Never mint a private ticket from them.
   if (action === "ticket")
-    return "Для приглашения нажмите «Пригласить друга». Личный ключ для сайта можно получить у мастера. Не пересылайте его.";
+    return "Откройте «Приведи друга» в этом чате. Ключ для сайта больше не нужен.";
   return prisma.$transaction(async (tx) => {
     await lock(tx);
     const links = await verifiedChat(tx, channel, user);
     if (!links.length)
       return "Для просмотра личных бонусов подтвердите контакт у мастера. Чтобы пригласить друга, нажмите «Пригласить друга».";
-    const view = await accessView(tx, links[0].clientId, false);
+    const view = await accessView(tx, links[0].clientId);
     if (!view?.code)
       return "Откройте «Приведи друга» и ознакомьтесь с отдельным согласием. Участие добровольное.";
     if (action === "bonuses") {
@@ -388,7 +335,7 @@ export async function inspectInvite(
       orderBy: { startAt: "desc" },
     });
     if (!current) return null;
-    let view = await accessView(tx, clientId, false);
+    let view = await accessView(tx, clientId);
     if (
       !view &&
       !resend &&
@@ -405,7 +352,7 @@ export async function inspectInvite(
       );
       if (links.length && links[0].client.phone === current.client.phone) {
         clientId = links[0].clientId;
-        view = await accessView(tx, clientId, false);
+        view = await accessView(tx, clientId);
       }
     }
     if (!view) return null;

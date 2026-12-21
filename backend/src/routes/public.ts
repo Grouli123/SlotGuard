@@ -1,4 +1,4 @@
-import { redeemInvite, siteBookingCode } from "../services/invitations";
+import { siteBookingCode } from "../services/invitations";
 import { rateLimit } from "express-rate-limit";
 import {allowed,strict,analyticsAllowed} from "../shield/policy";
 import { createHmac } from "node:crypto";
@@ -39,15 +39,7 @@ publicRouter.post("/invitation",csrfProtection,rateLimit({windowMs:600000,limit:
   asyncHandler(async(req,res)=>{
     res.set("Cache-Control","no-store");
     if(req.channel!=="site")throw new HttpError(403,"Только для сайта");
-    const ticket=z.string().regex(/^[A-F0-9]{24}$/);
-    const input=z.union([
-      z.object({ticket}).strict(),
-      z.object({ticket,action:z.literal("join"),accepted:z.literal(true),version:z.literal("referral-consent-1")}).strict(),
-      z.object({ticket,action:z.literal("leave"),confirmed:z.literal(true)}).strict()
-    ]).parse(req.body);
-    const view=await redeemInvite(input.ticket,"action" in input?input.action:"view","version" in input?input.version:"");
-    if(!view)throw new HttpError(403,"Получите новый ключ у мастера");
-    res.json(view);
+    res.status(410).json({error:"Откройте «Приведи друга» в личном чате VK или MAX."});
   }));
 publicRouter.get("/reviews",asyncHandler(async(_req,res)=>{
   res.set("Cache-Control","no-store").json(await prisma.studioReview.findMany({where:{status:"published"},

@@ -17,7 +17,7 @@ call, compose, inspect, require, file, digest, replace, image, ready, owned = (
 UP, WEB, EXTRA = (common[k] for k in ("UP","WEB","EXTRA"))
 stage_name = "параметры"
 PG = "slotguard-postgres-1"
-MIG = "20261221000100_referral_consent"
+MIG = "20261221000200_messenger_invites"
 DOCS = ("consent","privacy","rules","referral-consent")
 PAGES = ("friends.js","widget/slotguard-widget.js","styles.css",*(d+".html" for d in DOCS),"index.html")
 
@@ -39,35 +39,30 @@ def pages(root, web):
     for name in PAGES:
         dst=web/"site"/name
         new=file(root/"site"/name).read_bytes()
-        if name=="referral-consent.html":
-            require(not dst.is_symlink() and not dst.exists())
+        old=file(dst).read_bytes()
+        base=file(root/"base"/name).read_bytes()
+        if name=="index.html":
+            # Patch only the two invitation sections and the old dialog on PR16.
+            for start,end in [("<h3>«Приведи друга".encode(),b'</section>'),
+                              ("Как получить код приглашения?".encode(),b'</div>')]:
+                require(base.count(start)==new.count(start)==1)
+                a=base[base.index(start):base.index(end,base.index(start))]
+                b=new[new.index(start):new.index(end,new.index(start))]
+                require(old.count(a)==1)
+                old=old.replace(a,b)
+            start=b'<dialog id="inviteChoice"'
+            require(base.count(start)==old.count(start)==1 and start not in new)
+            dialog=base[base.index(start):base.index(b'</dialog>',base.index(start))+9]
+            require(old.count(dialog)==1)
+            old=old.replace(dialog,b'')
+            for asset in (b"widget/slotguard-widget.js",b"friends.js"):
+                tag=b'"'+asset+b'?v=consent21"'
+                updated=b'"'+asset+b'?v=chat21"'
+                require(old.count(tag)==1 and new.count(updated)==1)
+                old=old.replace(tag,updated)
+            new=old
         else:
-            old=file(dst).read_bytes()
-            base=file(root/"base"/name).read_bytes()
-            if name=="index.html":
-                # Preserve production CSP, captcha origins, gallery and unrelated cache tags.
-                for asset in (b"widget/slotguard-widget.js",b"friends.js",b"styles.css"):
-                    old=re.sub(rb'((?:src|href)="'+re.escape(asset)+rb')(?:\?v=[a-zA-Z0-9._-]+)?"',
-                               rb'\1"',old)
-                base=base.replace(b"styles.css?v=studio-1",b"styles.css")
-                new=new.replace(b"?v=consent21",b"")
-                for start,end in [("<h3>«Приведи друга".encode(),b'</section>'),
-                                  ("Как получить код приглашения?".encode(),b'</div>')]:
-                    require(base.count(start)==new.count(start)==1)
-                    a=base[base.index(start):base.index(end,base.index(start))]
-                    b=new[new.index(start):new.index(end,new.index(start))]
-                    require(old.count(a)==1)
-                    old=old.replace(a,b)
-                start=b'<dialog id="inviteChoice"'
-                dialog=new[new.index(start):new.index(b'</dialog>')+9]
-                anchor=b'<script src="config.js'
-                require(old.count(anchor)==1 and start not in old)
-                new=old.replace(anchor,dialog+b'\n  '+anchor)
-                for asset in (b"widget/slotguard-widget.js",b"friends.js",b"styles.css"):
-                    require(new.count(b'"'+asset+b'"')==1)
-                    new=new.replace(b'"'+asset+b'"',b'"'+asset+b'?v=consent21"')
-            else:
-                require(old==base)
+            require(old==base)
         result[dst]=new
     assets=list((root/"admin/dist/assets").iterdir())
     require(assets and (web/"admin/assets").resolve()==web/"admin/assets")
@@ -83,10 +78,10 @@ def pages(root, web):
 def migrations(post):
     rows=sql('SELECT migration_name,checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY 1;')
     expected=[p.parent.name+"|"+digest(p) for p in sorted((ROOT/"backend/prisma/migrations").glob("*/migration.sql")) if post or p.parent.name!=MIG]
-    require(len(expected)==(20 if post else 19) and rows.splitlines()==expected)
+    require(len(expected)==(21 if post else 20) and rows.splitlines()==expected)
     require(sql('SELECT count(*) FROM "_prisma_migrations" WHERE finished_at IS NULL AND rolled_back_at IS NULL;')=="0")
     if post:
-        for doc,revision in zip(DOCS,(2,3,3,1)):
+        for doc,revision in zip(DOCS,(2,4,4,2)):
             require(sql(f"""SELECT sha256 FROM "LegalVersion" WHERE kind='{doc}' AND id='{doc}-{revision}' AND status='published';""")==digest(ROOT/"site"/(doc+".html")))
         require(sql("""SELECT has_column_privilege('sg_runtime','referrals','programEventId','SELECT') AND has_column_privilege('sg_runtime','referrals','programEventId','INSERT') AND NOT has_table_privilege('sg_runtime','"ConsentEvent"','DELETE');""")=="t")
 
@@ -133,9 +128,9 @@ def main(action):
             migrations(False)
             compose(prev,"up","-d","--no-deps","--no-build","--pull","never","backend")
             ready(old,prev)
-            print("Возвращена прежняя версия с автоматической выдачей. Не открывайте доступ клиентам.")
+            print("Возвращена предыдущая версия с ключами для сайта.")
         else:
-            print("Миграция начата. Backend остановлен. База и доказательства сохранены. Старую автовыдачу не запускать.")
+            print("Миграция начата. Backend остановлен. База и доказательства сохранены. Старую версию не запускать.")
         return
     if action=="status":
         stage("Проверка готовности и редакций")
@@ -158,7 +153,7 @@ def main(action):
     env=dict(item.split("=",1) for item in now["Config"]["Env"])
     require(all(env.get(k)==v for k,v in cfg["services"]["backend"].get("environment",{}).items() if v is not None))
     ready(old,prev)
-    stage("19 исходных миграций и локальный файл владельца БД")
+    stage("20 исходных миграций и локальный файл владельца БД")
     migrations(False)
     report()
     owner=file(Path("/root/slotguard-migrate.env"))
@@ -202,7 +197,7 @@ def main(action):
     compose(prev,"stop","backend")
     call("bash",ROOT/"scripts/one-host-backup.sh","--snapshot",prev,timeout=3900)
     before=report()
-    stage("Применение только миграции согласия")
+    stage("Обновление документов и отключение разовых ключей")
     migrations(False)
     call("docker","run","--rm","--network","container:"+PG,"--env-file",owner,"--entrypoint","./node_modules/.bin/prisma",
          image(sha),"migrate","deploy",timeout=300)

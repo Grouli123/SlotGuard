@@ -286,15 +286,7 @@ try {
           return js(
             configScript.replace('var CAPTCHA_SITE_KEY = "";','var CAPTCHA_SITE_KEY = "ysc1_demo";'),
           );
-        if (path === "/api/invitation") {
-          const body=route.request().postDataJSON();
-          if(body.action==="leave"){
-            assert.deepEqual(body,{ticket,action:"leave",confirmed:true});
-            return route.fulfill({json:{withdrawn:true}});
-          }
-          assert.deepEqual(body,body.action?{ticket,action:"join",accepted:true,version:"referral-consent-1"}:{ticket});
-          return route.fulfill({ json: sample });
-        }
+        if (path === "/api/invitation") throw new Error("Unexpected website invitation request");
         if (path === "/api/bookings") {
           const b = route.request().postDataJSON();
           assert.equal(b.referral_code, sample.code);
@@ -306,7 +298,7 @@ try {
               });
         }
         if (path === "/api/admin/privacy/code")
-          return route.fulfill({ json: { ...sample, ticket, membership:{status:"Участвует",codeState:"Активен",history:[{status:"given",at:stamp,version:"referral-consent-1",channel:"site",action:"ticket_checkbox_submit"}]} } });
+          return route.fulfill({ json: { ...sample, membership:{status:"Участвует",codeState:"Активен",history:[{status:"given",at:stamp,version:"referral-consent-1",channel:"site",action:"ticket_checkbox_submit"}]} } });
         return route.fallback();
       });
       const pending={id:81,clientId:7,client:{name:"Тест",phone:"0000"},channel:"max",status:"pending_confirmation",startAt:stamp};
@@ -336,11 +328,9 @@ try {
       await p.reload();
       await p.locator(".pd-results button").first().click();
       await p.locator(".sg-access > button").click();
-      await p.getByText("Выдать ключ для сайта").click();
+      assert.equal(await p.getByText("Выдать ключ для сайта").count(),0);
       await p.locator("div.pd-invite").first().waitFor();
       await shot("friends-admin", ".sg-access");
-      await p.getByText("Копировать приглашение").click();
-      assert.ok(!(await p.evaluate(() => window.copied)).includes(ticket));
       assert.equal(calls.length, 0);
       await p.goto(
         site +
@@ -373,17 +363,9 @@ try {
       for(const key of ["webvisor","clickmap","trackLinks","trackHash","ecommerce","sendTitle"])assert.equal(init[key],false);
       await p.locator("#servicesGrid").evaluate(e=>e.scrollIntoView({behavior:"instant"}));
       await p.waitForTimeout(140);
-      await p.locator("#getInvite").click();
-      await p.locator("#accessKey").fill(ticket);
-      await p.locator("#inviteForm button").click();
-      await p.locator("#myCode").waitFor();
+      await p.locator("#friends").scrollIntoViewIfNeeded();
       await shot("friends-site", "#friends");
-      await p.locator("#copyCode").click();
-      await p.locator("#shareCode").click();
-      assert.equal(await p.evaluate(() => window.copied), sample.code);
-      assert.ok(
-        (await p.evaluate(() => window.shared.url)).endsWith(sample.code),
-      );
+      assert.equal(await p.locator("#friends input, #inviteChoice, #myCode").count(),0);
       await p.evaluate(() => {
         for (const href of [
           "https://vk.com/mock",
@@ -454,13 +436,12 @@ try {
       await p.waitForTimeout(350);
       await p.locator(".invite-offer button").first().click();
       assert.ok(await p.locator("#bookingModal").isHidden());
-      assert.ok(await p.locator("#decideInvite").isDisabled());
-      await p.locator("#cancelInvite").click();
+      assert.ok(await p.locator("#friends").isVisible());
       assert.ok(calls.filter(c=>c[1]==="reachGoal").every(c=>c.length===3));
       const goals = calls.filter((c) => c[1] === "reachGoal").map((c) => c[2]);
       assert.deepEqual(
         goals.sort(),
-        "booking_open booking_start service_selected slot_selected booking_success price_view contact_click max_click vk_click telegram_click phone_click referral_view referral_share"
+        "booking_open booking_start service_selected slot_selected booking_success price_view contact_click max_click vk_click telegram_click phone_click referral_view"
           .split(" ")
           .sort(),
       );
@@ -493,33 +474,11 @@ try {
       assert.equal(calls.filter((c) => c[1] === "hit").length, 2);
       await p.route("https://mc.yandex.ru/**",r=>r.abort());
       await p.goto(site+"?utm_source=SECRET_998&phone=9000000000#friends");
-      await p.locator("#joinInvite").click();
-      assert.equal(await p.locator("#inviteAccept").isChecked(),false);
-      assert.ok(await p.locator("#decideInvite").isDisabled());
-      await p.locator("#cancelInvite").click();
-      await p.locator("#joinInvite").click();
-      await p.locator("#inviteAccept").check();
-      await p.keyboard.press("Escape");
-      await p.locator("#joinInvite").click();
-      assert.equal(await p.locator("#inviteAccept").isChecked(),false);
-      await p.locator("#inviteAccept").check();
-      await p.locator("#decisionKey").fill(ticket);
-      await p.locator("#decideInvite").click();
-      await p.locator("#myCode").waitFor();
-      await p.locator("#leaveInvite").click();
-      await p.locator("#decisionKey").fill(ticket);
-      await p.locator("#decideInvite").click();
-      await p.getByText("Участие прекращено",{exact:false}).first().waitFor();
-      assert.equal(await p.locator("#myCode").textContent(),"");
-      await p.locator("#getInvite").click();
-      await p.locator("#getInvite").click();
-      await p.locator("#accessKey").fill(ticket);
-      await p.locator("#inviteForm button").click();
-      await p.locator("#myCode").waitFor();
-      assert.equal(await p.locator("#myCode").textContent(),sample.code);
+      assert.equal(await p.locator("#joinInvite,#getInvite,#accessKey,#inviteChoice").count(),0);
+      assert.match(await p.locator("#friends").innerText(),/VK или MAX/);
       assert.equal(await p.evaluate(()=>window.lavieSource.tags),"");
       assert.deepEqual(errors, []);
-      console.log("OK referral, isolated frames, 13 active goals and consent", width);
+      console.log("OK referral, isolated frames, 12 active goals and consent", width);
     }
     console.log("OK", width);
     await p.close();

@@ -254,7 +254,7 @@ privacy.post(
       await db.$transaction(tx=>leave(tx,clientId,"admin",{id:req.admin!.id,basis:input.basis}));
       res.json({code:null,membership:await details(db,clientId)});return;
     }
-    const action=z.enum(["show","ticket","revoke","inspect","resend"]).default("show").parse(req.body.action);
+    const action=z.enum(["show","revoke","inspect","resend"]).default("show").parse(req.body.action);
     if(action!=="inspect")confirmed.parse(req.body.verified);
     if(action==="inspect"||action==="resend"){
       const result=await inspectInvite(clientId,req.admin!.id,action==="resend");
@@ -263,9 +263,9 @@ privacy.post(
       res.json(result?.view??{code:null,membership:await details(db,clientId)});return;
     }
     if(action==="revoke"){await revokeInvite(clientId,req.admin!.id);res.json({revoked:true});return;}
-    const issued=await authorizeInvite(clientId,req.admin!.id,action==="ticket");
+    const issued=await authorizeInvite(clientId,req.admin!.id);
     const current=issued&&await inspectInvite(clientId,req.admin!.id);
-    res.json(current?{...current.view,ticket:issued?.ticket}:{code:null});
+    res.json(current?.view ?? {code:null});
   }),
 );
 privacy.post(

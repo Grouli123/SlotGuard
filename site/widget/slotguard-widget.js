@@ -507,13 +507,13 @@
 
     showInvitation() {
       const offer=el("section",{class:"invite-offer"});
-      const join=el("button",{type:"button",class:"btn btn-primary btn-sm",text:"Получить свой код приглашения"});
+      const join=el("button",{type:"button",class:"btn btn-primary btn-sm",text:"Как получить код в VK или MAX"});
       const skip=el("button",{type:"button",class:"btn btn-ghost btn-sm",text:"Не сейчас"});
       offer.append(el("h3",{text:"Приглашайте друзей и получайте скидки"}),
         el("p",{text:"Ваш друг получит скидку 15% на первый визит, а вы — скидку 15% на следующий визит после того, как друг впервые воспользуется услугами кабинета."}),
-        el("p",{text:"Код станет доступен после подтверждения записи мастером. Участие добровольное."}),join,skip);
+        el("p",{text:"Свой код можно получить только в проверенном личном чате с ботом VK или MAX. Участие добровольное."}),join,skip);
       skip.onclick=()=>offer.remove();
-      join.onclick=()=>{offer.remove();document.dispatchEvent(new Event("site:join-invites"))};
+      join.onclick=()=>{offer.remove();document.dispatchEvent(new Event("site:invite-info"))};
       this.messageEl.append(offer);
     }
 

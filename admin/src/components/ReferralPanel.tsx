@@ -17,7 +17,6 @@ type Access = {
   accessId?: number;
   code: string | null;
   channel?: "max" | "vk";
-  ticket?: string;
   invitationPending: boolean;
   available: number;
   pending: number;
@@ -47,7 +46,7 @@ export function VerifyInvite({
       </label>
       <small>
         Эта отметка подтверждает только личность. Код выпускается по отдельному
-        согласию самого клиента в личном чате или на сайте с разовым ключом.
+        согласию самого клиента в проверенном личном чате VK или MAX.
       </small>
     </div>
   );
@@ -78,9 +77,9 @@ export function ReferralPanel({
           target +
           ". " +
           (action === "withdraw"
-            ? "Проверены личность и просьба клиента о выходе? Отключить код и ключи без отмены записи?"
+            ? "Проверены личность и просьба клиента о выходе? Отключить код без отмены записи?"
             : action === "revoke"
-              ? "Отозвать доступ этой карточки и того же диалога, аннулировать разовые ключи?"
+              ? "Отозвать доступ этой карточки и того же диалога?"
               : action === "resend"
                 ? "Повторно отправить код в проверенный личный чат по просьбе клиента?"
                 : verification),
@@ -101,7 +100,7 @@ export function ReferralPanel({
         say("Доступ отозван");
         return;
       }
-      if (!r.code && !r.membership && !r.ticket) {
+      if (!r.code && !r.membership) {
         say(
           action === "inspect"
             ? "Нет действующей проверки этой карточки."
@@ -125,14 +124,6 @@ export function ReferralPanel({
     const timer = setTimeout(() => setView(undefined), 120000);
     return () => clearTimeout(timer);
   }, [view]);
-  async function copy(value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      say("Скопировано");
-    } catch {
-      say("Копирование запрещено браузером. Выделите код вручную.");
-    }
-  }
   if (!clientId) return null;
   return (
     <section className="sg-access">
@@ -160,9 +151,6 @@ export function ReferralPanel({
             </button>
             <button disabled={busy} onClick={() => run("show")}>
               Подтвердить личность
-            </button>
-            <button disabled={busy} onClick={() => run("ticket")}>
-              Выдать ключ для сайта
             </button>
             <button disabled={busy} onClick={() => run("revoke")}>
               Отозвать доступ
@@ -196,11 +184,6 @@ export function ReferralPanel({
                 </>
               )}
             </div>
-          )}
-          {view?.ticket && (
-            <p className="pd-invite">
-              Ключ для клиента на 10 минут · <strong>{view.ticket}</strong>
-            </p>
           )}
           {view?.code && (
             <div className="pd-invite">
@@ -240,19 +223,6 @@ export function ReferralPanel({
               </p>
 
               <div className="sg-access-actions">
-                <button onClick={() => copy(view.code!)}>
-                  Скопировать код
-                </button>
-                <button
-                  onClick={() =>
-                    copy(
-                      "Приглашаю в студию массажа «Ла Ви»! Скидка 15% на первый визит по условиям программы. https://lavie-massage.ru/#invite=" +
-                        view.code,
-                    )
-                  }
-                >
-                  Копировать приглашение
-                </button>
                 {view.channel && (
                   <button disabled={busy} onClick={() => run("resend")}>
                     Повторно отправить код

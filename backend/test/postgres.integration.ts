@@ -917,6 +917,13 @@ test("actual referral result and replay, invalid code, first visit, bonus consum
  await assert.rejects(booking.rescheduleBooking({bookingId:first.id,actor,targetStartAt:time("12:00",day)}),{status:409});
  assert.equal((await totals(prisma,phone(120))).available,1);
  assert.match(await chatInvite("max","120","bonuses"),/Доступно: 1/);
+ const cancelled=await inviteFixture(120,59,"site");
+ const {discountInfoForBookings}=await import("../src/lib/discounts");
+ const row=await prisma.booking.findUniqueOrThrow({where:{id:cancelled.id},include:{client:true}});
+ const quote=(await discountInfoForBookings([row])).get(row.id)!;
+ assert.equal(quote.options.find(o=>o.kind==="referrer_bonus")?.percent,15);
+ await booking.adminCancelBooking({bookingId:cancelled.id,actor});
+ assert.equal((await totals(prisma,phone(120))).available,1);
  const repeat=await inviteFixture(121,57,"vk");
  await assert.rejects(mark(repeat.id,"referee"),{status:409});
  const other=await inviteFixture(120,58);
